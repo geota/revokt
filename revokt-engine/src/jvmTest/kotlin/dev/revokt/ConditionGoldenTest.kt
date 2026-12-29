@@ -5,6 +5,8 @@ package dev.revokt
 
 import dev.revokt.engine.parse.KeyAlgorithmReader
 import dev.revokt.engine.parse.TestDer
+import dev.revokt.engine.policy.Answer
+import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -37,14 +39,17 @@ class ConditionGoldenTest {
         spki: ByteArray,
     ): String {
         val key = assertNotNull(KeyAlgorithmReader.read(spki))
+        val hash = spki.toByteString().sha256()
         return listOf(false, true).joinToString(" ") { isIssuer ->
-            listOf(true, false, null).joinToString("") { if (condition.distrusts(key, isIssuer, it)) "x" else "-" }
+            listOf(true, false, null).joinToString("") {
+                if (condition.distrusts(key, hash, isIssuer, it) == Answer.NONE) "-" else "x"
+            }
         }
     }
 
     @Test
     fun `the JSON of every release loads, is written back the same, and gives the same answers`() {
-        assertEquals(3, cases.size)
+        assertEquals(4, cases.size)
         for (case in cases) {
             val condition = DistrustCondition.parse(case.json)
             assertEquals(case.json, condition.toJson())
@@ -61,7 +66,7 @@ class ConditionGoldenTest {
             for (facts in 1..2) {
                 val json =
                     """{"conditionFormat":1,"facts":$facts,"expression":"e",""" +
-                        """"distrusts":{"$key":["LEAF_ADDED"]}}"""
+                        """"axes":{"cert.key":[["$key"]]},"distrusts":"8"}"""
                 assertFailsWith<IllegalArgumentException>("$key, facts $facts") { DistrustCondition.parse(json) }
             }
         }

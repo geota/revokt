@@ -4,7 +4,7 @@
 # an added and an unknown root. A release adds blocks and changes none.
 
 # 0.4: facts 1
-{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},"distrusts":"10"}
 RSA --- ---
 P-256 --- x-x
 P-384 --- ---
@@ -18,7 +18,7 @@ SLH-DSA-SHA2-128s --- ---
 ML-DSA-next --- ---
 DSA --- ---
 
-{"conditionFormat":1,"facts":1,"expression":"cert.key == \"EC_P256\"","distrusts":{"EC_P256":["LEAF_SYSTEM","LEAF_ADDED","ISSUER_SYSTEM","ISSUER_ADDED"]}}
+{"conditionFormat":1,"facts":1,"expression":"cert.key == \"EC_P256\"","axes":{"cert.key":[["EC_P256"]]},"distrusts":"8"}
 RSA --- ---
 P-256 xxx xxx
 P-384 --- ---
@@ -32,7 +32,7 @@ SLH-DSA-SHA2-128s --- ---
 ML-DSA-next --- ---
 DSA --- ---
 
-{"conditionFormat":1,"facts":1,"expression":"!cert.isIssuer && !(cert.key in [\"RSA\", \"ML_DSA\"])","distrusts":{"EC_P256":["LEAF_SYSTEM","LEAF_ADDED"],"EC_P384":["LEAF_SYSTEM","LEAF_ADDED"],"EC_P521":["LEAF_SYSTEM","LEAF_ADDED"],"EC_OTHER":["LEAF_SYSTEM","LEAF_ADDED"],"EC_UNNAMED":["LEAF_SYSTEM","LEAF_ADDED"],"ED25519":["LEAF_SYSTEM","LEAF_ADDED"],"ED448":["LEAF_SYSTEM","LEAF_ADDED"],"SLH_DSA":["LEAF_SYSTEM","LEAF_ADDED"],"UNKNOWN":["LEAF_SYSTEM","LEAF_ADDED"]}}
+{"conditionFormat":1,"facts":1,"expression":"!cert.isIssuer && !(cert.key in [\"RSA\", \"ML_DSA\"])","axes":{"cert.key":[["RSA","ML_DSA"]],"cert.isIssuer":[false,true]},"distrusts":"2"}
 RSA --- ---
 P-256 xxx ---
 P-384 xxx ---
@@ -45,3 +45,17 @@ ML-DSA-65 --- ---
 SLH-DSA-SHA2-128s xxx ---
 ML-DSA-next xxx ---
 DSA xxx ---
+
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && cert.spkiSha256 == \"6be768badf8e3e6415cb5a8ed4522c4e0e32454e84b17158504b054353f8af14\"","axes":{"cert.isIssuer":[false,true],"cert.spkiSha256":[["6be768badf8e3e6415cb5a8ed4522c4e0e32454e84b17158504b054353f8af14"]]},"distrusts":"2"}
+RSA --- ---
+P-256 --- xxx
+P-384 --- ---
+P-521 --- ---
+brainpoolP256r1 --- ---
+EC-no-curve --- ---
+Ed25519 --- ---
+Ed448 --- ---
+ML-DSA-65 --- ---
+SLH-DSA-SHA2-128s --- ---
+ML-DSA-next --- ---
+DSA --- ---

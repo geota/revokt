@@ -15,6 +15,7 @@ internal object Guide {
     private const val PATH = "docs/guide/distrusting-keys.md"
     private val CONDITION = Regex("<!-- condition: ([a-z0-9-]+) -->")
     private val SNIPPET = Regex("<!-- snippet: (\\S+)#([a-z]+) -->")
+    private val COMMAND = Regex("<!-- command: ([a-z]+) -->")
     private val root = File(checkNotNull(System.getProperty("revokt.guideRoot")) { "revokt.guideRoot" })
     val lines: List<String> = root.resolve(PATH).readLines()
 
@@ -72,6 +73,12 @@ internal object Guide {
             val source = root.resolve(file).readLines().joinToString("\n", postfix = "\n")
             val tested = source.substringAfter("// region $region\n").substringBefore("// endregion $region\n")
             region to (block.text to tested.trimEnd())
+        }
+
+    /** The guide's shell commands by name. */
+    val commands: Map<String, String> =
+        blocks.filter { it.language == "sh" }.associate { block ->
+            checkNotNull(COMMAND.matchEntire(block.before)) { "no name: ${block.text}" }.groupValues[1] to block.text
         }
 
     fun json(name: String): String = conditions.getValue(name).json

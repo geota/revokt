@@ -7,7 +7,12 @@ import dev.revokt.DistrustCondition
 import dev.revokt.RevoktCertificateException
 import dev.revokt.Rule
 import dev.revokt.Verdict
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.security.cert.X509Certificate
+import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -30,25 +35,28 @@ class GuideExamplesTest : GuideFixtures() {
             "no P-256" to clean,
         )
 
+    private val p256 = listOf("p256-issuers", "p256-any-issuer", "p256-anywhere")
+
     @Test
-    fun `every block of the guide is a condition, its JSON or tested Kotlin`() {
-        assertEquals(setOf("cel", "json", "kotlin"), Guide.blocks.map { it.language }.toSet())
-        assertEquals(listOf("p256-issuers", "p256-any-issuer", "p256-anywhere"), Guide.conditions.keys.toList())
+    fun `every block of the guide is a condition, its JSON, a tested command or tested Kotlin`() {
+        assertEquals(setOf("cel", "json", "sh", "kotlin"), Guide.blocks.map { it.language }.toSet())
+        assertEquals(p256 + "blocked-key", Guide.conditions.keys.toList())
+        assertEquals(setOf("hash"), Guide.commands.keys)
         for ((name, c) in Guide.conditions) {
             val parsed = DistrustCondition.parse(c.json)
             assertEquals(c.json, parsed.toJson(), name)
             val shown = c.cel.replace("\"", "\\\"")
             assertTrue("\"expression\":\"$shown\"," in c.json, "$name: the JSON names another expression")
         }
-        assertEquals(setOf("watch", "listen", "enforce", "exempt", "explain", "check"), Guide.snippets.keys)
+        assertEquals(setOf("hash", "watch", "listen", "enforce", "exempt", "explain", "check"), Guide.snippets.keys)
         for ((name, both) in Guide.snippets) assertEquals(both.second, both.first, name)
     }
 
     @Test
-    fun `each condition refuses the servers the guide's table says`() {
+    fun `each P-256 condition refuses the servers the guide's table says`() {
         val rows = Guide.lines.filter { it.startsWith("| ") }.map { row -> row.split("|").map { it.trim(' ', '`') } }
         val head = rows.single { it[1] == "Server's chain" }
-        for ((column, name) in head.withIndex().filter { it.value in Guide.conditions }) {
+        for ((column, name) in head.withIndex().filter { it.value in p256 }) {
             starting { policy = policy.newBuilder().distrustWhen(DistrustCondition.parse(Guide.json(name))).build() }
                 .use { revokt ->
                     for ((server, chain) in chains) {
@@ -63,9 +71,62 @@ class GuideExamplesTest : GuideFixtures() {
                     }
                 }
         }
-        assertEquals(Guide.conditions.size + 3, head.size, "a column for each condition")
+        assertEquals(p256.size + 3, head.size, "a column for each condition")
         starting().use { revokt ->
             for ((server, chain) in chains) assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform), server)
+        }
+    }
+
+    /** The guide's condition for one CA's key, with the hash of [ca]'s in place of the made-up one. */
+    private fun blocking(ca: X509Certificate): String {
+        val shown = Regex("[0-9a-f]{64}").findAll(Guide.json("blocked-key")).map { it.value }.toList()
+        assertEquals(listOf(shown[0], shown[0]), shown, "one hash, in the expression and in the table")
+        return Guide.json("blocked-key").replace(shown.first(), keyHash(ca))
+    }
+
+    @Test
+    fun `a blocked CA key refuses every server below it, under a new certificate too, and no other`() {
+        starting().use { revokt ->
+            val blocked = ca("Blocked CA", publicRoot, keys = rsaKeys())
+            val renewed = ca("Blocked CA", publicRoot, keys = blocked.keys).certificate
+            assertFalse(
+                renewed.encoded.contentEquals(blocked.certificate.encoded),
+                "another certificate of the same key",
+            )
+            val server = leaf(blocked, keys = rsaLeafKeys)
+            enforce(revokt, blocking(blocked.certificate))
+            for (issuer in listOf(blocked.certificate, renewed)) {
+                val verdict = assertIs<Verdict.Rejected>(revokt.evaluate(listOf(server, issuer), null, platform))
+                assertEquals(setOf(Rule.POLICY), verdict.rules)
+            }
+            for (chain in listOf(clean, publicP256Ca, privateP256Ca)) {
+                assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform))
+            }
+            // A root, which the server does not send.
+            enforce(revokt, blocking(publicRoot.certificate))
+            assertIs<Verdict.Rejected>(revokt.evaluate(clean, null, platform))
+            assertIs<Verdict.Accepted>(revokt.evaluate(privateP256Ca, null, platform))
+        }
+    }
+
+    @Test
+    fun `the guide's command prints the hash its Kotlin gives`(
+        @TempDir dir: File,
+    ) {
+        val found =
+            System
+                .getenv("PATH")
+                .orEmpty()
+                .split(File.pathSeparator)
+                .any { File(it, "openssl").canExecute() }
+        assumeTrue(found && File("/bin/sh").canExecute(), "no openssl here")
+        for (ca in listOf(publicRoot.certificate, publicP256Ca[1])) {
+            val pem = Base64.getMimeEncoder().encodeToString(ca.encoded)
+            dir.resolve("ca.pem").writeText("-----BEGIN CERTIFICATE-----\n$pem\n-----END CERTIFICATE-----\n")
+            val run = ProcessBuilder("/bin/sh", "-c", Guide.commands.getValue("hash")).directory(dir).start()
+            val printed = run.inputStream.bufferedReader().readText()
+            assertTrue(run.waitFor(30, TimeUnit.SECONDS))
+            assertEquals(keyHash(ca), printed.trim().substringAfterLast(' '))
         }
     }
 
@@ -101,7 +162,7 @@ class GuideExamplesTest : GuideFixtures() {
     @Test
     fun `an exempt private CA works, and a public one is still refused`() {
         starting().use { revokt ->
-            for (name in Guide.conditions.keys) {
+            for (name in p256) {
                 enforce(revokt, Guide.json(name))
                 revokt.policy = revokt.policy.trusting(privateRoot.certificate)
                 assertIs<Verdict.Accepted>(revokt.evaluate(privateP256Ca, null, platform), name)

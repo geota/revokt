@@ -179,7 +179,8 @@ class AndroidPlatformTrustTest {
     fun `a condition over a plain delegate warns, whichever policy has it, and over the platform's does not`() {
         val condition =
             DistrustCondition.parse(
-                """{"conditionFormat":1,"facts":1,"expression":"p","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}""",
+                """{"conditionFormat":1,"facts":1,"expression":"p",""" +
+                    """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},"distrusts":"10"}""",
             )
         val base =
             RevoktPolicy.DEFAULT

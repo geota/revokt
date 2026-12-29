@@ -653,7 +653,7 @@ remaining a subsequence.
 
 ### 4.1 Distrust conditions
 
-A `DistrustCondition` says which keys on a certificate path are distrusted. An app writes it in CEL; `revokt-cel` compiles it to
+A `DistrustCondition` says which certificates on a path are distrusted, by their keys. An app writes it in CEL; `revokt-cel` compiles it to
 a table; the engine reads the table with no CEL dependency. A policy takes one with `RevoktPolicy.Builder.distrustWhen`. The
 engine holds no condition of its own, and a policy without one never fires the two rules below.
 
@@ -665,13 +665,16 @@ enum class KeyAlgorithm { RSA, EC_P256, EC_P384, EC_P521, EC_OTHER, EC_UNNAMED, 
 object RevoktCel { @JvmStatic fun compile(expression: String): DistrustCondition }
 ```
 
-**The facts**, asked about each certificate on a path. `facts` version 1 has these three, so a condition has 44 possible inputs:
+**The facts**, asked about each certificate on a path. `facts` version 1 has these:
 
 | Fact | Type | Value |
 |---|---|---|
 | `cert.key` | string | the `KeyAlgorithm` name of the certificate's public key |
 | `cert.isIssuer` | bool | true for every certificate on the path but the first |
 | `root.isSystem` | bool | whether the platform ships the path's root |
+| `cert.spkiSha256` | string | the SHA-256 of the certificate's whole `SubjectPublicKeyInfo` as encoded, in 64 lowercase hex digits |
+
+A key hash names one encoding of a key, whatever certificate it is in: a reissued or cross-signed certificate has the same one.
 
 **`KeyAlgorithm`** is read from the `SubjectPublicKeyInfo`, never from a signature algorithm (`KeyAlgorithmTest`,
 `KeyAlgorithmJdkTest`):
@@ -799,34 +802,41 @@ verdict did not ask about, on the same generation. `shadowVerdict` is the verdic
 and nothing runs twice. A throw inside the shadow leaves `POLICY_UNCHECKED` set beside `ENGINE_ERROR` when it has a condition
 (`ShadowEvaluateTest`).
 
-**The language** is CEL's `&&`, `||`, `!`, `==`, `!=`, `in`, `? :`, parentheses, and list, string and bool literals.
+**The language** is CEL's `&&`, `||`, `!`, `==`, `!=`, `in`, `? :`, parentheses, and list, string and bool literals. A string fact
+stands only directly beside a literal, on either side of `==` or `!=`, or before `in` and a list of literals, and a string literal
+stands only there. So each literal is checked against the fact beside it, and two facts are never compared.
 `RevoktCel.compile` throws `IllegalArgumentException` (`RevoktCelTest`) for an expression that is over 4 KiB of UTF-8; that
 does not parse or type-check to bool, a misspelt fact included; that uses anything else, macros, functions and a list of
-mixed types included; that is nested over 250 levels deep; that holds a string literal that is not a `KeyAlgorithm` name;
-whose evaluation fails on one of the 44 inputs; or whose compiled form
-`parse` refuses.
+mixed types included; that is nested over 250 levels deep; whose literal beside `cert.key` is not a `KeyAlgorithm` name, or beside
+`cert.spkiSha256` not 64 lowercase hex digits; whose evaluation fails for a value; or whose compiled form `parse` refuses.
 
 **The compiled form** is JSON text:
 
 ```json
-{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},"distrusts":"10"}
 ```
 
 - `facts` is the version of the facts and of the classification of keys the table was made with.
-- `distrusts` maps a `KeyAlgorithm` name to one or more of `LEAF_SYSTEM`, `LEAF_ADDED`, `ISSUER_SYSTEM` and `ISSUER_ADDED`: the
-  certificate's position, and whether the platform ships the root (`SYSTEM`) or not (`ADDED`). It holds the condition's answers
-  as evaluated, before the step for uncertain facts.
+- `axes` holds each fact the answer depends on. A bool is `[false,true]`. A string fact has the groups of values that share their
+  answers, one or more names in each. Every value no group lists is one more group, the last; the algorithm `UNKNOWN` is always in it and
+  never listed.
+- `distrusts` has one bit for each combination of groups, the facts in the order of the table above and the last changing fastest, as
+  lowercase hex digits. The first bit is the highest of the first digit, and unused bits are 0. It holds the condition's answers as
+  evaluated, before the rule for unknown values.
+- **The table is the smallest one with its answers.** Groups that share all their answers are one, a name that answers as the last group
+  does is not listed, and a fact that changes nothing has no axis. Names in a group are sorted, algorithms as in `KeyAlgorithm` and
+  hashes as text, and groups by their first name. So two conditions with the same answers have the same table.
 - `expression` is for people. revokt never evaluates it and does not check that it matches the table.
-- `toJson()` writes one line of ASCII with the members, algorithms and positions in the order above, so equal text can be tested
-  for.
+- `toJson()` writes one line of ASCII with the members and facts in the order above, so equal text can be tested for.
 
 `DistrustCondition.parse` throws `IllegalArgumentException` for text or a `toJson()` over 16 KiB, text §7.1's JSON parser refuses, a
-missing or unknown member, a member of the wrong type, a `conditionFormat` or `facts` other than 1, an unknown or repeated
-name, an algorithm with no position, and an effective table that distrusts nothing or every one of the 44 inputs. It reads
-members, algorithms and positions in any order (`DistrustConditionTest`). A condition a release wrote keeps its answers in later ones
-(`ConditionGoldenTest`). The format is not promised before 1.0.
+missing, unknown or repeated member or fact, a member of the wrong type, a `conditionFormat` or `facts` other than 1, a value that is not
+in its fact's form or is listed twice, an empty group, more than 16,384 combinations, a `distrusts` that does not fit the axes or sets an
+unused bit, a table that is not the smallest one in its order, and a condition that distrusts nothing or everything, with
+`EC_UNNAMED` taken as any curve. It reads members and facts in any order (`DistrustConditionTest`). A condition a release wrote keeps its
+answers in later ones (`ConditionGoldenTest`). The format is not promised before 1.0.
 
-Two conditions are equal when their format, `facts` and `distrusts` are, whatever their expressions.
+Two conditions are equal when their format, `facts`, `axes` and `distrusts` are, whatever their expressions.
 
 ### 4.2 Distrust dates
 

@@ -1,10 +1,11 @@
 <!-- SPDX-FileCopyrightText: 2026 revokt contributors -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Distrusting a kind of key
+# Distrusting a kind of key, or one CA
 
 Your app can refuse servers whose certificates use a kind of key you no longer trust. This page shows how, with P-256 as the
-example. P-256 is a widely used elliptic curve. revokt has no P-256 rule of its own: nothing here happens until you turn it on.
+example. P-256 is a widely used elliptic curve. It also shows how to [block one CA](#one-cas-key) by its key. revokt has no such
+rule of its own: nothing here happens until you turn it on.
 
 revokt is not released yet, and the API and the JSON on this page can change before 1.0. Every example here is run by a test.
 
@@ -19,17 +20,20 @@ itself. Neither is about a server's own P-256 key.
 **P-256 might be broken one day.** Then anyone could work out a private key from a certificate, and you would want to stop
 trusting P-256 the same day, without waiting for a system update.
 
+**A CA's key might be stolen.** Then you may want to stop trusting that CA today, before any list of revoked certificates has it.
+
 ## How it works
 
 A server sends a chain of certificates: its own first, then the CAs that issued it, up to a root that the device trusts. You write
 a **condition**, and revokt asks it about each certificate on that path. If the answer is true for any of them, the connection is
 refused.
 
-A condition can use three facts:
+A condition can use four facts:
 
 | Fact | Meaning |
 |---|---|
 | `cert.key` | the kind of key, such as `"EC_P256"` or `"RSA"` |
+| `cert.spkiSha256` | the hash of the certificate's key, to name one key exactly |
 | `cert.isIssuer` | true for a CA certificate, false for the server's own |
 | `root.isSystem` | true when the root came with the device or the JDK, false when somebody added it, such as your company's CA |
 
@@ -49,7 +53,7 @@ cert.isIssuer && root.isSystem && cert.key == "EC_P256"
 ```
 
 ```json
-{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},"distrusts":"10"}
 ```
 
 It is not exactly the browsers' rule. They look at their own list of roots, and revokt looks at the device's or the JDK's. If your
@@ -66,7 +70,7 @@ cert.isIssuer && cert.key == "EC_P256"
 ```
 
 ```json
-{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && cert.key == \"EC_P256\"","distrusts":{"EC_P256":["ISSUER_SYSTEM","ISSUER_ADDED"]}}
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && cert.key == \"EC_P256\"","axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true]},"distrusts":"4"}
 ```
 
 ### No P-256 at all
@@ -82,10 +86,53 @@ cert.key == "EC_P256"
 ```
 
 ```json
-{"conditionFormat":1,"facts":1,"expression":"cert.key == \"EC_P256\"","distrusts":{"EC_P256":["LEAF_SYSTEM","LEAF_ADDED","ISSUER_SYSTEM","ISSUER_ADDED"]}}
+{"conditionFormat":1,"facts":1,"expression":"cert.key == \"EC_P256\"","axes":{"cert.key":[["EC_P256"]]},"distrusts":"8"}
 ```
 
-### Which servers each one refuses
+### One CA's key
+
+This refuses every server whose path goes through one CA, a root or an intermediate. The long number is the CA's key hash. **The
+one here is made up: put your CA's in its place, in all three places.**
+
+<!-- condition: blocked-key -->
+```cel
+cert.spkiSha256 == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+```
+
+```json
+{"conditionFormat":1,"facts":1,"expression":"cert.spkiSha256 == \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"","axes":{"cert.spkiSha256":[["0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"]]},"distrusts":"8"}
+```
+
+**How to get the hash.** It is the SHA-256 of the certificate's public key (its `SubjectPublicKeyInfo`), as 64 lowercase digits. From
+the CA's certificate in a file:
+
+<!-- command: hash -->
+```sh
+openssl x509 -in ca.pem -noout -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256
+```
+
+Or in Kotlin:
+
+<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/GuideExamples.kt#hash -->
+```kotlin
+fun keyHash(ca: X509Certificate): String =
+    MessageDigest
+        .getInstance("SHA-256")
+        .digest(ca.publicKey.encoded)
+        .joinToString("") { "%02x".format(it) }
+```
+
+Good to know:
+
+- **It is the hash of the key, not of the certificate.** So it also blocks a new certificate for the same key. The "SHA-256
+  fingerprint" that browsers show is of the certificate, and blocks nothing here.
+- **A CA can have several keys**, and a new key has a new hash. Block each one.
+- **A server can still work through another CA.** If its CA is also signed by a CA you did not block, and revokt knows that path, the
+  connection is accepted. To block the servers below an intermediate whatever is above it, use the intermediate's own hash.
+- For several keys, or to join this with another example, write the condition yourself, such as
+  `cert.spkiSha256 in ["<hash>", "<hash>"]`, and let `RevoktCel.compile` of the `revokt-cel` library print the JSON in a unit test.
+
+### Which servers each P-256 example refuses
 
 | Server's chain | `p256-issuers` | `p256-any-issuer` | `p256-anywhere` |
 |---|---|---|---|

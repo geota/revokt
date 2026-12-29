@@ -31,6 +31,7 @@ import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.keyHash
 import dev.revokt.testing.FixtureCert
+import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -198,6 +199,33 @@ class PolicyPathTest {
         val v = cw.run(presented, listOf(a, own), policy, listOf(own)).evaluate().accepted(leaf, iOwn, own)
         assertEquals(listOf(distrusted(leaf, isIssuer = false, onReportedPath = false)), distrusted(v))
         cw.run(presented, listOf(a, own), policy).evaluate().rejectedBy(Rule.POLICY)
+    }
+
+    @Test
+    fun `a blocked key is distrusted wherever it is on a path, in every certificate of it`() {
+        val a = cw.root("A")
+        val b = cw.root("B")
+        val i = cw.ca("I", a)
+        val iB = cw.cross(i, b)
+        val leaf = cw.leaf(i)
+        val presented = listOf(leaf, i, iB)
+
+        fun evaluated(vararg blocked: FixtureCert) =
+            cw.run(presented, listOf(a, b), RevoktPolicy.DEFAULT.distrusting(Conditions.blocking(*blocked))).evaluate()
+
+        fun hits(e: Evaluated) = distrusted(e.verdict).map { it.certSha256.toByteString() }
+        // The intermediate's key is in both its certificates; a root's is on one path alone.
+        val issuer = evaluated(i)
+        issuer.rejectedBy(Rule.POLICY)
+        assertEquals(listOf(i.bytesHash, iB.bytesHash), hits(issuer))
+        val end = evaluated(leaf)
+        end.rejectedBy(Rule.POLICY)
+        assertNull(end.detail().rewalkEnd, "the leaf is on every path")
+        evaluated(a, b).rejectedBy(Rule.POLICY)
+        val lifted = evaluated(a)
+        lifted.accepted(leaf, iB, b)
+        assertEquals(listOf(a.bytesHash), hits(lifted))
+        evaluated(cw.root("C")).accepted(leaf, i, a)
     }
 
     @Test

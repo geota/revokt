@@ -16,35 +16,79 @@ import kotlin.test.assertTrue
 
 /** Spec §4.1 "The language": what [RevoktCel.compile] accepts, refuses and writes. */
 class RevoktCelTest {
-    /** One of the 44 inputs. */
+    /** One value of each fact, [hash] null for a key no expression here names. */
     private class Input(
         val key: String,
         val isIssuer: Boolean,
         val isSystem: Boolean,
+        val hash: String?,
     ) {
-        val position = (if (isIssuer) "ISSUER_" else "LEAF_") + (if (isSystem) "SYSTEM" else "ADDED")
-        val facts = mapOf("cert.key" to key, "cert.isIssuer" to isIssuer, "root.isSystem" to isSystem)
+        val facts =
+            mapOf(
+                "cert.key" to key,
+                "cert.isIssuer" to isIssuer,
+                "root.isSystem" to isSystem,
+                "cert.spkiSha256" to (hash ?: "f".repeat(64)),
+            )
     }
 
     private val inputs =
         KeyAlgorithm.entries.flatMap { key ->
-            listOf(false, true).flatMap { issuer -> listOf(true, false).map { Input(key.name, issuer, it) } }
+            listOf(false, true).flatMap { issuer ->
+                listOf(true, false).flatMap { system -> (HASHES + null).map { Input(key.name, issuer, system, it) } }
+            }
         }
 
-    /** The `distrusts` member for a condition that is true for the inputs [matches] accepts. */
-    private fun distrusts(matches: (Input) -> Boolean): String =
-        inputs
-            .filter(matches)
-            .groupBy({ it.key }, { it.position })
-            .entries
-            .joinToString(
-                ",",
-                "\"distrusts\":{",
-                "}}",
-            ) { (key, at) -> "\"$key\":[${at.joinToString(",") { "\"$it\"" }}]" }
+    /** The compiled form read by its definition (spec §4.1), apart from the engine's reader: the answer for an input. */
+    private class Table(
+        json: String,
+    ) {
+        private val axes = json.substringAfterLast("\"axes\":{").substringBefore("},\"distrusts\"")
+        private val hex = json.substringAfterLast("\"distrusts\":\"").removeSuffix("\"}")
+        private val keys = groups("cert.key")
+        private val hashes = groups("cert.spkiSha256")
 
-    private fun table(condition: DistrustCondition): String =
-        condition.toJson().let { it.substring(it.lastIndexOf("\"distrusts\":")) }
+        private fun groups(fact: String): List<List<String>>? =
+            axes
+                .substringAfter(
+                    "\"$fact\":[[",
+                    "",
+                ).substringBefore("]]")
+                .takeIf { it.isNotEmpty() }
+                ?.split("],[")
+                ?.map {
+                    it.split(",").map { name -> name.trim('"') }
+                }
+
+        fun answer(input: Input): Boolean {
+            var at = 0
+
+            fun axis(
+                size: Int,
+                group: Int,
+            ) {
+                at = at * size + group
+            }
+
+            fun names(
+                groups: List<List<String>>,
+                value: String?,
+            ) = axis(groups.size + 1, groups.indexOfFirst { value in it }.let { if (it < 0) groups.size else it })
+            keys?.let { names(it, input.key) }
+            if ("\"cert.isIssuer\":[false,true]" in axes) axis(2, if (input.isIssuer) 1 else 0)
+            if ("\"root.isSystem\":[false,true]" in axes) axis(2, if (input.isSystem) 1 else 0)
+            hashes?.let { names(it, input.hash) }
+            return hex[at / 4].digitToInt(16) and (8 shr at % 4) != 0
+        }
+    }
+
+    private fun assertAnswers(
+        expression: String,
+        matches: (Input) -> Boolean,
+    ) {
+        val table = Table(RevoktCel.compile(expression).toJson())
+        for (input in inputs) assertEquals(matches(input), table.answer(input), "$expression on ${input.facts}")
+    }
 
     @Test
     fun `cel compiles the two examples`() {
@@ -52,11 +96,12 @@ class RevoktCelTest {
         assertEquals(
             """{"conditionFormat":1,"facts":1,""" +
                 """"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"",""" +
-                """"distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}""",
+                """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},""" +
+                """"distrusts":"10"}""",
             issuers.toJson(),
         )
         val anywhere = RevoktCel.compile("""cert.key == "EC_P256"""")
-        assertEquals(distrusts { it.key == "EC_P256" }, table(anywhere))
+        assertAnswers("""cert.key == "EC_P256"""") { it.key == "EC_P256" }
         assertEquals(anywhere, DistrustCondition.parse(anywhere.toJson()))
     }
 
@@ -69,6 +114,11 @@ class RevoktCelTest {
                 """root.isSystem ? cert.key == "RSA" : cert.isIssuer""" to
                     { if (it.isSystem) it.key == "RSA" else it.isIssuer },
                 """cert.isIssuer == true || cert.key != "RSA"""" to { it.isIssuer || it.key != "RSA" },
+                """cert.spkiSha256 == "$A"""" to { it.hash == A },
+                """"$A" != cert.spkiSha256 && cert.key == "RSA"""" to { it.hash != A && it.key == "RSA" },
+                """cert.spkiSha256 in ["$B", "$A", "$B"] && !(cert.isIssuer && cert.spkiSha256 == "$B")""" to
+                    { it.hash == A || (it.hash == B && !it.isIssuer) },
+                """cert.isIssuer && !(cert.key in [])""" to { it.isIssuer },
                 """cert.key in ["RSA"] && [cert.isIssuer, false] == [true, false]""" to
                     { it.key == "RSA" && it.isIssuer },
                 "!!cert.isIssuer" to { it.isIssuer },
@@ -80,7 +130,7 @@ class RevoktCelTest {
                 "cert.isIssuer" to { it.isIssuer },
             )
         for ((expression, matches) in accepted) {
-            assertEquals(distrusts(matches), table(RevoktCel.compile(expression)), expression)
+            assertAnswers(expression, matches)
         }
     }
 
@@ -132,11 +182,29 @@ class RevoktCelTest {
                 "cert.key == \"rsa\"",
                 "cert.key in [\"RSA\", \"\"]",
                 "cert.isIssuer || \"x\" == \"x\"",
+                // Not a key's hash.
+                "cert.spkiSha256 == \"\"",
+                "cert.spkiSha256 == \"${"a".repeat(63)}\"",
+                "cert.spkiSha256 == \"${"a".repeat(65)}\"",
+                "cert.spkiSha256 == \"${"A".repeat(64)}\"",
+                "cert.spkiSha256 in [\"$A\", \"${"g".repeat(64)}\"]",
+                "cert.spkiSha256 == \"RSA\"",
+                "cert.key == \"$A\"",
+                // A string fact that is not directly beside a literal, and a literal that is not beside one.
+                "cert.key == cert.spkiSha256",
+                "cert.key == cert.key",
+                "cert.isIssuer && cert.key in [cert.key]",
+                "[cert.key] == [\"RSA\"]",
+                "cert.key == (cert.isIssuer ? \"RSA\" : \"ED448\")",
+                "(cert.isIssuer ? cert.key : \"RSA\") == \"RSA\"",
+                "cert.isIssuer || \"RSA\" == \"RSA\"",
+                "cert.isIssuer || \"RSA\" in [\"RSA\"]",
                 // Distrusts nothing, or everything.
                 "false",
                 "true",
                 "cert.key == \"RSA\" && cert.key == \"ED448\"",
                 "cert.key != \"EC_UNNAMED\"",
+                "cert.spkiSha256 == \"$A\" && cert.spkiSha256 == \"$B\"",
                 // Ill-formed Unicode.
                 "cert.isIssuer // \ud800",
             )
@@ -151,6 +219,8 @@ class RevoktCelTest {
         assertTrue("isissuer" in fact.message.orEmpty() || "cert" in fact.message.orEmpty(), fact.message)
         val name = assertFailsWith<IllegalArgumentException> { RevoktCel.compile("cert.key == \"EC_P265\"") }
         assertTrue("EC_P265" in name.message.orEmpty() && "EC_P256" in name.message.orEmpty(), name.message)
+        val hash = assertFailsWith<IllegalArgumentException> { RevoktCel.compile("cert.spkiSha256 == \"AB\"") }
+        assertTrue("64 lowercase hex" in hash.message.orEmpty(), hash.message)
     }
 
     @Test
@@ -164,9 +234,9 @@ class RevoktCelTest {
 
     @Test
     fun `cel reads an expression 250 levels deep and no deeper`() {
-        // cert.isIssuer is two levels: the name, and the selection from it.
-        assertEquals(RevoktCel.compile("cert.isIssuer"), RevoktCel.compile("!".repeat(248) + "cert.isIssuer"))
-        for (more in listOf(249, 600, 4_000)) {
+        // A fact is one level.
+        assertEquals(RevoktCel.compile("!cert.isIssuer"), RevoktCel.compile("!".repeat(249) + "cert.isIssuer"))
+        for (more in listOf(250, 600, 4_000)) {
             assertFailsWith<IllegalArgumentException>("$more") { RevoktCel.compile("!".repeat(more) + "cert.isIssuer") }
         }
         assertFailsWith<IllegalArgumentException> {
@@ -181,17 +251,59 @@ class RevoktCelTest {
     }
 
     @Test
-    fun `cel table equals direct evaluation on all 44 inputs for generated expressions`() {
+    fun `cel writes one table for equal answers, whatever the expression`() {
+        val same =
+            listOf(
+                listOf(
+                    """cert.spkiSha256 == "$A" || cert.spkiSha256 == "$B"""",
+                    """cert.spkiSha256 in ["$B", "$A"]""",
+                    """!(cert.spkiSha256 != "$A" && cert.spkiSha256 != "$B") || cert.spkiSha256 == "$C" && false""",
+                ),
+                listOf(
+                    """cert.isIssuer""",
+                    """cert.isIssuer && (root.isSystem || !root.isSystem) || cert.key == "RSA" && cert.isIssuer""",
+                ),
+                listOf("""cert.key == "RSA"""", """!(cert.key != "RSA") && root.isSystem || cert.key == "RSA""""),
+            )
+        for (expressions in same) {
+            assertEquals(
+                1,
+                expressions.map { RevoktCel.compile(it) }.toSet().size,
+                expressions[0],
+            )
+        }
+        val blocked = RevoktCel.compile("""cert.spkiSha256 in ["$B", "$A"]""").toJson()
+        assertTrue(blocked.endsWith(""""axes":{"cert.spkiSha256":[["$A","$B"]]},"distrusts":"8"}"""), blocked)
+    }
+
+    @Test
+    fun `cel compiles as many key hashes as an expression can hold`() {
+        val hashes = List(59) { it.toString(16).padStart(64, '0') }
+        val list = RevoktCel.compile("cert.spkiSha256 in ${hashes.joinToString(",", "[", "]") { "'$it'" }}").toJson()
+        assertTrue(list.endsWith(""""distrusts":"8"}"""), "a list is one group")
+        // Three hashes for each algorithm a name lists.
+        val names = KeyAlgorithm.entries.map { it.name }.filter { it != "UNKNOWN" }
+        val each = hashes.take(30).mapIndexed { i, h -> "cert.key=='${names[i % 10]}'&&cert.spkiSha256=='$h'" }
+        val table = Table(RevoktCel.compile(each.joinToString("||")).toJson())
+        assertTrue(table.answer(Input(names[7], true, true, hashes[17])))
+        assertTrue(!table.answer(Input(names[7], true, true, hashes[18])))
+    }
+
+    @Test
+    fun `cel table equals direct evaluation on every input for generated expressions`() {
         val compiler =
             CelCompilerFactory
                 .standardCelCompilerBuilder()
                 .addVar("cert.key", SimpleType.STRING)
+                .addVar("cert.spkiSha256", SimpleType.STRING)
                 .addVar("cert.isIssuer", SimpleType.BOOL)
                 .addVar("root.isSystem", SimpleType.BOOL)
                 .build()
         val runtime = CelRuntimeFactory.plannerRuntimeBuilder().build()
+        val curves = KeyAlgorithm.entries.map { it.name }.filter { it.startsWith("EC_") }
+        val tables = HashMap<List<Boolean>, String>()
         var compiled = 0
-        for (seed in 0 until 500) {
+        for (seed in 0 until 1_000) {
             val generated = Generator(Random(seed)).bool(4)
             val what = "seed $seed: ${generated.text}"
             val program = runtime.createProgram(compiler.compile(generated.text).ast)
@@ -204,105 +316,110 @@ class RevoktCelTest {
                 } catch (_: IllegalArgumentException) {
                     null
                 }
-            // Refused exactly when no key, or every key, is distrusted once EC_UNNAMED takes any EC name's answer.
-            val curves = KeyAlgorithm.entries.map { it.name }.filter { it.startsWith("EC_") }
-            val curveAt = inputs.filter { it.key in curves && direct.getValue(it) }.map { it.position }.toSet()
-            val effective = inputs.map { if (it.key == "EC_UNNAMED") it.position in curveAt else direct.getValue(it) }
+            // Refused exactly when nothing, or everything, is distrusted once EC_UNNAMED takes any EC name's answer.
+            val curveAt =
+                inputs.filter { it.key in curves && direct.getValue(it) }.map { it.facts - "cert.key" }.toSet()
+            val effective =
+                inputs.map { if (it.key == "EC_UNNAMED") it.facts - "cert.key" in curveAt else direct.getValue(it) }
             assertEquals(true in effective && false in effective, condition != null, what)
             if (condition != null) {
-                assertEquals(distrusts(direct::getValue), table(condition), what)
+                val json = condition.toJson()
+                val table = Table(json)
+                for ((input, answer) in direct) assertEquals(answer, table.answer(input), "$what on ${input.facts}")
+                // Equal answers, equal table: the first expression with these answers wrote the same.
+                val written = json.substring(json.lastIndexOf("\"axes\":"))
+                assertEquals(tables.getOrPut(direct.values.toList()) { written }, written, what)
+                assertEquals(condition, DistrustCondition.parse(json), what)
                 compiled++
             }
         }
-        assertTrue(compiled > 250, "only $compiled of 500 expressions compiled")
+        assertTrue(compiled > 500, "only $compiled of 1000 expressions compiled")
+        assertEquals(tables.size, tables.values.toSet().size, "other answers, another table")
+        assertTrue(tables.size < compiled - 100, "${tables.size} tables of $compiled: too few expressions agree")
     }
 
     /** An expression of the language, with its value on an input. */
-    private class Generated<T>(
+    private class Generated(
         val text: String,
-        val value: (Input) -> T,
+        val value: (Input) -> Boolean,
     )
 
     private class Generator(
         private val random: Random,
     ) {
-        fun bool(depth: Int): Generated<Boolean> =
-            if (depth == 0 || random.nextInt(11) < 5) {
-                leaf()
-            } else {
-                when (random.nextInt(6)) {
-                    0 -> bool(depth - 1).let { a -> Generated("!(${a.text})") { !a.value(it) } }
-                    1 -> join("&&", depth) { a, b -> a && b }
-                    2 -> join("||", depth) { a, b -> a || b }
-                    3 -> compare(bool(depth - 1), bool(depth - 1)) { a, b -> a == b }
-                    4 -> choose(bool(depth - 1), bool(depth - 1), bool(depth - 1))
-                    else -> compare(string(depth - 1), string(depth - 1)) { a, b -> a == b }
+        fun bool(depth: Int): Generated {
+            if (depth == 0 || random.nextInt(11) < 5) return leaf()
+            val a = bool(depth - 1)
+            val b = bool(depth - 1)
+            return when (random.nextInt(6)) {
+                0 -> {
+                    Generated("!(${a.text})") { !a.value(it) }
                 }
-            }
 
-        private fun leaf(): Generated<Boolean> =
-            when (random.nextInt(5)) {
-                0 -> Generated("cert.isIssuer") { it.isIssuer }
-                1 -> Generated("root.isSystem") { it.isSystem }
-                2, 3 -> compare(string(0), string(0)) { a, b -> a == b }
-                else -> membership()
-            }
-
-        private fun string(depth: Int): Generated<String> =
-            when (random.nextInt(if (depth == 0) 3 else 4)) {
-                0, 1 -> {
-                    Generated("cert.key") { it.key }
+                1 -> {
+                    Generated("(${a.text}) && (${b.text})") { a.value(it) && b.value(it) }
                 }
 
                 2 -> {
-                    KeyAlgorithm.entries
-                        .random(random)
-                        .name
-                        .let { name -> Generated("\"$name\"") { name } }
+                    Generated("(${a.text}) || (${b.text})") { a.value(it) || b.value(it) }
+                }
+
+                3 -> {
+                    Generated("(${a.text}) == (${b.text})") { a.value(it) == b.value(it) }
+                }
+
+                4 -> {
+                    Generated("(${a.text}) != (${b.text})") { a.value(it) != b.value(it) }
                 }
 
                 else -> {
-                    choose(bool(depth - 1), string(depth - 1), string(depth - 1))
+                    val c = bool(depth - 1)
+                    Generated("((${a.text}) ? (${b.text}) : (${c.text}))") {
+                        if (a.value(it)) b.value(it) else c.value(it)
+                    }
                 }
             }
-
-        private fun membership(): Generated<Boolean> {
-            val names =
-                KeyAlgorithm.entries
-                    .shuffled(random)
-                    .take(random.nextInt(1, 6))
-                    .map { it.name }
-            return Generated("cert.key in ${names.joinToString(", ", "[", "]") { "\"$it\"" }}") { it.key in names }
         }
 
-        private fun <T> compare(
-            a: Generated<T>,
-            b: Generated<T>,
-            equal: (T, T) -> Boolean,
-        ): Generated<Boolean> =
-            if (random.nextBoolean()) {
-                Generated("(${a.text}) == (${b.text})") { equal(a.value(it), b.value(it)) }
-            } else {
-                Generated("(${a.text}) != (${b.text})") { !equal(a.value(it), b.value(it)) }
+        private fun leaf(): Generated =
+            when (random.nextInt(6)) {
+                0 -> Generated("cert.isIssuer") { it.isIssuer }
+                1 -> Generated("root.isSystem") { it.isSystem }
+                2, 3 -> comparison("cert.key", KeyAlgorithm.entries.map { it.name }) { it.key }
+                else -> comparison("cert.spkiSha256", HASHES) { it.hash }
             }
 
-        private fun join(
-            operator: String,
-            depth: Int,
-            of: (Boolean, Boolean) -> Boolean,
-        ): Generated<Boolean> {
-            val a = bool(depth - 1)
-            val b = bool(depth - 1)
-            return Generated("(${a.text}) $operator (${b.text})") { of(a.value(it), b.value(it)) }
+        private fun comparison(
+            fact: String,
+            literals: List<String>,
+            value: (Input) -> String?,
+        ): Generated {
+            val literal = literals.random(random)
+            return when (random.nextInt(4)) {
+                0 -> {
+                    Generated("$fact == \"$literal\"") { value(it) == literal }
+                }
+
+                1 -> {
+                    Generated("\"$literal\" == $fact") { value(it) == literal }
+                }
+
+                2 -> {
+                    Generated("$fact != \"$literal\"") { value(it) != literal }
+                }
+
+                else -> {
+                    val names = literals.shuffled(random).take(random.nextInt(1, 6))
+                    Generated("$fact in ${names.joinToString(", ", "[", "]") { "\"$it\"" }}") { value(it) in names }
+                }
+            }
         }
+    }
 
-        private fun <T> choose(
-            condition: Generated<Boolean>,
-            a: Generated<T>,
-            b: Generated<T>,
-        ): Generated<T> =
-            Generated("((${condition.text}) ? (${a.text}) : (${b.text}))") {
-                if (condition.value(it)) a.value(it) else b.value(it)
-            }
+    private companion object {
+        val A = "0a".repeat(32)
+        val B = "b1".repeat(32)
+        val C = "2c".repeat(32)
+        val HASHES = listOf(B, A, C)
     }
 }

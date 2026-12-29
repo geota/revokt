@@ -9,6 +9,7 @@ import dev.revokt.KeyAlgorithm
 import dev.revokt.TerminalKind
 import dev.revokt.engine.distrust.DistrustFile
 import dev.revokt.engine.generation.PathEvidence
+import dev.revokt.engine.policy.Answer
 import dev.revokt.engine.walker.AnchorOrigins
 import okio.ByteString
 
@@ -77,11 +78,18 @@ internal fun ask(
         val isIssuer = index > 0
         val key = cert?.algorithm
         when {
-            key == null -> unread = unread || condition.distrustsAny(isIssuer, isSystem)
-            condition.distrusts(key, isIssuer, isSystem) -> hits += Distrusted(cert.bytesHash, key, isIssuer)
+            key == null -> {
+                unread = unread || condition.distrustsAny(isIssuer, isSystem)
+            }
+
+            condition.distrusts(key, cert.spkiHash, isIssuer, isSystem) != Answer.NONE -> {
+                hits +=
+                    Distrusted(cert.bytesHash, key, isIssuer)
+            }
         }
     }
-    val leafKey = path.certs.first()?.algorithm
+    val leaf = path.certs.first()
+    val leafKey = leaf?.algorithm
     return ConditionAnswer(
         hits,
         complete = path.inDate && !unread && (anchored || !condition.distrustsAny(isIssuer = true, isSystem = null)),
@@ -91,7 +99,7 @@ internal fun ask(
                 listOf(
                     true,
                     false,
-                ).all { condition.distrusts(leafKey, isIssuer = false, isSystem = it) },
+                ).all { condition.distrusts(leafKey, leaf.spkiHash, isIssuer = false, isSystem = it) != Answer.NONE },
     )
 }
 

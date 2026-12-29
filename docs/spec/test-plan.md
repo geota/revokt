@@ -1262,7 +1262,7 @@ tests; **live checks** are informational.
 - **Distrust conditions on a path** (§4.1; 0.4 gates; written with `DistrustCondition.parse`, so without `revokt-cel`):
   - `PolicyPathTest`: a P-256 leaf or issuer under a shipped, an added and an unknown root against conditions on issuers, on
     the leaf and on both → `POLICY` where the table says so; a clean path beside it, before and after → accepted, the hit kept
-    off the path; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a
+    off the path; a blocked key in both certificates of a cross-signed CA; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a
     OneCRL hit on the other path → both rejected; `anchorIn` on a path in date → exempted, on one out of date → rejected.
   - `PolicyUncheckedTest`: each status with no path, a throw before, during and after the walk, an unreadable certificate or key, a
     preload terminal, a path out of date, a path taken away by the search among certificates that are not strict DER →
@@ -1284,6 +1284,10 @@ tests; **live checks** are informational.
   - `ConditionAttackRouteTest` [Robolectric, Conscrypt]: a CA certificate signed over a BOOLEAN of 1 or key-usage padding bits, for a
     host with its own anchors → `POLICY_UNCHECKED`; a path without its root, and a root shipped after `start()` → `POLICY`; a CA of
     one host's configuration → rejected, accepted with an exemption of its anchor.
+  - `DistrustConditionTest`: each refusal of §4.1 "The compiled form"; the round trip; equality; every known value answers as written, and
+    an unknown one, alone and with others, as every value. `RevoktCelTest`: each refusal of "The language"; for generated expressions the
+    table, read by a second reader, equals direct CEL evaluation for every algorithm, position, root, named hash and one other; equal
+    answers → the same table, others → another.
   - `ConditionGoldenTest`: the JSON each release wrote → loads, is written back the same, and gives the recorded answers for twelve
     fixed keys, two of them ones a newer `facts` could name.
   - `ConditionRouteTest` [Robolectric]: the engine and 3-arg overloads' delegate calls, with and without a condition.
@@ -1296,7 +1300,8 @@ tests; **live checks** are informational.
     for an added one; a root the platform dropped and the delegate still trusts → rejected, after a refresh, in the shadow and after
     a first read that failed too; a private CA after such a read → rejected until exempt.
   - `GuideExamplesTest` [JDK trust manager, TLS], over the blocks of `docs/guide/distrusting-keys.md` as the page holds them: each JSON
-    parses, writes itself again and names the CEL beside it; each server of the page's table → as its row says; the condition in the
+    parses, writes itself again and names the CEL beside it; the blocked CA's hash, by the page's Kotlin and its `openssl` command → equal,
+    and its key refused under a renewed certificate too; each server of the page's table → as its row says; the condition in the
     shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
     `GuideConditionsTest`, in `revokt-cel`: the CEL of each block compiles to the JSON beside it.
   - `GuideRunbookTest` [TLS]: the page's emergency runbook from end to end, a cached session, a forged instruction, a restart and the

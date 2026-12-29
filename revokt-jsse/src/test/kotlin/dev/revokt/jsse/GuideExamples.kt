@@ -61,6 +61,14 @@ fun RevoktPolicy.trusting(privateRoot: X509Certificate): RevoktPolicy {
 }
 // endregion exempt
 
+// region hash
+fun keyHash(ca: X509Certificate): String =
+    MessageDigest
+        .getInstance("SHA-256")
+        .digest(ca.publicKey.encoded)
+        .joinToString("") { "%02x".format(it) }
+// endregion hash
+
 // region explain
 fun refusedByCondition(failure: Throwable): Boolean =
     generateSequence(failure) { it.cause }

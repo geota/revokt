@@ -4,12 +4,15 @@
 package dev.revokt
 
 import com.code_intelligence.jazzer.junit.FuzzTest
+import dev.revokt.engine.policy.Answer
+import okio.ByteString.Companion.decodeHex
 
 /**
  * Spec §9.1 target "the distrust condition's compiled form" (§4.1): over any text [DistrustCondition.parse] either
  * throws [IllegalArgumentException] or gives a condition that some input matches and some input does not, whose
- * `toJson()` parses back to an equal condition with the same `toJson()`. Then the input's first bits are taken as a table: it
- * is refused exactly when its effective table is empty or full, and otherwise answers as the table does. With
+ * `toJson()` parses back to an equal condition with the same `toJson()`. Then the input's first bits are taken as the answers
+ * of a condition over two key hashes: it is refused exactly when it distrusts nothing or everything, and otherwise its
+ * table, made as small as it can be, answers as they do, for each unknown value too. With
  * `JAZZER_FUZZ` unset JUnit replays `DistrustConditionFuzzTestInputs/`; the nightly job runs it with `-max_len=16385`, the
  * 16 KiB cap + 1.
  */
@@ -37,55 +40,87 @@ class DistrustConditionFuzzTest {
         }
 
         private fun check(condition: DistrustCondition) {
-            val answers =
-                KeyAlgorithm.entries.flatMap { key ->
-                    listOf(true, false).flatMap { issuer ->
-                        listOf(true, false).map { condition.distrusts(key, issuer, it) }
-                    }
-                }
-            check(true in answers && false in answers) { "an effective table that is empty or full" }
+            val known = KeyAlgorithm.entries.flatMap { k -> FLAGS.map { (i, s) -> condition.distrusts(k, null, i, s) } }
+            check(
+                known.any { it != Answer.NONE } && known.any { it != Answer.ALL },
+            ) { "distrusts nothing or everything" }
             val json = condition.toJson()
             val again = DistrustCondition.parse(json)
             check(again == condition && again.toJson() == json) { "the round trip differs" }
         }
 
-        private fun table(data: ByteArray) {
-            fun bit(
-                key: KeyAlgorithm,
-                issuer: Boolean,
-                system: Boolean,
-            ): Boolean {
-                val i = key.ordinal * 4 + (if (issuer) 2 else 0) + (if (system) 1 else 0)
-                return data.getOrElse(i / 8) { 0 }.toInt() shr (i % 8) and 1 == 1
-            }
+        /** The answer in [data] for one value of each fact. */
+        private fun bit(
+            data: ByteArray,
+            key: KeyAlgorithm,
+            hash: String?,
+            flags: Pair<Boolean, Boolean>,
+        ): Boolean {
+            val i = (key.ordinal * FLAGS.size + FLAGS.indexOf(flags)) * HASHES.size + HASHES.indexOf(hash)
+            return data.getOrElse(i / 8) { 0 }.toInt() shr (i % 8) and 1 == 1
+        }
 
-            fun effective(
-                key: KeyAlgorithm,
+        private fun table(data: ByteArray) {
+            /** Every value tried, by the rule: any curve for one that is not named, any value for null. */
+            fun expected(
+                key: KeyAlgorithm?,
+                hashes: List<String?>,
                 issuer: Boolean,
-                system: Boolean,
-            ): Boolean =
-                if (key ==
-                    KeyAlgorithm.EC_UNNAMED
-                ) {
-                    CURVES.any { bit(it, issuer, system) }
+                system: Boolean?,
+            ): Answer {
+                val keys =
+                    when (key) {
+                        null -> KeyAlgorithm.entries
+                        KeyAlgorithm.EC_UNNAMED -> CURVES
+                        else -> listOf(key)
+                    }
+                val answers =
+                    keys.flatMap { k ->
+                        hashes.flatMap { h ->
+                            FLAGS
+                                .filter { it.first == issuer && (system == null || it.second == system) }
+                                .map { bit(data, k, h, it) }
+                        }
+                    }
+                return if (true !in answers) {
+                    Answer.NONE
+                } else if (false in answers) {
+                    Answer.SOME
                 } else {
-                    bit(key, issuer, system)
+                    Answer.ALL
                 }
-            val inputs =
-                KeyAlgorithm.entries.flatMap { k ->
-                    listOf(true, false).flatMap { i -> listOf(true, false).map { s -> Triple(k, i, s) } }
-                }
-            val expected = inputs.map { (k, i, s) -> effective(k, i, s) }
+            }
             val condition =
                 try {
-                    DistrustCondition.compiled("fuzz", ::bit)
+                    DistrustCondition.compiled("fuzz", HASHES.filterNotNull().toSet()) { key, hash, issuer, system ->
+                        bit(data, key, hash, issuer to system)
+                    }
                 } catch (_: IllegalArgumentException) {
                     null
                 }
-            check((condition == null) == (true !in expected || false !in expected)) { "refused: ${condition == null}" }
+            val known =
+                KeyAlgorithm.entries.flatMap { k ->
+                    HASHES.flatMap { h -> FLAGS.map { (i, s) -> expected(k, listOf(h), i, s) } }
+                }
+            val refused = known.none { it != Answer.NONE } || known.none { it == Answer.NONE }
+            check((condition == null) == refused) { "refused: ${condition == null}" }
             if (condition == null) return
-            check(inputs.map { (k, i, s) -> condition.distrusts(k, i, s) } == expected) { "the table differs" }
+            for (key in KeyAlgorithm.entries + null) {
+                for ((issuer, system) in FLAGS + listOf(true to null, false to null)) {
+                    for (hash in HASHES) {
+                        val read = condition.distrusts(key, (hash ?: OTHER).decodeHex(), issuer, system)
+                        check(read == expected(key, listOf(hash), issuer, system)) { "$key $hash $issuer $system" }
+                    }
+                    val any = condition.distrusts(key, null, issuer, system)
+                    check(any == expected(key, HASHES, issuer, system)) { "$key, any hash, $issuer $system" }
+                }
+            }
             check(condition)
         }
+
+        private val FLAGS: List<Pair<Boolean, Boolean>> =
+            listOf(false, true).flatMap { a -> listOf(false, true).map { a to it } }
+        private val HASHES = listOf("0a".repeat(32), "b1".repeat(32), null)
+        private val OTHER = "ff".repeat(32)
     }
 }

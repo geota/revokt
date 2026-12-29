@@ -1,1 +1,1 @@
-{"conditionFormat":1,"facts":1,"expression":"cert.key == \"EC_P256\"","distrusts":{"EC_P256":["LEAF_SYSTEM","LEAF_ADDED","ISSUER_SYSTEM","ISSUER_ADDED"]}}
+{"conditionFormat":1,"facts":1,"expression":"cert.key == \"EC_P256\"","axes":{"cert.key":[["EC_P256"]]},"distrusts":"8"}

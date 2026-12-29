@@ -24,6 +24,7 @@ import dev.revokt.engine.walker.RootIdentity
 import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.bytesHash
+import dev.revokt.engine.walker.keyHash
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.FixtureOids
 import dev.revokt.testing.FixtureWorld
@@ -33,24 +34,38 @@ import java.security.spec.ECGenParameterSpec
 
 /** The two conditions of docs/design/policy.md §2 and others, as compiled, with the chains to ask them about. */
 internal object Conditions {
-    private fun compiled(
+    private const val ISSUER = ""","cert.isIssuer":[false,true]"""
+    private const val SYSTEM = ""","root.isSystem":[false,true]"""
+
+    /** A condition on P-256 keys and what [axes] adds. */
+    private fun p256(
         expression: String,
-        vararg positions: String,
+        axes: String,
+        distrusts: String,
     ): DistrustCondition =
         DistrustCondition.parse(
-            """{"conditionFormat":1,"facts":1,"expression":"$expression","distrusts":{"EC_P256":[""" +
-                positions.joinToString { "\"$it\"" } + "]}}",
+            """{"conditionFormat":1,"facts":1,"expression":"$expression",""" +
+                """"axes":{"cert.key":[["EC_P256"]]$axes},"distrusts":"$distrusts"}""",
         )
 
-    val P256_ISSUERS = compiled("p256-issuers", "ISSUER_SYSTEM")
-    val P256_ANYWHERE =
-        compiled("p256-anywhere", "LEAF_SYSTEM", "LEAF_ADDED", "ISSUER_SYSTEM", "ISSUER_ADDED")
+    val P256_ISSUERS = p256("p256-issuers", ISSUER + SYSTEM, "10")
+    val P256_ANYWHERE = p256("p256-anywhere", "", "8")
 
     /** `!cert.isIssuer && cert.key == "EC_P256"`. */
-    val P256_LEAF = compiled("p256-leaf", "LEAF_SYSTEM", "LEAF_ADDED")
+    val P256_LEAF = p256("p256-leaf", ISSUER, "8")
 
     /** `!cert.isIssuer && root.isSystem && cert.key == "EC_P256"`. */
-    val P256_LEAF_SYSTEM = compiled("p256-leaf-system", "LEAF_SYSTEM")
+    val P256_LEAF_SYSTEM = p256("p256-leaf-system", ISSUER + SYSTEM, "40")
+
+    /** `cert.spkiSha256 in [...]`, over the keys of [blocked]. */
+    fun blocking(vararg blocked: FixtureCert): DistrustCondition =
+        DistrustCondition.parse(
+            """{"conditionFormat":1,"facts":1,"expression":"blocked",""" +
+                """"axes":{"cert.spkiSha256":[[${blocked.map {
+                    it.keyHash.hex()
+                }.sorted().joinToString { "\"$it\"" }}]]},""" +
+                """"distrusts":"8"}""",
+        )
 }
 
 /** This policy with [condition]. */

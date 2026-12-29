@@ -40,10 +40,14 @@ class ConditionEvidenceTest : EvidenceFixtures() {
     private val platform = platform(root, rsaRoot)
     private val chain = listOf(leaf(issuing), issuing.certificate, weak.certificate)
 
-    private fun p256(vararg positions: String): DistrustCondition =
+    /** P-256 issuers, under a root the platform ships or one that was added, by [position]. */
+    private fun p256(position: String): DistrustCondition =
         DistrustCondition.parse(
-            """{"conditionFormat":1,"facts":1,"expression":"P-256","distrusts":{"EC_P256":[""" +
-                positions.joinToString(",") { "\"$it\"" } + "]}}",
+            """{"conditionFormat":1,"facts":1,"expression":"P-256",""" +
+                """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},"distrusts":"${mapOf(
+                    "ISSUER_SYSTEM" to "10",
+                    "ISSUER_ADDED" to "20",
+                ).getValue(position)}"}""",
         )
 
     /** A platform that ships [roots], or with null cannot say which it ships, and counts how often it is asked. */

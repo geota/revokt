@@ -39,10 +39,15 @@ class ConditionAttackRouteTest {
     private val weak = pki.root("P-256 root")
     private val strong = pki.root("P-384 root", RealPki.newKeys("secp384r1"))
 
-    private fun condition(vararg positions: String) =
+    /** P-256 issuers, under every root or those the platform ships. */
+    private fun condition(everyRoot: Boolean) =
         DistrustCondition.parse(
             """{"conditionFormat":1,"facts":1,"expression":"P-256 issuers",""" +
-                """"distrusts":{"EC_P256":[${positions.joinToString { "\"$it\"" }}]}}""",
+                if (everyRoot) {
+                    """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true]},"distrusts":"4"}"""
+                } else {
+                    """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},"distrusts":"10"}"""
+                },
         )
 
     /** The rules that fire for [chain], none where it is accepted, null where the platform refuses it; [started] runs between `start()` and the call. */
@@ -180,7 +185,7 @@ class ConditionAttackRouteTest {
         val ca = pki.issue("CA", weak, ca = true, keys = RealPki.newKeys("secp384r1"))
         val cross = pki.issue(ca, strong)
         val leaf = pki.issue(HOST, ca, ca = false)
-        val both = condition("ISSUER_SYSTEM", "ISSUER_ADDED")
+        val both = condition(everyRoot = true)
         val factory = CertificateFactory.getInstance("X.509", conscrypt)
         for ((name, der) in variants(ca.der)) {
             val copy = factory.generateCertificate(der.inputStream()) as X509Certificate
@@ -212,7 +217,7 @@ class ConditionAttackRouteTest {
     fun `a path without its root, or to a root shipped since the snapshot, is not under an added root`() {
         val ca = pki.issue("P-256 CA", strong, ca = true)
         val chain = listOf(pki.issue(HOST, ca, ca = false).x509, ca.x509)
-        val system = condition("ISSUER_SYSTEM")
+        val system = condition(everyRoot = false)
         val rejected = setOf(PolicyRule.POLICY)
         withStore(mapOf("system:1" to strong.x509)) {
             assertEquals(rejected, rules(AnsweringDelegate(arrayOf(strong.x509)) { it + strong.x509 }, system, chain))
@@ -236,7 +241,7 @@ class ConditionAttackRouteTest {
         val chain = listOf(pki.issue(HOST, weak, ca = false).x509)
         val delegate = AnsweringDelegate(arrayOf(strong.x509)) { it + weak.x509 }
         withStore(mapOf("system:1" to strong.x509)) {
-            val system = condition("ISSUER_SYSTEM")
+            val system = condition(everyRoot = false)
             assertEquals(setOf(PolicyRule.POLICY), rules(delegate, system, chain))
             assertEquals(emptySet<PolicyRule>(), rules(delegate, system, chain, exempt = weak.x509))
         }
