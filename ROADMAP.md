@@ -24,11 +24,11 @@ follows the critical path in
 | [0.2](#02-a-working-engine) | A minimal working `Revokt`: path walker, signed Mozilla feed, in-memory updates | 4 weeks | ✅ done, not released |
 | [0.3](#03-usable-in-apps) | Usable in apps: durable store, OkHttp and Ktor bindings, Android, WorkManager | 5 weeks | 🚧 in progress |
 | [M2: 0.4](#m2-04-intermediates-onecrl-and-crlsets) | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets | | 🚧 built, not released |
-| [M5, step A](#m5-merkle-tree-certificates) | Merkle Tree Certificates are recognised | | 🚧 designed |
-| [CEL](#cel) | "No P-256": an app stops trusting a kind of key, with a CEL condition | | 🚧 designed |
-| [M4](#m4-distrust) | Per-anchor distrust dates | | 🚧 designed |
+| [M5, step A](#m5-merkle-tree-certificates) | Merkle Tree Certificates are recognised | | 🚧 built, not released |
+| [CEL](#cel) | "No P-256": an app stops trusting a kind of key, with a CEL condition | | 🚧 built, not released |
+| [M4](#m4-distrust) | Per-anchor distrust dates | | 🚧 built, not released |
 | [M3](#m3-certificate-transparency) | Certificate Transparency policy | | 🚧 designed |
-| [More CEL](#more-cel) | Conditions over dates and key hashes, and exemptions | | ⏳ not started |
+| [More CEL](#more-cel) | Conditions over dates and key hashes, and exemptions | | 🚧 designed |
 | 1.0 | The API promise | | ⏳ after the rest |
 
 ✅ done · 🚧 in progress · ⏳ not started
@@ -140,7 +140,7 @@ Merkle Tree Certificates as X.509 certificates in the ordinary evaluation:
 ## CEL
 
 An app says that it no longer trusts certificates issued by, or holding, a kind of key, P-256 first. Off by default. The rule is a
-CEL condition that the new `revokt-cel` compiles to a small table, so the app needs no CEL library. The engine holds no condition
+CEL condition that `revokt-cel` compiles to a small table, so the app needs no CEL library. The engine holds no condition
 of its own; the guide has tested P-256 examples to paste. Chrome and Firefox stop trusting P-256 CA keys in public chains on
 2027-03-15.
 

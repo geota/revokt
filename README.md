@@ -335,7 +335,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ⏳ | Baseline Profile | 0.3 |
 | ✅ | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets (opt-in) | M2 (0.4 → 1.0) |
 | ⏳ | Certificate Transparency policy | M3 |
-| ⏳ | Per-anchor distrust | M4 |
+| ✅ | Per-anchor distrust dates | M4 |
 | ⏳ | Merkle Tree Certificates | M5 |
 
 ✅ done · 🚧 in progress · ⏳ not started. The [roadmap](ROADMAP.md) has the detail.
