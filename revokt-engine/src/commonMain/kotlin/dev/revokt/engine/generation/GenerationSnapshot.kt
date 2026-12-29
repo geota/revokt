@@ -5,6 +5,7 @@ package dev.revokt.engine.generation
 
 import dev.revokt.Dataset
 import dev.revokt.Freshness
+import dev.revokt.engine.ct.CtLogList
 import dev.revokt.engine.distrust.DistrustFile
 import dev.revokt.engine.preload.PreloadSet
 
@@ -43,6 +44,10 @@ internal class GenerationSnapshot(
             require((dataset == Dataset.DISTRUST && live) == (generation.dates != null)) {
                 "$dataset: distrust dates are set exactly on a live DISTRUST generation"
             }
+            // Two-way (ct-logs.md): a CT_LOGS generation is its list, which nothing else carries.
+            require((dataset == Dataset.CT_LOGS && live) == (generation.ctLogs != null)) {
+                "$dataset: a log list is set exactly on a live CT_LOGS generation"
+            }
             // Two-way too (§7.1): a LAST_VERIFIED_POLL generation's floor, UNCHANGED and _since read its signed <ts>, so
             // one published without it would read as no generation loaded and drop the rollback floor.
             val polled = generation.freshness == Freshness.LAST_VERIFIED_POLL && live
@@ -78,6 +83,17 @@ internal class GenerationSnapshot(
 
     /** The distrust dates of roots (spec §4.2), null with no `DISTRUST` generation: then nothing asks for them. */
     val dates: DistrustFile? get() = datasets[Dataset.DISTRUST]?.dates
+
+    /**
+     * The Certificate Transparency log list while it is usable at [nowMillis] (ct-logs.md "Freshness"): under 70 days
+     * since the last verified poll, 0 when the clock is behind it. Null when it is older, or with no `CT_LOGS` generation.
+     */
+    fun usableCtLogs(nowMillis: Long): CtLogList? {
+        val generation = datasets[Dataset.CT_LOGS] ?: return null
+        val polled = generation.sourceTimestampMillis ?: return null
+        val usable = nowMillis < polled || nowMillis - polled < CtLogList.UNUSABLE_AT_MILLIS
+        return generation.ctLogs.takeIf { usable }
+    }
 
     /**
      * The L1/L2 datasets the path layer tests (onecrl.md §4 "Where it runs"): each one with a generation, with its
@@ -122,6 +138,8 @@ internal class GenerationSnapshot(
  *   the generation carries its handle, so it prepares nothing and reads no coverage again.
  * - [dates]: a `DISTRUST` generation's file (spec §4.2): set exactly when the dataset is `DISTRUST` and [generationId] is
  *   set, which [GenerationSnapshot] checks.
+ * - [ctLogs]: a `CT_LOGS` generation's list (ct-logs.md): set exactly when the dataset is `CT_LOGS` and [generationId] is
+ *   set, which [GenerationSnapshot] checks.
  */
 internal data class DatasetGeneration(
     val generationId: String?,
@@ -137,6 +155,7 @@ internal data class DatasetGeneration(
     val preload: PreloadSet? = null,
     val crlite: CrliteHandle? = null,
     val dates: DistrustFile? = null,
+    val ctLogs: CtLogList? = null,
 ) {
     /** The generation's signed `<ts>` (spec §7.1), never a `LAST_VERIFIED_POLL` dataset's poll time. */
     val signedTimestamp: Long?

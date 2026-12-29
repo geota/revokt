@@ -34,7 +34,7 @@ import dev.revokt.safeLog
 /**
  * The updater of one Remote Settings source (spec §7.1 "Datasets in one sync"): [syncOnce] reads `monitor/changes` once
  * and then syncs each dataset's collection on its own ([DatasetSync.sync]), in the order `CRLITE`, `ONECRL`,
- * `INTERMEDIATES` ([SYNC_ORDER]), each with its own `updater.json`, watermark, cursor and `lastVerified*`, so one
+ * `INTERMEDIATES`, `CT_LOGS` ([SYNC_ORDER]), each with its own `updater.json`, watermark, cursor and `lastVerified*`, so one
  * dataset's failure never stops or rolls back another's install. The schedule is the loader's (#147), which runs
  * [syncOnce] on its dispatcher, never two at once.
  *
@@ -439,6 +439,7 @@ internal class RemoteSettingsSync(
         }
 
         /** The datasets of a Remote Settings source, in the order one sync syncs them (spec §7.1). */
-        val SYNC_ORDER: List<Dataset> = listOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES)
+        val SYNC_ORDER: List<Dataset> =
+            listOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES, Dataset.CT_LOGS)
     }
 }

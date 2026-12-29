@@ -38,9 +38,9 @@ at load from the records; no key is named after an attachment. A seed's `attachm
 filename f, is looked up by it ([seed-archive.md](seed-archive.md)) and is mapped by this rule at load. Two attachments that map to
 one name fail the generation before any body is fetched: `SyncOutcome.FAILED` with `INDEX_INCONSISTENT`, and
 `SEED_UNREADABLE` for a seed (`buildIndex` refuses it). 0.2's in-memory store keeps its generation directories with
-`meta.json` until this layout replaces them in 0.3; no stored data depends on them. A dataset whose records carry no attachment (M2's `ONECRL`, [onecrl.md §2](onecrl.md#2-onecrl)) has generation files,
+`meta.json` until this layout replaces them in 0.3; no stored data depends on them. A dataset whose records carry no attachment (M2's `ONECRL`, [onecrl.md §2](onecrl.md#2-onecrl), and M3's `CT_LOGS`, [ct-logs.md](ct-logs.md)) has generation files,
 `current` and `updater.json` only, with no blobs and no `index.bin`. Path segments for dataset and
-channel are lowercase enum names; persisted enum values are names, never ordinals:
+channel are lowercase enum names with `-` for `_` (`ct-logs/all/`, `StoreLayoutTest`); persisted enum values are names, never ordinals:
 - `store.version`: integer, `1` in 0.3, read before anything else, after the open's temp sweep (§3); the file holds
   ASCII decimal `[1-9][0-9]{0,8}` and nothing else, no newline (`StoreVersionTest`, `StoreVersionFuzzTest`); an empty
   store (its root holds no entry other than `.lock` and temp files) is initialised silently with `1`; a non-empty store
@@ -114,7 +114,8 @@ generation `H`:
 2. schema-check `records` for the channel (`CrliteSchema`, capped at `MAX_CHANGESET_RECORDS`) and place the filters
    (`buildIndex`'s placement, [seed-archive.md](seed-archive.md)); [M2] an `INTERMEDIATES` generation's steps 2 to 4
    are [intermediates.md](intermediates.md)'s, and an `ONECRL` generation's step 2 checks `records` under
-   [onecrl.md §2](onecrl.md#2-onecrl)'s record rules, with no cap but the size cap, its steps 3 and 4 being void;
+   [onecrl.md §2](onecrl.md#2-onecrl)'s record rules, with no cap but the size cap, its steps 3 and 4 being void; [M3] a `CT_LOGS` generation's step 2 checks
+   them under [ct-logs.md](ct-logs.md) "Records", its steps 3 and 4 being void too;
 3. read each placed filter's blob, check that it has its record's `attachment.size` and re-hash it against
    `attachment.hash`;
 4. rebuild `index.bin` with `buildIndex` (≤ 1 MiB, §3.2) and build `GenerationFiles` under the derived names, from

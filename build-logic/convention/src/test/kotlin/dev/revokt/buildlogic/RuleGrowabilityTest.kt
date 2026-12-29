@@ -67,7 +67,7 @@ class RuleGrowabilityTest {
                 "DENYLIST", "ONECRL", "CRLSET", "ISSUER_UNKNOWN_TO_MOZILLA", "MTC_UNCHECKED", "POLICY", "POLICY_UNCHECKED",
                 "DISTRUST", "DISTRUST_UNCHECKED",
             )
-        val m2Datasets = setOf("INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST", "DISTRUST")
+        val m2Datasets = setOf("INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST", "DISTRUST", "CT_LOGS")
         val before =
             committed.lines().filterNot { line ->
                 val cells = line.split("\t")
@@ -184,10 +184,10 @@ class RuleGrowabilityTest {
     fun `preset rows are frozen, and a new dataset's rows are allowed only outside the staleness map`() {
         assertOne(problems(committed.replace("DEFAULT\tCRLITE\t86400000", "DEFAULT\tCRLITE\t43200000")), "[presets] row DEFAULT", "signedSourceFailingAfterMillis")
         assertOne(problems(committed.replace("STRICT\tCRLITE\t259200000\t2592000000", "STRICT\tCRLITE\t259200000\t2592000001")), "row STRICT/CRLITE", "rejectStaleAfterMillis")
-        val outside = "$committed\nDEFAULT\tCT_LOGS\t-\t-\nSTRICT\tCT_LOGS\t-\t-\n"
+        val outside = "$committed\nDEFAULT\tNEW_SET\t-\t-\nSTRICT\tNEW_SET\t-\t-\n"
         assertEquals(emptyList(), problems(outside))
-        val stale = "$committed\nSTRICT\tCT_LOGS\t259200000\t-\n"
-        assertOne(problems(stale), "[datasets] row STRICT/CT_LOGS was added", "set both staleness columns")
+        val stale = "$committed\nSTRICT\tNEW_SET\t259200000\t-\n"
+        assertOne(problems(stale), "[datasets] row STRICT/NEW_SET was added", "set both staleness columns")
     }
 
     @Test

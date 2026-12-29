@@ -2979,6 +2979,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     failure names the licence.
   - Predicate version 2 replaces version 1 before any denylist was released.
   - The dates alone are no revocation source, so `NO_REVOCATION_SOURCE` still warns.
+<<<<<<< HEAD
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **embedded SCTs are ignored when the parse skipped bytes of the leaf's TBS (B220).** The design does
   not name this case. A log or a CA may have read the skipped bytes otherwise, so what was signed is not known, and guessing could only make an SCT
   fail or pass by accident. Firefox refuses such a certificate; certificate-transparency-go drops some of the bytes and refuses others. An SCT
@@ -2993,3 +2994,22 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **certificate-transparency-go is the independent reader (B224).** The Go producer oracle already pins v1.3.2, so an `sct` mode there adds
   no dependency. Its answers are recorded, as the producer's are, so `check` needs no Go. A new replay input with an SCT list needs a new recording. The
   vector for an SCT from the TLS extension is its test data (Apache-2.0), since no committed handshake holds one.
+
+||||||| parent of fdd0d1af (feat(engine): sync and hold Mozilla's Certificate Transparency log list)
+
+=======
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the design's four open points take its recommended answers (B210).** docs/design/certificate-transparency.md §13:
+  the three CT rules reject in `STRICT` from their first release; an old or missing list rejects there too; the list is not in the seed; `CT`
+  can be exempted. The log list's part builds only the third: `CT_LOGS` has no seed. The other three bind the part that adds the rules.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **every Remote Settings source downloads `ct-logs`, with no opt-out (B211).** As for `onecrl`
+  and `intermediates`. A mirror that does not serve the collection reports each sync `FAILED` for `CT_LOGS`, and backs off, though its other
+  datasets install. An opt-out would let an app hold rules it can never answer.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **one bad record refuses the whole list (B212).** OneCRL skips a bad record, since an entry
+  less revokes less. Here a skipped log would turn good SCTs into SCTs of an unknown log, and an unread `admissible` could keep a distrusted log.
+  The old list stays usable for up to 70 days.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the loaded list holds only the logs that count (B213).** Every record is checked, then
+  logs with `admissible` or `crlite_enrolled` false are dropped, so no reader can forget the test. An SCT from one reads as from an unknown log.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the store segment is `ct-logs` (B214).** Segments were the enum name in lower case; `_` now
+  becomes `-`, as in the collection's name. No older dataset's name has a `_`, so no stored path moves.
+
+>>>>>>> fdd0d1af (feat(engine): sync and hold Mozilla's Certificate Transparency log list)

@@ -67,6 +67,7 @@ public final class dev/revokt/CrliteQueryResult : java/lang/Enum {
 public final class dev/revokt/Dataset : java/lang/Enum {
 	public static final field CRLITE Ldev/revokt/Dataset;
 	public static final field CRLSET Ldev/revokt/Dataset;
+	public static final field CT_LOGS Ldev/revokt/Dataset;
 	public static final field DENYLIST Ldev/revokt/Dataset;
 	public static final field DISTRUST Ldev/revokt/Dataset;
 	public static final field INTERMEDIATES Ldev/revokt/Dataset;

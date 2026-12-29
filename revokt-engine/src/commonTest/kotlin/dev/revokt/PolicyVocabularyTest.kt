@@ -68,7 +68,7 @@ class PolicyVocabularyTest {
                         "UNSUPPORTED_ALGORITHM",
                         "PLATFORM_ONLY",
                     ),
-                "Dataset" to listOf("CRLITE", "INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST", "DISTRUST"),
+                "Dataset" to listOf("CRLITE", "INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST", "DISTRUST", "CT_LOGS"),
                 "ChainSource" to listOf("PLATFORM", "RECONSTRUCTED", "MIXED"),
                 "ParseReason" to listOf("STRUCTURE", "OVERSIZE", "PRODUCER_UNKEYABLE"),
                 "KeyabilityClause" to

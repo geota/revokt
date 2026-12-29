@@ -12,11 +12,12 @@ builds on. Its companions:
   parser oracle (normative);
 - [testing.md](testing.md), [name-constraints.md](name-constraints.md), [trust-managers.md](trust-managers.md),
   [android.md](android.md), [ktor.md](ktor.md), [store.md](store.md), [seed-archive.md](seed-archive.md),
-  [x5u-chain.md](x5u-chain.md), [intermediates.md](intermediates.md), [onecrl.md](onecrl.md) and [crlset.md](crlset.md):
+  [x5u-chain.md](x5u-chain.md), [intermediates.md](intermediates.md), [onecrl.md](onecrl.md), [crlset.md](crlset.md) and
+  [ct-logs.md](ct-logs.md):
   §3's test kit, §5.1's nameConstraints rule, §5.1's trust managers per delegate and fresh evaluation, §5.2's Android
   binding, §5.4's Ktor adapters, §6.5's store with §3's storage seam, §6.5's seed archive and writer, §7.1's x5u chain,
-  §7.4's intermediate preloading, §7.5's OneCRL and denylist with §5.5's L1/L2 layer, and §7.5's Chrome CRLSets
-  (normative);
+  §7.4's intermediate preloading, §7.5's OneCRL and denylist with §5.5's L1/L2 layer, §7.5's Chrome CRLSets, and
+  §7.6's CT log list (normative);
 - [references.md](references.md): Appendix A, the verification log;
 - [CHANGELOG.md](CHANGELOG.md): what each revision changed, and why;
 - [`docs/design/`](../design/): non-normative notes for later milestones and cut features, each promoted into this
@@ -343,7 +344,7 @@ val revokt.evaluator: Evaluator; fun Revokt.Builder.pkixFallback(enabled: Boolea
 class SeedSource internal constructor(…) { companion object { fun none(): SeedSource } }   // jvmMain; internal open(): okio.Source? (Okio never appears in a public signature)
 // jvmMain: fun interface SeedOpener { fun open(): java.io.InputStream? }   // one functional type, usable from Java as a lambda; the companion also has @JvmStatic fun of(opener: SeedOpener): SeedSource /* asset packs, a downloaded seed; re-opened on every start task and sync() seed re-check; wrapped into okio internally */, @JvmStatic fun fromResource(path: String): SeedSource and @JvmStatic fun bundled(): SeedSource /* resolve through SeedSource::class.java.classLoader, then the thread context loader, in that order (app servers) */
 // jvmMain: object JvmSeedSource { @JvmStatic fun fromPath(path: java.nio.file.Path): SeedSource }   // mirrors JvmStorage
-class MozillaRemoteSettings private constructor(…) { class Builder { fun baseUrl(url: String): Builder; fun bucket(name: String): Builder /* security-state */; fun collection(dataset: Dataset, name: String): Builder /* cert-revocations; M2: onecrl for ONECRL, onecrl.md §2; intermediates for INTERMEDIATES, §7.4 */; fun attachmentBaseUrl(url: String?): Builder /* default null: read from the server root's capabilities.attachments.base_url once per sync; a value pins it, §7.1 */; fun allowedDomains(domains: Set<String>): Builder /* default cdn.mozilla.net; a host is allowed when it equals a domain or ends with '.' and one, §7.1 */; fun x5uHostRewrite(from: String, to: String): Builder /* applied to the parsed x5u URI host before the allowedDomains check; domains and rewrite targets are compared exactly, ASCII case included; makes a byte-for-byte reverse proxy of the three Mozilla hosts a supported mirror, §7.1. MozillaRemoteSettings.Builder.build() throws IllegalArgumentException when collection() names a dataset other than CRLITE, ONECRL and INTERMEDIATES, the ones a Remote Settings sync reads, when no root is pinned or a pin is not 32 bytes, when allowedDomains does not allow `to`, when an allowedDomains entry is a single label (such as `net`, which would allow a whole top-level domain), and when an allowedDomains entry, or either side of an x5uHostRewrite, is not a host name in the grammar X5uUrl checks at fetch time: labels of 1 to 63 ASCII letters, digits and '-' that start and end with a letter or digit, separated by single dots, a name of at most 253 characters, no trailing dot, and a last label that starts with a letter (so no IP literal, and java.net.URI reads the host); upper case is allowed, since comparison is exact; so build() and the fetch-time check accept the same set  */; fun pinnedRootSpkiSha256s(hashes: Collection<ByteArray>): Builder /* compared by content; at least one, 32 bytes each */; fun userAgent(ua: String): Builder; fun sourceId(id: String): Builder /* default "mozilla-remote-settings"; the updater.json key */; fun build(): MozillaRemoteSettings }; companion object { @JvmField val DEFAULT: MozillaRemoteSettings }; fun newBuilder(): Builder }   // a configuration input with no public getters (the engine reads it; upki's fetch_url is private too), so a mirror is DEFAULT.newBuilder() plus its overrides; the content signature is read from metadata.signatures[], each entry's signature, x5u and mode (an entry is tried when its mode is absent, null or "p384ecdsa", and skipped for any other value; the algorithm is never derived from it); metadata.signature is not read (§7.1)
+class MozillaRemoteSettings private constructor(…) { class Builder { fun baseUrl(url: String): Builder; fun bucket(name: String): Builder /* security-state */; fun collection(dataset: Dataset, name: String): Builder /* cert-revocations; M2: onecrl for ONECRL, onecrl.md §2; intermediates for INTERMEDIATES, §7.4; M3: ct-logs for CT_LOGS, §7.6 */; fun attachmentBaseUrl(url: String?): Builder /* default null: read from the server root's capabilities.attachments.base_url once per sync; a value pins it, §7.1 */; fun allowedDomains(domains: Set<String>): Builder /* default cdn.mozilla.net; a host is allowed when it equals a domain or ends with '.' and one, §7.1 */; fun x5uHostRewrite(from: String, to: String): Builder /* applied to the parsed x5u URI host before the allowedDomains check; domains and rewrite targets are compared exactly, ASCII case included; makes a byte-for-byte reverse proxy of the three Mozilla hosts a supported mirror, §7.1. MozillaRemoteSettings.Builder.build() throws IllegalArgumentException when collection() names a dataset other than CRLITE, ONECRL, INTERMEDIATES and CT_LOGS, the ones a Remote Settings sync reads, when no root is pinned or a pin is not 32 bytes, when allowedDomains does not allow `to`, when an allowedDomains entry is a single label (such as `net`, which would allow a whole top-level domain), and when an allowedDomains entry, or either side of an x5uHostRewrite, is not a host name in the grammar X5uUrl checks at fetch time: labels of 1 to 63 ASCII letters, digits and '-' that start and end with a letter or digit, separated by single dots, a name of at most 253 characters, no trailing dot, and a last label that starts with a letter (so no IP literal, and java.net.URI reads the host); upper case is allowed, since comparison is exact; so build() and the fetch-time check accept the same set  */; fun pinnedRootSpkiSha256s(hashes: Collection<ByteArray>): Builder /* compared by content; at least one, 32 bytes each */; fun userAgent(ua: String): Builder; fun sourceId(id: String): Builder /* default "mozilla-remote-settings"; the updater.json key */; fun build(): MozillaRemoteSettings }; companion object { @JvmField val DEFAULT: MozillaRemoteSettings }; fun newBuilder(): Builder }   // a configuration input with no public getters (the engine reads it; upki's fetch_url is private too), so a mirror is DEFAULT.newBuilder() plus its overrides; the content signature is read from metadata.signatures[], each entry's signature, x5u and mode (an entry is tried when its mode is absent, null or "p384ecdsa", and skipped for any other value; the algorithm is never derived from it); metadata.signature is not read (§7.1)
 @JvmOverloads fun revokt.sslContext(delegate: X509TrustManager? = null, keyManagers: Array<KeyManager>? = null): SSLContext
 fun RevoktTrustManager.status(): TrustManagerStatus; suspend fun RevoktTrustManager.awaitReady(); fun RevoktTrustManager.readyFuture(): CompletableFuture<Void>   // = the owning Revokt's; kept so a binding that holds only the trust manager can wait
 fun RevoktTrustManager.refreshAnchors(): CompletableFuture<Void>   // rebuilds the anchor snapshot on the loader (rate-limited by ANCHOR_REFRESH_MIN_INTERVAL; a failed rebuild keeps the snapshot); for delegates that reload their trust store
@@ -447,7 +448,7 @@ sealed class Finding {
     //   candidatesDropped: Int — presented or platform-built certificates the parser rejected and the walker never saw (§9.2 issuer corpus); also RevoktStatus.candidatesDropped
     //   walkStats — verifications (verifier calls) and candidatesExplored (the work budget's count): the walker's counters
     class Crlite : Finding() { val result: CrliteQueryResult; val issuerSpkiSha256: ByteArray?; val coverageEndMillis: Long? }
-    class DataState : Finding() { val dataset: Dataset; val generationId: String?   // "<changeset timestamp>/<last applied record id>", the last filter in buildIndex placement order (the full, then deltas by (effectiveTimestamp, id)); seed: seed id; M2 ONECRL and INTERMEDIATES: "<changeset timestamp>", their seed's too (onecrl.md §2, §7.4); null ⇔ no generation
+    class DataState : Finding() { val dataset: Dataset; val generationId: String?   // "<changeset timestamp>/<last applied record id>", the last filter in buildIndex placement order (the full, then deltas by (effectiveTimestamp, id)); seed: seed id; M2 ONECRL and INTERMEDIATES: "<changeset timestamp>", their seed's too (onecrl.md §2, §7.4); M3 CT_LOGS: "<changeset timestamp>"; null ⇔ no generation
         val freshness: Freshness?; val fromSeed: Boolean; val sourceTimestampMillis: Long?; val ageMillis: Long?   // now − sourceTimestampMillis, clamped at 0 when the signed timestamp is ahead of the local clock (§7.1: no rule reads the local clock against signed data)
         val pending: Boolean                             // true until the loader's start task installs a generation for this dataset or ends (the seed step, then the first sync when a fetching source is configured, §5.1; in-process; the §8 STALE gate is the persisted one); false at the end of the start task whatever it found, a fetching source configured or not (`CrliteRuntimePollTest` "with no seed pending holds through the first sync"); Rule.NO_DATA never fires while pending (§5.1 overload table)
         val seedFormat: Int?                             // when fromSeed
@@ -1670,7 +1671,7 @@ the x5u validity (`CLOCK_SKEW`).
 **[M2] Datasets in one sync.** A sync of the Remote Settings source reads `monitor/changes` once, which gives each
 dataset its `_expected` (a response that does not list a dataset's collection exactly once fails that dataset with
 `CHANGESET_MALFORMED`), and then syncs each dataset's collection as this section syncs one, on its own, in the order
-`CRLITE`, `ONECRL`, `INTERMEDIATES`: each has its own `updater.json`, watermark, cursor and `lastVerified*`, which
+`CRLITE`, `ONECRL`, `INTERMEDIATES`, then [M3] `CT_LOGS`: each has its own `updater.json`, watermark, cursor and `lastVerified*`, which
 advance from its own outcome, and one dataset's failure never stops or rolls back another's install
 (`MultiDatasetSyncTest`; [onecrl.md](onecrl.md) fixtures (oc1), (oc2), (oc4); data-path fixture (j)). The source has one
 backoff and one `consecutiveFailures`, as Firefox has one poll and one server backoff for every collection: a sync under
@@ -1680,7 +1681,7 @@ order, else the first `SKIPPED` dataset's, else the outcome is `INSTALLED` when 
 otherwise; `SyncResult.dataset` names the dataset they come from, null for `INSTALLED`, `UNCHANGED` and a whole-sync
 `SKIPPED`. A `LAST_VERIFIED_POLL` dataset (§7.2) sends no `If-None-Match`, since a 304 verifies nothing
 ([intermediates.md](intermediates.md) "Freshness"). A dataset with no channel is stored under the segment `all`
-(`onecrl/all/`, `intermediates/all/`; [store.md](store.md)).
+(`onecrl/all/`, `intermediates/all/`, `ct-logs/all/`; [store.md](store.md)).
 
 ### 7.2 Mozilla CRLite, channels, seeds and data artifacts [M1]
 Channel is top-level (`DEFAULT`: all reasons, a 6.0 MB full and 242 KB a delta on average (measured 2026-11-12,
@@ -1711,8 +1712,8 @@ one that does not resolve or verify, fails the job; it never falls back to the j
 `DataArtifactPluginFunctionalTest`). **In 0.2 a seed is a GitHub release asset with
 attestations, not on Maven Central** (the maintainer's decision, 2026-11-23): an app bundles the jar itself, and Maven
 publishing, with its separate namespace and Portal account, is a later decision. **Freshness per dataset** (`Freshness`, reported on `DataState`; a dataset's value joins the enum with the dataset): CRLite ages from the filter
-record's `last_modified`; OneCRL and intermediates (M2) age from the last **verified poll**, since
-their content changes only when a CA is listed: the local time a sync last verified the content signature over the
+record's `last_modified`; OneCRL and intermediates (M2) and the CT log list (M3) age from the last **verified poll**, since
+their content changes only when a CA or a log is listed: the local time a sync last verified the content signature over the
 served records, which a 304 never is, while the rollback floor, `UNCHANGED` and `_since` read such a generation's
 signed `<ts>` ([intermediates.md](intermediates.md) "Freshness"); CRLSet from its signed `NotAfter`, its age being the time past it
 ([crlset.md](crlset.md), `CrlSetEvaluateTest`); the denylist from the
@@ -1729,6 +1730,9 @@ In [intermediates.md](intermediates.md), which this section points to.
 ### 7.5 OneCRL, bundled denylist and Chrome CRLSet [M2]
 OneCRL, the bundled denylist and the L1/L2 layer they share with the CRLSet: [onecrl.md](onecrl.md), which this section
 points to. Chrome CRLSet: [crlset.md](crlset.md).
+
+### 7.6 Certificate Transparency log list [M3]
+In [ct-logs.md](ct-logs.md), which this section points to.
 
 ## 8. Policy
 

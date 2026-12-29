@@ -48,8 +48,8 @@ internal enum class BlobWrite { WRITTEN, REUSED, REWRITTEN }
 
 /**
  * Spec §6.5's content-addressed layout over a [StorageBackend] for one [dataset] and [channel], under the key prefix
- * `<dataset>/<channel>/`, both lowercase enum names, the channel `all` for a dataset with none ([channel] null:
- * `onecrl/all/`, `intermediates/all/`, spec §7.1 "Datasets in one sync"):
+ * `<dataset>/<channel>/`, both lowercase enum names with `-` for `_`, the channel `all` for a dataset with none ([channel]
+ * null: `onecrl/all/`, `intermediates/all/`, `ct-logs/all/`, spec §7.1 "Datasets in one sync"):
  * - `blobs/<sha256>`: every attachment, full or delta, under the SHA-256 its signed record gives;
  * - `generations/<sha256>`: one [GenerationFile] per generation, under the SHA-256 of its own bytes;
  * - `current`: the [Pointer], the one write that makes a generation live;
@@ -87,8 +87,8 @@ internal class StoreLayout(
         require((dataset == Dataset.CRLITE) == (channel != null)) { "only CRLITE has a channel, and it always has one" }
     }
 
-    /** The key prefix of this dataset and channel, `<dataset>/<channel>`, both lowercase enum names, or `<dataset>/all`. */
-    val root: String = dataset.name.lowercase() + "/" + (channel?.name?.lowercase() ?: NO_CHANNEL)
+    /** The key prefix of this dataset and channel: `<dataset>/<channel>`, or `<dataset>/all`. */
+    val root: String = dataset.name.lowercase().replace('_', '-') + "/" + (channel?.name?.lowercase() ?: NO_CHANNEL)
 
     /** The CRLite channel of a `CRLITE` layout, which always has one. */
     val crliteChannel: CrliteChannel get() = checkNotNull(channel) { "$root has no CRLite channel" }

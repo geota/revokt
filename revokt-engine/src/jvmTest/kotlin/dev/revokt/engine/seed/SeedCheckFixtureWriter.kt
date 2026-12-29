@@ -8,6 +8,7 @@ import dev.revokt.CrliteChannel
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktLimits
+import dev.revokt.engine.ct.CtLogFixtures
 import dev.revokt.engine.fetch.ScriptedFetcher
 import dev.revokt.engine.fetch.json
 import dev.revokt.engine.fetch.ok
@@ -26,10 +27,10 @@ import kotlin.test.assertIs
  * scripted server, so the data/seed build runs its write, pack and smoke-load tasks with no network. Run only to
  * regenerate it: `./gradlew :revokt-engine:jvmTest --tests '*SeedCheckFixtureWriter*' -Drevokt.writeSeedFixture=$PWD/data/seed/src/test/resources/fixture`.
  * The attachments are routed to the committed `corpus/clubcard` filters rather than copied. `monitor/changes` also lists
- * the `onecrl` collection, a default one (onecrl.md §2), and the `intermediates` collection, another (spec §7.4): the
- * onecrl changeset, one placeholder issuer-and-serial record at its own `<ts>`, and the intermediates changeset, an empty
- * collection at its own `<ts>` (no attachment; its bundle is a 404), are recorded after the job, so a `Revokt` syncing
- * the fixture's source syncs all three datasets.
+ * the other default collections, `onecrl` (onecrl.md §2), `intermediates` (spec §7.4) and `ct-logs` (ct-logs.md): the
+ * onecrl changeset, one placeholder issuer-and-serial record, the intermediates changeset, an empty collection (no
+ * attachment; its bundle is a 404), and the ct-logs changeset, one placeholder log, each at its own `<ts>`, are recorded
+ * after the job, so a `Revokt` syncing the fixture's source syncs all four datasets.
  *
  * Files: `routes.tsv` (each URL the job fetched and the file that answers it, `corpus:<path>` for a corpus filter),
  * one `<n>.body` per other response, `pin.txt` (the test root's SPKI SHA-256), `now.txt` (the fetch clock) and
@@ -68,12 +69,15 @@ internal class SeedCheckFixtureWriter : SeedFixture() {
         val oneCrlUrl = "$base/buckets/security-state/collections/onecrl/changeset?_expected=$oneCrlTs"
         val preloadTs = ts - 2 * hour
         val preloadUrl = "$base/buckets/security-state/collections/intermediates/changeset?_expected=$preloadTs"
+        val ctLogsTs = ts - 3 * hour
+        val ctLogsUrl = "$base/buckets/security-state/collections/ct-logs/changeset?_expected=$ctLogsTs"
         server.overrides[monitor] = {
             ok(
                 """{"changes":[{"id":"x","bucket":"security-state","collection":"cert-revocations",""" +
                     """"last_modified":$ts},{"id":"y","bucket":"security-state","collection":"onecrl",""" +
                     """"last_modified":$oneCrlTs},{"id":"z","bucket":"security-state","collection":"intermediates",""" +
-                    """"last_modified":$preloadTs}],"timestamp":$ts}""",
+                    """"last_modified":$preloadTs},{"id":"w","bucket":"security-state","collection":"ct-logs",""" +
+                    """"last_modified":$ctLogsTs}],"timestamp":$ts}""",
             )
         }
         val issuer = Base64.getEncoder().encodeToString(TestCert.name("Placeholder Revoked CA"))
@@ -101,9 +105,16 @@ internal class SeedCheckFixtureWriter : SeedFixture() {
         }
         server.overrides[oneCrlUrl] = { signed(listOf(oneCrl), oneCrlTs) }
         server.overrides[preloadUrl] = { signed(emptyList(), preloadTs) }
+        val ctLog =
+            CtLogFixtures.json(
+                "00000000-0000-4000-8000-000000000002",
+                CtLogFixtures.members(CtLogFixtures.spki(), "Placeholder Operator"),
+                ctLogsTs,
+            )
+        server.overrides[ctLogsUrl] = { signed(listOf(ctLog), ctLogsTs) }
         val now = ts + hour
         assertIs<SeedJobResult.Built>(SeedJob(source, recording, verifier, CrliteChannel.COMPAT).build(now))
-        for (url in listOf(oneCrlUrl, preloadUrl)) {
+        for (url in listOf(oneCrlUrl, preloadUrl, ctLogsUrl)) {
             recording.fetch(
                 FetchRequest
                     .Builder()

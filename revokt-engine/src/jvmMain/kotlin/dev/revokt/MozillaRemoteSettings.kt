@@ -128,8 +128,8 @@ public class MozillaRemoteSettings private constructor(
 
     /**
      * The collection [dataset] is fetched from, or null when none: by default `cert-revocations` for [Dataset.CRLITE],
-     * `onecrl` for [Dataset.ONECRL] (onecrl.md §2) and `intermediates` for [Dataset.INTERMEDIATES] (spec §7.4), which a
-     * fetching source syncs beside CRLite in every sync.
+     * `onecrl` for [Dataset.ONECRL] (onecrl.md §2), `intermediates` for [Dataset.INTERMEDIATES] (spec §7.4) and `ct-logs`
+     * for [Dataset.CT_LOGS] (ct-logs.md), which a fetching source syncs beside CRLite in every sync.
      */
     @RevoktInternalApi
     public fun collection(dataset: Dataset): String? = collections[dataset]
@@ -180,7 +180,7 @@ public class MozillaRemoteSettings private constructor(
     /**
      * Builds a [MozillaRemoteSettings], starting from [DEFAULT]'s values, so a mirror configuration keeps Mozilla's pin.
      * [build] throws [IllegalArgumentException] (spec §4) for a [collection] of a dataset no Remote Settings sync reads
-     * (only `CRLITE`, `ONECRL` and `INTERMEDIATES` have one); for no pinned root, or a pin that is not 32 bytes; for an
+     * (only `CRLITE`, `ONECRL`, `INTERMEDIATES` and `CT_LOGS` have one); for no pinned root, or a pin that is not 32 bytes; for an
      * [x5uHostRewrite] target that [allowedDomains] does not allow; and for an [allowedDomains] entry or either side of an [x5uHostRewrite] that is not a DNS host name as the x5u
      * URL grammar reads one (spec §7.1): LDH labels of 1 to 63 characters that start and end with a letter or digit,
      * separated by single dots, at most 253 characters, no trailing dot, and a last label that starts with a letter,
@@ -197,6 +197,7 @@ public class MozillaRemoteSettings private constructor(
                 Dataset.CRLITE to CRLITE_COLLECTION,
                 Dataset.ONECRL to ONECRL_COLLECTION,
                 Dataset.INTERMEDIATES to INTERMEDIATES_COLLECTION,
+                Dataset.CT_LOGS to CT_LOGS_COLLECTION,
             )
         internal var attachmentBaseUrl: String? = null
             private set
@@ -215,8 +216,8 @@ public class MozillaRemoteSettings private constructor(
         public fun bucket(name: String): Builder = apply { bucket = name }
 
         /**
-         * The collection [dataset] is fetched from; replaces the earlier name. [dataset] is `CRLITE`, `ONECRL` or
-         * `INTERMEDIATES`, else [build] throws.
+         * The collection [dataset] is fetched from; replaces the earlier name. [dataset] is `CRLITE`, `ONECRL`,
+         * `INTERMEDIATES` or `CT_LOGS`, else [build] throws.
          */
         public fun collection(
             dataset: Dataset,
@@ -260,6 +261,7 @@ public class MozillaRemoteSettings private constructor(
         private const val CRLITE_COLLECTION = "cert-revocations"
         private const val ONECRL_COLLECTION = "onecrl"
         private const val INTERMEDIATES_COLLECTION = "intermediates"
+        private const val CT_LOGS_COLLECTION = "ct-logs"
 
         // The domain of Mozilla's CDN, which serves the x5u chains and the attachments (spec §7.1).
         private const val MOZILLA_CDN_DOMAIN = "cdn.mozilla.net"

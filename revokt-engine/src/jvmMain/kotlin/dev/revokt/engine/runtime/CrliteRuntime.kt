@@ -54,6 +54,7 @@ import dev.revokt.engine.store.StoreLayout
 import dev.revokt.engine.store.StoreOpen
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
+import dev.revokt.engine.update.CtLogsDatasetSync
 import dev.revokt.engine.update.DatasetSync
 import dev.revokt.engine.update.InstallCancelled
 import dev.revokt.engine.update.IntermediatesDatasetSync
@@ -1259,6 +1260,7 @@ public class CrliteRuntime internal constructor(
                     listOfNotNull(
                         OneCrlDatasetSync.of(c, backend, ref, logger),
                         IntermediatesDatasetSync.of(c, backend, ref, logger, canonicaliser),
+                        CtLogsDatasetSync.of(c, backend, ref, logger),
                     )
                 },
                 crlSet = crlSet?.let { crlSetSyncOf(it, http, ioDispatcher, caps, verifier, logger) },

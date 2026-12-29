@@ -362,6 +362,19 @@ tests; **live checks** are informational.
   the job fails; inputs whose union equals the previous release's → nothing released; the released jar attested under
   denylist predicate version 2, whose fields equal the files', and the job failing rather than attest a file it
   would not load.
+- **[M3] The CT log list** (ct-logs.md): **(ct1)** a `ct-logs` changeset beside the source's other three → four datasets
+  installed, `ct-logs` requested last and stored as its generation file alone under `ct-logs/all/`; a later `_since`
+  changeset adds, changes and removes logs (`CtLogsSyncTest`); **(ct2)** a record with a field missing or mistyped
+  (`tiled` alone may be absent), a `logID` that is not the hash of its `key`, a `logID` twice, no record, or a `key` that
+  is cut, has bytes after it, is no strict DER, or names P-256 in any form but the 91-byte one → refused; a P-384, an
+  ML-DSA and an unnamed algorithm's key → loaded, not checkable; a log with `admissible` or `crlite_enrolled` false →
+  not in the list (`CtLogRecordsTest`); **(ct3)** a refused changeset, or a `cert-revocations` or `onecrl` changeset
+  served for `ct-logs` → `FAILED` with `SCHEMA_REJECTED` for `CT_LOGS` alone, the live list, watermark and cursor
+  unchanged and the source's other datasets installed; a changeset older than the watermark → `ROLLBACK_REFUSED`; a
+  source that does not list the collection → `CHANGESET_MALFORMED` for `CT_LOGS` alone; a stored generation that breaks a
+  rule → does not load (`CtLogsSyncTest`); **(ct4)** a list 1 ms under 70 days old → usable, at exactly 70 days → not, a
+  clock behind the poll → age 0 (`CtLogsUsableTest`); a verified `UNCHANGED` restarts the age, a poll that fails for the
+  list alone does not, and a restart keeps it (`CtLogsSyncTest`).
 - **Verifier**: OID harvest; key-OID gaps; PSS: each of the three encodings (SHA-256, SHA-384, SHA-512) →
   `VERIFIED` for a real signature and `INVALID` with one bit flipped, under the JDK and under Conscrypt 2.7.0 and 2.8.0
   (`JcaPssProvidersTest`), where `id-RSASSA-PSS` is not in `unsupportedOids()`, and where a salt-20 and an MGF1-on-SHA-1
@@ -1371,8 +1384,8 @@ the path walker (below); [M2] CRX3 with its protobuf header (`Crx3FuzzTest`), th
 the denylist JSON, preload DER; the distrust condition's key reader and compiled form (§4.1, `KeyAlgorithmFuzzTest`,
 `DistrustConditionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
 (`CertDataFuzzTest`) and of its history file (`DistrustHistoryFuzzTest`); [M3] the strict SCT list and
-precertificate TBS (§5.6, `SctReaderFuzzTest`, `PrecertTbsFuzzTest`), log
-list. **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;
+precertificate TBS (§5.6, `SctReaderFuzzTest`, `PrecertTbsFuzzTest`), and the CT log
+list's records (`CtLogRecordsFuzzTest`). **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;
 `-Xmx256m -rss_limit_mb=2560 -timeout=10` (the §9.2 parser target overrides with `-timeout=1`); `-max_len` = each target's cap + 1 (filters:
 `MAX_FILTER_BYTES + 1`); allocation budgets in each decoder; differential oracles in-process through
 the `revokt-oracle` Rust cdylib and the Panama shim; the Go producer oracle runs **out of process**

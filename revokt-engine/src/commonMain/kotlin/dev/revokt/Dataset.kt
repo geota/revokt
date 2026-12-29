@@ -4,9 +4,9 @@
 package dev.revokt
 
 /**
- * A dataset a policy can require (spec §4). Growable: M3 adds `CT_LOGS`. A new dataset never joins a preset's
+ * A dataset a policy can require (spec §4). Growable. A new dataset never joins a preset's
  * `requiredDatasets` or staleness map within a major, so neither preset requires or ages [INTERMEDIATES], [ONECRL],
- * [CRLSET], [DENYLIST] or [DISTRUST] (onecrl.md §1, intermediates.md, crlset.md, spec §4.2).
+ * [CRLSET], [DENYLIST], [DISTRUST] or [CT_LOGS] (onecrl.md §1, intermediates.md, crlset.md, spec §4.2, ct-logs.md).
  */
 public enum class Dataset {
     CRLITE,
@@ -17,4 +17,7 @@ public enum class Dataset {
 
     /** The dates after which Mozilla's store no longer trusts a root's new certificates, bundled beside the denylist. */
     DISTRUST,
+
+    /** Mozilla's list of Certificate Transparency logs (ct-logs.md). No rule reads it yet. */
+    CT_LOGS,
 }
