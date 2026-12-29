@@ -10,13 +10,12 @@ import java.io.File
 import java.security.KeyPair
 import java.security.cert.X509Certificate
 
-/** The blocks of docs/guide/distrusting-keys.md, read from the page itself, so there is no second copy (spec test-plan.md). */
-internal object Guide {
-    private const val PATH = "docs/guide/distrusting-keys.md"
-    private val CONDITION = Regex("<!-- condition: ([a-z0-9-]+) -->")
-    private val SNIPPET = Regex("<!-- snippet: (\\S+)#([a-z]+) -->")
+/** The blocks of the page at [path], read from the page itself, so there is no second copy (spec test-plan.md). */
+internal open class GuidePage(
+    path: String,
+) {
     private val root = File(checkNotNull(System.getProperty("revokt.guideRoot")) { "revokt.guideRoot" })
-    val lines: List<String> = root.resolve(PATH).readLines()
+    val lines: List<String> = root.resolve(path).readLines()
 
     /** One fenced block: its [language], its [text] without the fence's indent, and the last non-blank line [before] it. */
     class Block(
@@ -75,7 +74,16 @@ internal object Guide {
         }
 
     fun json(name: String): String = conditions.getValue(name).json
+
+    private companion object {
+        val CONDITION = Regex("<!-- condition: ([a-z0-9-]+) -->")
+        val SNIPPET = Regex("<!-- snippet: (\\S+)#([a-z]+) -->")
+    }
 }
+
+internal object Guide : GuidePage("docs/guide/distrusting-keys.md")
+
+internal object CtGuide : GuidePage("docs/guide/certificate-transparency.md")
 
 /** The JDK's trust, on a platform that ships [roots]. */
 internal class Shipping(

@@ -1,21 +1,14 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-@file:OptIn(RevoktInternalApi::class)
-
 package dev.revokt.jsse
 
 import dev.revokt.CtStatus
 import dev.revokt.EvaluationRequest
 import dev.revokt.Exemption
-import dev.revokt.Finding
-import dev.revokt.HttpFetcher
 import dev.revokt.Outcome
-import dev.revokt.PlatformTrust
-import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
-import dev.revokt.SystemAnchors
 import dev.revokt.Verdict
 import org.conscrypt.Conscrypt
 import org.junit.jupiter.api.Timeout
@@ -30,7 +23,6 @@ import javax.net.ssl.SSLSession
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
-import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -45,11 +37,6 @@ import kotlin.test.assertNull
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class TlsSctsTest : CtFixtures() {
-    private val opened = ArrayList<Revokt>()
-
-    @AfterTest
-    fun closeAll() = opened.forEach { it.close() }
-
     private val platform = platform(root)
     private val issuing = ca("Issuing CA", root)
     private val leaf = leaf(issuing)
@@ -73,30 +60,6 @@ class TlsSctsTest : CtFixtures() {
             .rule(Rule.STALE, Outcome.ALLOW)
             .rule(Rule.ISSUER_UNKNOWN_TO_MOZILLA, Outcome.ALLOW)
             .build()
-
-    /** A started instance with the log list, over a platform that ships [root]. */
-    private fun revokt(policy: RevoktPolicy = strict): Revokt =
-        bare()
-            .seed(ScriptedSeed({ TestSeed.bytes }).source)
-            .remoteSettings(TestSeed.remoteSettings)
-            .http(HttpFetcher { throw IOException("offline") })
-            .policy(policy)
-            .also {
-                it.platformTrust =
-                    object : PlatformTrust by JvmPlatformTrust() {
-                        override fun defaultDelegate(): X509TrustManager = platform
-
-                        override fun systemAnchors() = SystemAnchors.of(listOf(root.certificate), complete = true)
-                    }
-                it.pollTimer = PollTimer { _, _, _ -> null }
-            }.build()
-            .also {
-                opened += it
-                it.start()
-                it.publishLogs()
-            }
-
-    private fun Verdict.ct() = findings.filterIsInstance<Finding.Ct>().singleOrNull()?.status
 
     /** Conscrypt's own settings of the sockets that [factory] makes. */
     private fun settings(factory: Any): Any =
@@ -125,8 +88,7 @@ class TlsSctsTest : CtFixtures() {
             if (declared.isInstance(session)) {
                 session
             } else {
-                Conscrypt::class.java.classLoader
-                    .loadClass(session.javaClass.name)
+                session.javaClass
                     .getDeclaredField("delegate")
                     .apply { isAccessible = true }
                     .get(session)
@@ -216,21 +178,21 @@ class TlsSctsTest : CtFixtures() {
 
     @Test
     fun `a caller that sees the extension gets CT's answer for a server that sends its SCTs only there`() {
-        val revokt = revokt()
+        val revokt = running(platform, policy = strict)
         val good = tlsList(leaf)
         conscryptServer(good) { port ->
             val seen = handshake(port)
             assertContentEquals(good, seen.scts, "as sent")
             for (request in seen.asked()) {
                 val v = assertIs<Verdict.Accepted>(revokt.evaluator.evaluate(request))
-                assertEquals(CtStatus.MET, v.ct())
+                assertEquals(CtStatus.MET, ctStatus(v))
             }
         }
         for ((name, scts) in mapOf("none sent" to null, "another leaf's" to tlsList(leaf(issuing)))) {
             conscryptServer(scts) { port ->
                 for (request in handshake(port).asked()) {
                     val v = assertIs<Verdict.Rejected>(revokt.evaluator.evaluate(request), name)
-                    assertEquals(CtStatus.NOT_MET to Rule.CT, v.ct() to v.rule, name)
+                    assertEquals(CtStatus.NOT_MET to Rule.CT, ctStatus(v) to v.rule, name)
                 }
             }
         }
@@ -239,16 +201,16 @@ class TlsSctsTest : CtFixtures() {
     @Test
     fun `revokt's trust manager cannot see them, says so, and is exempt by host`() {
         conscryptServer(tlsList(leaf)) { port ->
-            val revokt = revokt()
+            val revokt = running(platform, policy = strict)
             val v = assertIs<Verdict.Rejected>(revokt.evaluate(chain, "localhost"))
-            assertEquals(CtStatus.TLS_SCTS_NOT_OBSERVED to Rule.CT_UNVERIFIED, v.ct() to v.rule)
+            assertEquals(CtStatus.TLS_SCTS_NOT_OBSERVED to Rule.CT_UNVERIFIED, ctStatus(v) to v.rule)
             assertNotNull(connect(revokt.sslContext(), port), "refused")
             val exempt =
                 strict.newBuilder().exempt(
                     Rule.CT_UNVERIFIED,
                     Exemption.hostIn(listOf("localhost", "127.0.0.1")),
                 )
-            assertNull(connect(revokt(exempt.build()).sslContext(), port), "accepted")
+            assertNull(connect(running(platform, policy = exempt.build()).sslContext(), port), "accepted")
         }
     }
 }
