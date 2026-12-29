@@ -48,7 +48,12 @@ class AnchorInDateTest : ExemptionFixtures() {
         answering(rule, policy, feed).use { revokt ->
             assertEquals(null, handshake(revokt, company, HOST), what)
             assertEquals(rule, handshake(revokt, honest, HOST), what)
-            handshake(revokt, attack, HOST) != rule
+            val refused = refusal(revokt, attack, HOST) ?: return true
+            assertEquals(rule, refused.rule, what)
+            // The search, which the feed's CT log list starts, reports the platform's path; without it the expired one stands.
+            val reported = if (feed) otherRoot else privateRoot
+            assertEquals(hash(reported), refused.path.anchorSha256?.let(::hex), what)
+            false
         }
 
     @Test

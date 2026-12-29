@@ -164,7 +164,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
     private val rootless = setOf(Rule.NO_ISSUER, Rule.DISTRUST_UNCHECKED)
 
     @Test
-    fun `each rule that can be exempted is lifted by the root and by the host, and by no other`() {
+    fun `each rule that can be exempted is lifted by the host, and by the root where there is one, and by no other`() {
         assertEquals(Rule.entries.filter { it.exemptable }.toSet(), firing.keys)
         for ((rule, fires) in firing) {
             fun lifts(
@@ -260,12 +260,12 @@ class CompiledExemptionStageTest : NoPathFixtures() {
             assertTrue(!lifts(anchored(a.bytesHash)), "$rule by the shipped helper")
             val all = RevoktPolicy.STRICT.newBuilder().exemptAnchors(listOf(a.bytesHash.toByteArray()))
             val v = assertIs<Verdict.Rejected>(fires.evaluate(all.build(), host), "$rule by exemptAnchors")
+            assertEquals(rule, v.rule, "exemptAnchors")
             assertEquals(emptyList(), lifted(v), "$rule by exemptAnchors")
             assertEquals(a.bytesHash, v.path.anchorSha256?.toByteString(), "$rule: the verdict keeps its anchor")
-            // An app's own exemption gets no anchor either.
-            val anchors = ArrayList<ByteString?>()
-            lifts(Exemption { anchors.add(it.path.anchorSha256?.toByteString()) })
-            assertEquals(listOf<ByteString?>(null), anchors, "$rule")
+            // An app's own exemption gets no anchor either, so one that takes that for a match lifts.
+            assertTrue(!lifts { it.path.anchorSha256 != null }, "$rule by any anchor")
+            assertTrue(lifts { it.path.anchorSha256 == null }, "$rule by no anchor")
             assertTrue(lifts(hosted) && lifts(either), "$rule by its host")
         }
     }
@@ -440,6 +440,22 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         val enforced = platform(listOf(end, i, a), exempting(Rule.NO_SCTS, hosted))
         assertIs<Verdict.Accepted>(enforced.verdict)
         assertIs<Verdict.Rejected>(assertNotNull(enforced.shadow(RevoktPolicy.STRICT.form)))
+    }
+
+    @Test
+    fun `the shadow policy's exemption gets no root of a path out of date, and its verdict keeps it`() {
+        val engine = StubEngine.always(CrliteQueryResult.NO_SCTS)
+        val e = cw.run(listOf(end, old), listOf(a), RevoktPolicy.DEFAULT, engine = engine).evaluate(keepAnswers = true)
+        for ((exemption, lifts) in listOf(
+            anchored(a.bytesHash) to false,
+            rooted(a.bytesHash) to false,
+            Exemption { it.path.anchorSha256 == null } to true,
+        )) {
+            val shadow = assertNotNull(e.shadow(exempting(Rule.NO_SCTS, exemption, RevoktPolicy.DEFAULT).form))
+            assertTrue(Rule.NO_SCTS in shadow.rules)
+            assertEquals(listOf(Rule.NO_SCTS).filter { lifts }, lifted(shadow))
+            assertEquals(a.bytesHash, shadow.path.anchorSha256?.toByteString())
+        }
     }
 
     /** [i]'s name and another key, under a root whose key is no P-256. */

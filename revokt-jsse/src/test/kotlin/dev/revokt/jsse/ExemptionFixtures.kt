@@ -15,6 +15,7 @@ import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
+import dev.revokt.Verdict
 import dev.revokt.engine.generation.DatasetGeneration
 import java.io.IOException
 import java.net.Socket
@@ -44,7 +45,11 @@ open class ExemptionFixtures : GuideFixtures() {
 
     internal fun hash(root: Ca): String = hex(sha256(root.certificate.encoded))
 
-    /** revokt under exactly [policy], with a CRLite generation, or none, that makes [rule] fire for every key. */
+    /**
+     * revokt under exactly [policy], with a CRLite generation, or none, that makes [rule] fire for every key. With [feed] it has
+     * Mozilla's feed as a source, though nothing of it but CRLite is loaded: the fetcher is offline and the seed holds no OneCRL.
+     * So the source of the CT log list alone starts the search for a path in date.
+     */
     internal fun answering(
         rule: Rule,
         policy: RevoktPolicy = RevoktPolicy.DEFAULT,
@@ -82,8 +87,15 @@ open class ExemptionFixtures : GuideFixtures() {
         revokt: Revokt,
         chain: List<X509Certificate>,
         host: String,
-    ): Rule? {
-        var rule: Rule? = null
+    ): Rule? = refusal(revokt, chain, host)?.rule
+
+    /** The verdict that refuses that handshake; null when it completes. */
+    internal fun refusal(
+        revokt: Revokt,
+        chain: List<X509Certificate>,
+        host: String,
+    ): Verdict? {
+        var refused: Verdict? = null
         serving(chain) { port ->
             val socket = Socket("127.0.0.1", port).apply { soTimeout = 30_000 }
             (revokt.sslContext(trusted).socketFactory.createSocket(socket, host, port, true) as SSLSocket).use {
@@ -92,15 +104,10 @@ open class ExemptionFixtures : GuideFixtures() {
                     assertEquals(1, it.inputStream.read())
                 } catch (e: SSLException) {
                     val causes = generateSequence<Throwable>(e) { t -> t.cause }
-                    rule =
-                        causes
-                            .filterIsInstance<RevoktCertificateException>()
-                            .first()
-                            .verdict
-                            ?.rule
+                    refused = checkNotNull(causes.filterIsInstance<RevoktCertificateException>().first().verdict)
                 }
             }
         }
-        return rule
+        return refused
     }
 }

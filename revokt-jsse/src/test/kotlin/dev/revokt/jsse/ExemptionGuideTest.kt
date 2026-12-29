@@ -91,7 +91,7 @@ class ExemptionGuideTest : ExemptionFixtures() {
     @Test
     fun `a public server cannot use an expired certificate of the company's root, over TLS`() {
         assertTrue(accepts(trusted, attack))
-        // With Mozilla's feed revokt looks for a path in date past the expired one, and without it does not.
+        // With Mozilla's feed as a source of the CT log list revokt looks for a path in date past the expired one, else not.
         for (feed in listOf(true, false)) {
             answering(Rule.NOT_ENROLLED, strictExceptCompany(companyJson), feed).use { revokt ->
                 assertEquals(null, handshake(revokt, company, "git.corp.example"))
