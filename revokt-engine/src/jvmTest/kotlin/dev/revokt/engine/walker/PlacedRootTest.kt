@@ -74,7 +74,8 @@ class PlacedRootTest {
         assertEquals(path.size, asked, "the root's own signature and two links")
         for (bad in path.indices) {
             for (answer in listOf(VerifyResult.INVALID, VerifyResult.UNSUPPORTED)) {
-                assertEquals(false, placed(*path) { if (asked == bad) answer else VerifyResult.VERIFIED }, "$bad $answer")
+                val known = placed(*path) { if (asked == bad) answer else VerifyResult.VERIFIED }
+                assertEquals(false, known, "$bad $answer")
                 assertEquals(bad + 1, asked, "nothing is verified after a failure")
             }
         }
