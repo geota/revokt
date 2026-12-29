@@ -7,10 +7,17 @@ package dev.revokt.bench
 
 import dev.revokt.DistrustCondition
 import dev.revokt.RevoktInternalApi
+import dev.revokt.TerminalKind
+import dev.revokt.engine.evaluate.FoundPath
+import dev.revokt.engine.evaluate.ask
+import dev.revokt.engine.parse.CertificateParse
+import dev.revokt.engine.parse.CertificateParser
 import dev.revokt.engine.policy.Answer
 import dev.revokt.engine.policy.KeyFacts
 import dev.revokt.engine.policy.LeafFacts
 import dev.revokt.engine.policy.RootFacts
+import dev.revokt.engine.walker.AnchorOrigins
+import dev.revokt.engine.walker.MatchKeys
 import org.openjdk.jmh.annotations.Benchmark
 import org.openjdk.jmh.annotations.BenchmarkMode
 import org.openjdk.jmh.annotations.Mode
@@ -33,6 +40,8 @@ public open class ConditionBenchmark {
         DistrustCondition.compiled(
             "largest",
             mapOf(
+                "cert.isIssuer" to emptySet(),
+                "root.isSystem" to emptySet(),
                 "root.spkiSha256" to setOf(root),
                 "leaf.notBefore" to (1L..22L).map { it * STEP }.toSet(),
                 "leaf.lifetimeSeconds" to (1L..22L).map { it * STEP }.toSet(),
@@ -40,10 +49,26 @@ public open class ConditionBenchmark {
         ) {
             val from = it.getValue("leaf.notBefore") as Long
             val life = it.getValue("leaf.lifetimeSeconds") as Long
-            // No two neighbouring ranges answer alike, so none of them merge.
-            val odd = (from + from / STEP + life + life / STEP) % 2 != 0L
+            // A literal alone answers other than its two neighbours, so no two ranges merge.
+            val odd = (from % STEP == 0L && from > 0) != (life % STEP == 0L && life > 0)
             it["cert.isIssuer"] == true && odd xor (it["root.spkiSha256"] == root) xor (it["root.isSystem"] == true)
         }
+
+    init {
+        val digits =
+            condition
+                .toJson()
+                .substringAfterLast(":\"")
+                .removeSuffix("\"}")
+                .length
+        check(digits * BITS_A_DIGIT == COMBINATIONS) { "the table has ${digits * BITS_A_DIGIT} combinations" }
+    }
+
+    private val path = existingPath()
+
+    /** An existing condition, asked about github.com's path [ASKED] times, since one time is near the clock's step. */
+    @Benchmark
+    public fun existingCondition(): Int = (1..ASKED).count { ask(p256Issuers, AnchorOrigins.NONE, path).complete }
 
     @Benchmark
     public fun largestTableUnknown(): Boolean =
@@ -51,5 +76,22 @@ public open class ConditionBenchmark {
 
     private companion object {
         const val STEP = 10L
+        const val ASKED = 1_000
+        const val COMBINATIONS = 16_200
+        const val BITS_A_DIGIT = 4
+        val p256Issuers =
+            DistrustCondition.parse(
+                """{"conditionFormat":1,"facts":1,"expression":"p256-issuers",""" +
+                    """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},""" +
+                    """"distrusts":"10"}""",
+            )
+
+        fun existingPath(): FoundPath {
+            val certs =
+                BenchInputs.chain("github.com").map {
+                    MatchKeys.of((CertificateParser.parse(it) as CertificateParse.Parsed).certificate)
+                }
+            return FoundPath(certs, TerminalKind.ANCHOR)
+        }
     }
 }
