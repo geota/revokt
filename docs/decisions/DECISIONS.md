@@ -2921,3 +2921,61 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - The cost: after a late condition or one such read, a private CA the user added has an unknown origin for the rest of the
     instance's life, so a condition on shipped roots distrusts its keys. A condition in the initial policy or shadow policy
     avoids the first case; only an exemption avoids the second.
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **the distrust dates are Mozilla's (B199).** The job reads NSS's
+  `certdata.txt`, the file Firefox compiles in. Chrome's dates are signed and arrive sooner, but need verified SCTs, assume Chrome's own
+  store and constrain roots Mozilla leaves undated. CCADB's report is unsigned and disagrees with NSS.
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **a root revokt cannot hold against the dates is `DISTRUST_UNCHECKED`: `DEFAULT`
+  allows it, `STRICT` rejects it (B200).** The platform accepted the chain and a dated root is rare, so rejecting would break
+  goal 3 for honest chains; `STRICT` already refuses what it cannot evaluate. This differs from `POLICY_UNCHECKED`, which an app opts
+  into. With no path nothing new fires. The references build the path they accept, so they hold no such state.
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **the SSL.com case without the preload is accepted and documented (B201).** One
+  extra certificate in the jar would lift it, but no server is known to need it (core §4.2, §10 residual 23). The design counted this
+  one case; Apple IST CA 8 - G1 under GeoTrust is a second of the same kind, treated the same.
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **`DISTRUST` rejects in both presets from its first release (B202).** Firefox, Chrome
+  and the JDK enforce such dates already, and the data comes only with a jar the app chose. An app that wants to look first runs the
+  new jar under `OBSERVE`.
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **a dated root that NSS drops holds the dates at the last release's until a person
+  records it (B203).** Carrying it over by itself would make the file depend on the previous release, and nobody could rebuild it.
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **a root with no `CKA_NSS_SERVER_DISTRUST_AFTER` at all has no date (B204).** The
+  design names two forms only, but one root of `certdata.txt` has neither. NSS and Firefox read a missing attribute as no date. A
+  renamed attribute is outside the grammar and fails the job.
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **the denylist jar's licence data gains MPL-2.0 (B205).** `certdata.txt` is
+  MPL-2.0, so its notice joins `META-INF/LICENSE-DATA`, pinned by hash as the others, and the jar's licence string names it. The file itself
+  is a test input in `corpus/denylist`, in no published artifact.
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **on Android the platform is asked about a path that is to answer the dates, as for
+  a condition (B206).** Without it a server could lift a hit with a path the platform refuses.
+  - One rule in core §4.2 "Which path counts" says which path is asked about, aggregated and reported, for the dates and a condition. An
+    oracle test states it a second time.
+  - A path the platform refused still lifts an L1 or L2 hit where no condition is set and no path ends at a root past its date, as it did without
+    the dates; it leaves `DISTRUST_UNCHECKED`. Under a condition no refused path is aggregated. So dates that touch no path found change nothing
+    but `DISTRUST_UNCHECKED`.
+  - The limit stays two questions per policy. A refused first path no longer ends the search, and what is left of the two goes to a path past
+    its date. After two refusals such a path is not asked about (core §10 residual 22), nor a second clean one, the preload's for
+    example (residual 23).
+  - With no aggregated path in date, a path in date past its root's date fires `DISTRUST` though the platform refused it. Otherwise one expired
+    certificate would hide a dated root wherever the platform refuses every question.
+  - A certificate that is not strict DER cannot hide a dated root behind an expired copy, or behind a path the platform refused when step 4
+    named the real one. Both are `NOT_DER`, as such a chain is alone, and not `DISTRUST`, so a policy that allows `NOT_DER` allows it, with the
+    hit as a finding, as for L1 and L2. What is left is core §10 residual 22.
+  - The cost: with the dates loaded, a chain whose first path the platform did not name takes one more validation, and two when it is refused.
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **the last certificate of a path the platform or the caller named is its root only
+  when it is an anchor of the snapshot or signs itself (B207).** The design takes the last one for the anchor, but a delegate can
+  leave the root out, and a dated root would then go unseen. An exemption by anchor for either rule sees none on a
+  path the platform did not accept, or whose last certificate is not known to be the root; such a certificate is no hit either.
+  - Only a custom delegate can leave the root out: Conscrypt (read at Android 9, 10, 11 and `main`) adds the anchors to every path it returns,
+    and the network security config's trust manager passes that on. revokt asks such a delegate about the path with a dated root, and
+    `DISTRUST` fires when it verifies it; when it refuses it, `DISTRUST_UNCHECKED` is left (core §10 residual 22).
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **the shadow keeps the enforced verdict's path under the dates (B208).** evaluation.md §6
+  gave it a path of its own whenever the dates are loaded. No policy changes what the dates say, so the path would be the same.
+- 2026-12-28 (agent, M4; for the maintainer to confirm): **the job and its jar (B209).**
+  - The jar always holds both files. A failing rule of the dates keeps the previous release's file and turns the run red after the denylist
+    has shipped; the first release has nothing to keep, so it fails.
+  - NSS's commit comes from git's own ref listing of `github.com/mozilla/nss`, and the files from `raw.githubusercontent.com`: one new host,
+    no token and no API rate limit.
+  - A correction that repeats what NSS says is not stale while the last release says otherwise. The design's rules 5 and 6 would else
+    leave no way to accept a date NSS took back or moved later.
+  - A correction names the value it answers and fails once NSS has another, so one left behind cannot undo a date NSS sets again.
+  - A run that would hold the last release's dates after a re-pin of NSS's licence fails as a whole. The re-pin is a person's act, and the
+    failure names the licence.
+  - Predicate version 2 replaces version 1 before any denylist was released.
+  - The dates alone are no revocation source, so `NO_REVOCATION_SOURCE` still warns.

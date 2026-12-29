@@ -146,7 +146,7 @@ internal class RevoktEvaluator(
         keepAnswers: Boolean = false,
         stepFour: StepFour? = null,
     ): Evaluated {
-        val asksOrigin = input.policy.distrustCondition != null
+        val asksRoot = input.policy.distrustCondition != null || input.snapshot.dates != null
         val evaluated =
             evaluate(
                 input,
@@ -154,7 +154,7 @@ internal class RevoktEvaluator(
                 clock = if (nowMillis != null) ({ nowMillis }) else clock,
                 decide = { now ->
                     if (verified) {
-                        deciders.verified(input.presented, indexed.index, indexed.snapshot, asksOrigin)
+                        deciders.verified(input.presented, indexed.index, indexed.snapshot, asksRoot, walk.verifier)
                     } else {
                         deciders.presented(
                             input.certificates,
@@ -171,7 +171,7 @@ internal class RevoktEvaluator(
             evaluated.decision?.detail?.toString()
                 ?: "no decision, anchorSnapshotId=${
                     if (verified) {
-                        verifiedAnchorSnapshotId(input.presented, indexed.snapshot, asksOrigin)
+                        verifiedAnchorSnapshotId(input.presented, indexed.snapshot, asksRoot)
                     } else {
                         indexed.snapshot.id
                     }
@@ -197,5 +197,6 @@ internal class RevoktEvaluator(
 /** [RevoktEvaluator]'s two decision routes: [decide] for a presented chain, [decideVerified] for a verified path. */
 internal class Deciders(
     val presented: (PresentedCertificates, CandidateIndex, AnchorSnapshot, DecideContext) -> PathDecision = ::decide,
-    val verified: (List<ByteArray>, CandidateIndex, AnchorSnapshot, Boolean) -> PathDecision = ::decideVerified,
+    val verified: (List<ByteArray>, CandidateIndex, AnchorSnapshot, Boolean, SignatureVerifier) -> PathDecision =
+        ::decideVerified,
 )

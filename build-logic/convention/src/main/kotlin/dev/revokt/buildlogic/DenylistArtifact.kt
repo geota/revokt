@@ -51,15 +51,15 @@ abstract class DenylistExec : JavaExec() {
 /**
  * `data-artifact` on the denylist project ([DataArtifacts.DENYLIST_PROJECT]; onecrl.md §3 "The artifact", B152): the
  * build of the `revokt-denylist` data artifact. The project's `main` source set is the job's entry, compiled with
- * `friendPaths` to `revokt-engine` so it checks its file with the engine's own loader (`DenylistFile.parse`).
+ * `friendPaths` to `revokt-engine` so it checks its files with the engine's own loaders (`DenylistFile.parse`, `DistrustFile.parse`).
  *
- * None of these is part of `check` (they reach Chromium's Gitiles and crates.io):
+ * None of these is part of `check` (they reach Chromium's Gitiles, crates.io and GitHub):
  * - `writeDenylist`: the job, on Temurin 21, writes `build/denylist/` ([DataArtifacts.DENYLIST_OUTPUTS]); it needs
  *   `-Prevokt.denylistVersion=YYYY.MM.DD`, takes the last release's jar as `-Prevokt.previousDenylistJar=<absolute path>`
  *   when there is one (a blank value is refused), takes `-Prevokt.denylistAllowRemoval=<hex,...>` when the maintainer
  *   releases a list that drops exactly those entries (B173), and is never up to date;
- * - `denylistJar`: the jar an app bundles, holding the file, stored, as `revokt/denylist.json`, the job's
- *   `META-INF/LICENSE-DATA`, the manifest, and nothing else;
+ * - `denylistJar`: the jar an app bundles, holding the files, stored, as `revokt/denylist.json` and
+ *   `revokt/distrust.json`, the job's `META-INF/LICENSE-DATA`, the manifest, and nothing else;
  * - `verifyDenylistJar` ([VerifyDenylistJarTask]).
  *
  * In `check`, with no network: the same chain over the recorded inputs in `corpus/denylist` (`writeTestDenylist`,
@@ -84,6 +84,7 @@ internal object DenylistArtifact {
         previous: String?,
         allowRemoval: String?,
         out: File,
+        history: File,
     ): List<String> {
         val v = version ?: throw GradleException("writeDenylist needs -P${DataArtifacts.DENYLIST_VERSION_PROPERTY}=YYYY.MM.DD, the run's UTC date (onecrl.md §3).")
         if (previous != null && (previous.isBlank() || !File(previous).isAbsolute)) {
@@ -95,6 +96,7 @@ internal object DenylistArtifact {
             throw GradleException("-P${DataArtifacts.DENYLIST_ALLOW_REMOVAL_PROPERTY} must name the dropped entries; omit it otherwise.")
         }
         return listOf("--version", v, "--out", out.absolutePath, "--licence-pins", DataArtifacts.licencePins()) +
+            listOf("--history", history.absolutePath) +
             (previous?.let { listOf("--previous", it) } ?: emptyList()) +
             (allowRemoval?.let { listOf("--allow-removal", it) } ?: emptyList())
     }
@@ -152,9 +154,10 @@ internal object DenylistArtifact {
             val version = providers.gradleProperty(DataArtifacts.DENYLIST_VERSION_PROPERTY)
             val previous = providers.gradleProperty(DataArtifacts.PREVIOUS_DENYLIST_PROPERTY)
             val allowRemoval = providers.gradleProperty(DataArtifacts.DENYLIST_ALLOW_REMOVAL_PROPERTY)
+            val history = layout.projectDirectory.file(DataArtifacts.DISTRUST_HISTORY)
             val write =
                 tasks.register<DenylistExec>("writeDenylist") {
-                    description = "Reads Chromium's main and rustls-webpki's newest release, verifies and writes the denylist (network; never in check)."
+                    description = "Reads Chromium's main, rustls-webpki's newest release and NSS's master, verifies and writes the denylist and the distrust dates (network; never in check)."
                     group = "revokt"
                     javaLauncher.set(launcher)
                     classpath = main.runtimeClasspath
@@ -162,7 +165,7 @@ internal object DenylistArtifact {
                     outputDir.set(layout.buildDirectory.dir("denylist"))
                     val out = outputDir
                     argumentProviders.add(
-                        CommandLineArgumentProvider { jobArgs(version.orNull, previous.orNull, allowRemoval.orNull, out.get().asFile) },
+                        CommandLineArgumentProvider { jobArgs(version.orNull, previous.orNull, allowRemoval.orNull, out.get().asFile, history.asFile) },
                     )
                     outputs.upToDateWhen { false }
                     outputs.cacheIf { false }
@@ -203,13 +206,15 @@ internal object DenylistArtifact {
             val verifyTest = verifyDenylistJar("verifyTestDenylistJar", testJar, writeTest.flatMap { it.outputDir }, TEST_VERSION)
             tasks.named<Test>("test") {
                 inputs.dir(corpus).withPropertyName("corpus")
+                inputs.file(history).withPropertyName("history")
+                systemProperty("revokt.distrustHistory", history.asFile.absolutePath)
                 systemProperty("revokt.denylistCorpus", corpus.asFile.absolutePath)
             }
             tasks.named("check") { dependsOn(verifyTest) }
         }
 
     /**
-     * The denylist jar: the job's `denylist.json` stored as `revokt/denylist.json`, its `LICENSE-DATA` as
+     * The denylist jar: the job's `denylist.json` and `distrust.json` stored under `revokt/`, its `LICENSE-DATA` as
      * `META-INF/LICENSE-DATA`, the manifest naming the inputs' licences, no timestamps, a fixed entry order.
      */
     private fun Project.denylistJar(
@@ -219,11 +224,11 @@ internal object DenylistArtifact {
         directory: String,
     ): TaskProvider<Jar> =
         tasks.register<Jar>(name) {
-            description = "Packs the denylist as ${DataArtifacts.DENYLIST_RESOURCE} (onecrl.md §3)."
+            description = "Packs ${DataArtifacts.DENYLIST_RESOURCE} and ${DataArtifacts.DISTRUST_RESOURCE} (onecrl.md §3)."
             group = "revokt"
             archiveFileName.set("${DataArtifacts.DENYLIST_NAME}-$version.jar")
             destinationDirectory.set(layout.buildDirectory.dir(directory))
-            from(dir.map { it.file(DataArtifacts.DENYLIST_FILE) }) { into(DataArtifacts.DENYLIST_RESOURCE.substringBeforeLast('/')) }
+            from(dir.map { listOf(it.file(DataArtifacts.DENYLIST_FILE), it.file(DataArtifacts.DISTRUST_FILE)) }) { into(DataArtifacts.DENYLIST_RESOURCE.substringBeforeLast('/')) }
             from(dir.map { it.file(DataArtifacts.DENYLIST_LICENSE_FILE) }) { into(DataArtifacts.LICENSE_ENTRY.substringBeforeLast('/')) }
             manifest {
                 attributes(
@@ -246,7 +251,7 @@ internal object DenylistArtifact {
         version: String,
     ): TaskProvider<VerifyDenylistJarTask> =
         tasks.register<VerifyDenylistJarTask>(name) {
-            description = "The denylist jar holds exactly the manifest, the licences and the stored file the job wrote (onecrl.md §3)."
+            description = "The denylist jar holds exactly the manifest, the licences and the stored files the job wrote (onecrl.md §3)."
             group = "verification"
             this.jar.set(jar.flatMap { it.archiveFile })
             written.set(dir)
@@ -255,10 +260,11 @@ internal object DenylistArtifact {
 }
 
 /**
- * onecrl.md §3 "The artifact" and docs/attestation/denylist-v1.md: the denylist jar holds exactly the manifest (its
- * [DataArtifacts.LICENSE_ATTRIBUTE] [DataArtifacts.DENYLIST_LICENSE]), `META-INF/LICENSE-DATA` and
- * `revokt/denylist.json` (plus their directory entries), the file stored; the licence and the file are the job's bytes
- * ([written]); the file's `date` is [version]; and the job's predicate names that version, that entry and its SHA-256.
+ * onecrl.md §3 "The artifact" and docs/attestation/denylist-v2.md: the denylist jar holds exactly the manifest (its
+ * [DataArtifacts.LICENSE_ATTRIBUTE] [DataArtifacts.DENYLIST_LICENSE]), `META-INF/LICENSE-DATA`, `revokt/denylist.json` and
+ * `revokt/distrust.json` (plus their directory entries), the files stored; the licence and the files are the job's bytes
+ * ([written]); the denylist's `date` is [version] and the distrust dates' is that or earlier (a run that keeps the last
+ * release's); and the job's predicate names that version, those entries and their SHA-256.
  */
 abstract class VerifyDenylistJarTask : DefaultTask() {
     @get:InputFile
@@ -279,6 +285,32 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
     }
 
     internal companion object {
+        /** One data file of the jar: its [bytes], and its object when it is strict JSON. */
+        private class DataFile(
+            val bytes: ByteArray,
+            val json: Map<*, *>?,
+        )
+
+        /** The entry [resource], stored and the bytes the job wrote ([written]), or null when there is none; adds to [out]. */
+        private fun stored(
+            jar: java.util.zip.ZipFile,
+            resource: String,
+            written: File,
+            out: MutableList<String>,
+        ): DataFile? {
+            val entry = jar.getEntry(resource)
+            if (entry == null) {
+                out += "no $resource"
+                return null
+            }
+            val bytes = jar.getInputStream(entry).use { it.readBytes() }
+            if (entry.method != java.util.zip.ZipEntry.STORED) out += "$resource is deflated: store it (entryCompression = STORED)"
+            if (!written.isFile || !bytes.contentEquals(written.readBytes())) out += "$resource differs from the file the job wrote"
+            val json = parse(bytes) as? Map<*, *>
+            if (json == null) out += "$resource is not strict JSON (one object, no duplicate member)"
+            return DataFile(bytes, json)
+        }
+
         @Suppress("CyclomaticComplexMethod", "LongMethod") // One flat list of the jar's clauses.
         fun problems(
             jar: File,
@@ -287,13 +319,13 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
             pins: Map<String, String> = DataArtifacts.DENYLIST_LICENCE_PINS,
         ): List<String> {
             val resource = DataArtifacts.DENYLIST_RESOURCE
-            val allowed = setOf("META-INF/", "META-INF/MANIFEST.MF", DataArtifacts.LICENSE_ENTRY, "revokt/", resource)
+            val allowed = setOf("META-INF/", "META-INF/MANIFEST.MF", DataArtifacts.LICENSE_ENTRY, "revokt/", resource, DataArtifacts.DISTRUST_RESOURCE)
             val out = ArrayList<String>()
             java.util.zip.ZipFile(jar).use { z ->
                 val names = z.entries().toList().map { it.name }
                 if (names.size != names.toSet().size) out += "a duplicate entry in $names"
                 val extra = names.filterNot { it in allowed }
-                if (extra.isNotEmpty()) out += "entries $extra: a denylist jar holds only the manifest, the licences and $resource"
+                if (extra.isNotEmpty()) out += "entries $extra: a denylist jar holds only the manifest, the licences, $resource and ${DataArtifacts.DISTRUST_RESOURCE}"
                 val manifest = z.getEntry("META-INF/MANIFEST.MF")?.let { e -> z.getInputStream(e).use { java.util.jar.Manifest(it) } }
                 val declared = manifest?.mainAttributes?.getValue(DataArtifacts.LICENSE_ATTRIBUTE)
                 if (manifest == null) {
@@ -306,57 +338,67 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
                 if (licence == null || written == null || licence.isEmpty() || !licence.contentEquals(written)) {
                     out += "${DataArtifacts.LICENSE_ENTRY} is not the inputs' licences the job wrote"
                 }
-                val entry = z.getEntry(resource)
-                val bytes = entry?.let { e -> z.getInputStream(e).use { it.readBytes() } }
-                if (entry == null || bytes == null) {
-                    out += "no $resource"
-                } else {
-                    if (entry.method != java.util.zip.ZipEntry.STORED) out += "$resource is deflated: store it (entryCompression = STORED)"
-                    val file = File(outputs, DataArtifacts.DENYLIST_FILE).takeIf { it.isFile }?.readBytes()
-                    if (file == null || !bytes.contentEquals(file)) out += "$resource differs from the file the job wrote"
-                    val json = parse(bytes) as? Map<*, *>
-                    out += licenceProblems(licence ?: ByteArray(0), pins, version, json?.get("inputs") as? List<*>)
-                    if (json == null) out += "$resource is not strict JSON (one object, no duplicate member)"
-                    if (json?.get("date") != version) out += "$resource's date is '${json?.get("date")}', not the version $version"
-                    out += predicateProblems(File(outputs, DataArtifacts.DENYLIST_PREDICATE_FILE), bytes, json, version)
+                val file = stored(z, resource, File(outputs, DataArtifacts.DENYLIST_FILE), out)
+                val dates = stored(z, DataArtifacts.DISTRUST_RESOURCE, File(outputs, DataArtifacts.DISTRUST_FILE), out)
+                if (file != null && dates != null) {
+                    val inputs = listOf(file, dates).flatMap { it.json?.get("inputs") as? List<*> ?: emptyList<Any>() }
+                    out += licenceProblems(licence ?: ByteArray(0), pins, version, inputs)
+                    if (file.json?.get("date") != version) out += "$resource's date is '${file.json?.get("date")}', not the version $version"
+                    val date = dates.json?.get("date") as? String
+                    if (date == null || date > version) out += "${DataArtifacts.DISTRUST_RESOURCE}'s date is '$date', after the version $version"
+                    out += predicateProblems(File(outputs, DataArtifacts.DENYLIST_PREDICATE_FILE), file, dates, version)
                 }
             }
             return out
         }
 
-        /**
-         * docs/attestation/denylist-v1.md: the predicate holds exactly its five fields, each the jar's: `version` the
-         * version and the file's `date`, `denylistFormat` the file's, `file` the entry and its SHA-256, `inputs` the
-         * file's member for member, `entries` the file's entry count.
-         */
+        /** docs/attestation/denylist-v2.md: the fields of the job's predicate [predicate], each the files' own. */
         private fun predicateProblems(
             predicate: File,
-            file: ByteArray,
-            json: Map<*, *>?,
+            file: DataFile,
+            dates: DataFile,
             version: String,
         ): List<String> {
             val p =
-                predicate.takeIf { it.isFile }?.let { parse(it.readBytes()) } as? Map<*, *>
+                predicate.takeIf { it.isFile }?.readBytes()?.let { parse(it) } as? Map<*, *>
                     ?: return listOf("no predicate the job wrote that is strict JSON (one object, no duplicate member)")
-            val sha = MessageDigest.getInstance("SHA-256").digest(file).joinToString("") { "%02x".format(it) }
-            val fields = setOf("version", "denylistFormat", "file", "inputs", "entries")
-            val count = (json?.get("spkiSha256") as? List<*>)?.size
+            val described = setOf("file", "inputs", "entries")
+            val fields = described + setOf("version", "denylistFormat", "distrust")
+            val distrust = p["distrust"] as? Map<*, *> ?: emptyMap<Any, Any>()
+            val distrustFields = described + setOf("distrustFormat", "date")
             return listOfNotNull(
                 "the predicate's fields are ${p.keys}, not $fields".takeIf { p.keys != fields },
+                "the predicate's distrust fields are ${distrust.keys}, not $distrustFields".takeIf { distrust.keys != distrustFields },
                 "the predicate's version is '${p["version"]}', not $version".takeIf { p["version"] != version },
-                "the predicate's denylistFormat is not the file's".takeIf { json == null || p["denylistFormat"] != json["denylistFormat"] },
-                "the predicate's file is not {name: ${DataArtifacts.DENYLIST_RESOURCE}, sha256: the entry's}"
-                    .takeIf { p["file"] != mapOf("name" to DataArtifacts.DENYLIST_RESOURCE, "sha256" to sha) },
-                "the predicate's inputs are not the file's".takeIf { json == null || p["inputs"] != json["inputs"] },
+                "the predicate's denylistFormat is not the file's".takeIf { p["denylistFormat"] != file.json?.get("denylistFormat") },
+                "the predicate's distrustFormat is not the file's".takeIf { distrust["distrustFormat"] != dates.json?.get("distrustFormat") },
+                "the predicate's distrust date is not the file's".takeIf { distrust["date"] != dates.json?.get("date") },
+            ) + described(p, "predicate's", file, DataArtifacts.DENYLIST_RESOURCE, "spkiSha256") +
+                described(distrust, "predicate's distrust", dates, DataArtifacts.DISTRUST_RESOURCE, "anchors")
+        }
+
+        /** What [fields] say of [file], the entry [resource] whose entries are its member [list]. */
+        private fun described(
+            fields: Map<*, *>,
+            whose: String,
+            file: DataFile,
+            resource: String,
+            list: String,
+        ): List<String> {
+            val sha = MessageDigest.getInstance("SHA-256").digest(file.bytes).joinToString("") { "%02x".format(it) }
+            val count = (file.json?.get(list) as? List<*>)?.size
+            return listOfNotNull(
+                "the $whose file is not {name: $resource, sha256: the entry's}".takeIf { fields["file"] != mapOf("name" to resource, "sha256" to sha) },
+                "the $whose inputs are not the file's".takeIf { file.json == null || fields["inputs"] != file.json["inputs"] },
                 // An exact integer: StrictJson refuses a fraction, and the count is compared unnarrowed.
-                "the predicate's entries is not the file's entry count"
-                    .takeIf { count == null || p["entries"] != java.math.BigInteger.valueOf(count.toLong()) },
+                "the $whose entries is not the file's entry count"
+                    .takeIf { count == null || fields["entries"] != java.math.BigInteger.valueOf(count.toLong()) },
             )
         }
 
         /**
          * `LICENSE-DATA`, read whole: the preamble naming [version], then each input's exact heading (the commit or
-         * version the file's `inputs` name, the licence the manifest declares, the section's length), then that many
+         * version the files' `inputs` name, the licence the manifest declares, the section's length), then that many
          * bytes, which hash to the licence the maintainer pinned ([pins], [DataArtifacts.DENYLIST_LICENCE_PINS] in a
          * build), and nothing after the last.
          */
@@ -369,15 +411,17 @@ abstract class VerifyDenylistJarTask : DefaultTask() {
             val entry = DataArtifacts.LICENSE_ENTRY
             // ISO-8859-1 maps each byte to one char, so text offsets are byte offsets.
             val text = String(bytes, Charsets.ISO_8859_1)
-            val preamble = "revokt-denylist $version holds SHA-256 hashes of the SubjectPublicKeyInfos these inputs list,\neach under its licence below.\n\n"
+            val preamble = "revokt-denylist $version holds SHA-256 hashes of the SubjectPublicKeyInfos these inputs list,\nand the dates NSS gives some of them, each under its licence below.\n\n"
             if (!text.startsWith(preamble)) return listOf("$entry does not start with the preamble for $version")
             val named = inputs.orEmpty().filterIsInstance<Map<*, *>>()
             val chromium = named.firstOrNull { it["name"] == "chromium" }?.get("commit")
             val webpki = named.firstOrNull { it["name"] == "rustls-webpki" }?.get("version")
+            val nss = named.firstOrNull { it["name"] == "nss" }?.get("commit")
             val sections =
                 listOf(
                     Triple("chromium", "", "chromium $chromium, net/cert/cert_verify_proc_blocklist.inc (kSPKIBlockList), under BSD-3-Clause, LICENSE ("),
                     Triple("rustls-webpki", "\n", "rustls-webpki $webpki, src/verify_cert.rs (DISTRUSTED_SPKIS), under ISC, LICENSE ("),
+                    Triple("nss", "\n", "nss $nss, lib/ckfw/builtins/certdata.txt (CKA_NSS_SERVER_DISTRUST_AFTER), under MPL-2.0, COPYING ("),
                 )
             val out = ArrayList<String>()
             var at = preamble.length

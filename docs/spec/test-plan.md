@@ -360,7 +360,7 @@ tests; **live checks** are informational.
   **(dl3)** the job over recorded inputs (Chromium's `.inc` at `87c0b533`, rustls-webpki 0.103.17's `.crate`) → 109
   entries, the 8 webpki SPKIs among them, byte-identical on a second run; a `.crate` that fails its index checksum →
   the job fails; inputs whose union equals the previous release's → nothing released; the released jar attested under
-  denylist predicate version 1, whose fields equal the file's, and the job failing rather than attest a file it
+  denylist predicate version 2, whose fields equal the files', and the job failing rather than attest a file it
   would not load.
 - **Verifier**: OID harvest; key-OID gaps; PSS: each of the three encodings (SHA-256, SHA-384, SHA-512) →
   `VERIFIED` for a real signature and `INVALID` with one bit flipped, under the JDK and under Conscrypt 2.7.0 and 2.8.0
@@ -1283,6 +1283,48 @@ tests; **live checks** are informational.
     `GuideConditionsTest`, in `revokt-cel`: the CEL of each block compiles to the JSON beside it.
   - `GuideRunbookTest` [TLS]: the page's emergency runbook from end to end, a cached session, a forged instruction, a restart and the
     way back included.
+- **Distrust dates** (§4.2; onecrl.md §3 "The distrust dates"; 0.4 gates):
+  - `DistrustPathTest`: a leaf issued before a root's date, at it and a second after it → accepted, accepted, then
+    `Rejected(DISTRUST)` in both presets; the matcher alone, at the date, one millisecond and half a second after it and with no
+    readable start → no hit, a hit, a hit; through the evaluator, a start with a fraction or one that is no time → `NOT_DER` alone; another certificate of the root's key → the
+    same; a dated intermediate under a root with no date → accepted; an anchor leaf → its own date; a path to a root with no date
+    beside the dated one, in both orders → accepted; an expired certificate, decoys that spend the re-walk's budget, an
+    unreadable issuer, a certificate that is not strict DER → the hit stands; an allowed or exempt OneCRL hit on the other
+    path → rejected; a condition and a date in one policy, on one path and on two → each its own answer; `anchorIn` on a path in
+    date → exempted, on one out of date → rejected; no generation → as before, the shadow included.
+  - `DistrustUncheckedTest`: a preload terminal, a path out of date, a root or leaf that cannot be read, a throw in the
+    path rules → `DISTRUST_UNCHECKED`, allowed in `DEFAULT` and rejected in `STRICT`; each status with no path → that status's rule
+    alone; a fallback path and a caller's `verifiedPath` → judged alone.
+  - `DistrustPlatformTest`: as `PolicyPlatformPathTest` for the dates; a first path the platform did not name → unchecked until it
+    accepts it; a refused first path beside a dated one it verifies, in both orders and with no host → `DISTRUST`; under a condition, a
+    dated path it verifies beside one out of date → `DISTRUST`, one it refuses beside an expired path with a denylist hit → `DENYLIST`,
+    both in the shadow too; dates of an unrelated root beside a refused path → the report and its anchor's exemptions as before; a OneCRL
+    hit lifted by a path the platform refuses → accepted with `DISTRUST_UNCHECKED`; two clean alternatives, the store's refused →
+    rejected; the platform's own path not strict DER and dated, beside
+    one it refuses or an expired one → `NOT_DER`; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
+    that is neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date →
+    no hit and no anchor for an exemption; a delegate that leaves a dated root out → a hit when it verifies the whole path, else unchecked;
+    an exempt anchor on a refused path → rejected; over generated chains, an accepted one has a path the platform verifies to a root its
+    date spares, and where every rule rejects the dates accept nothing more.
+  - `DistrustOracleTest`: §4.2 "Which path counts" stated again, against the evaluator: one to three paths in every order, each in date or
+    not, dated or not, listed or not, accepted or not, the platform naming the first (with its root or without), failing or with no host,
+    under no condition and one that hits no path, the first or the second, enforced and in the shadow → the same reported path, rules and
+    questions, two at most; the same where some of the paths go through a certificate that is not strict DER, so that a dated root it hides
+    gives `NOT_DER`; no path dated → only `DISTRUST_UNCHECKED` differs from a run with no dates.
+  - `DistrustEvidenceTest`, in `revokt-jsse`: over the JDK's trust manager and real handshakes, a CA certificate under a dated root that is
+    not strict DER, beside an expired one under a root with no date → `NOT_DER`, in both orders.
+  - `DistrustOldStoreTest` [real certificates]: SSL.com's root cross-signed by Entrust G2, on a store without it → rejected; with
+    the preload's or the server's other certificate of the root → accepted.
+  - `PlacedRootTest`: which last certificate is a root: an anchor by name and key with nothing verified; a self-issued one its key
+    verifies, its name in one encoding or two; any other, or a verifier that throws → none.
+  - `DistrustLoadTest`, `DistrustStartTest`: each malformed file → `SEED_UNREADABLE` with `dataset = DISTRUST` and no generation, the
+    denylist loaded beside it, and the reverse; absent → no generation and no warning.
+  - `DistrustJobTest`: NSS's `certdata.txt` at `b6ab982f` and the history recorded with it → 33 dates, 7 and 26, byte-identical on a second
+    run; every other form of the file, of a date or of the history → the job fails; a date gone or later than the previous
+    release's → its file kept, with the reason; the same named in `corrections`, an earlier date, a new root → released; a correction that answers another value,
+    a date NSS set again three releases on among them → held; a failure of
+    the dates, a missing history file included, beside new denylist entries → released with the kept dates; the job's own history
+    file → well formed; no previous release → the job fails.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,
   `corpus/mtc`, and certificates built from them):
   - `MtcPathTest` [each through decision step 4 and through a `verifiedPath`]: the MTC under its CA → `FOUND` with
@@ -1317,7 +1359,8 @@ re-hash included (`StoreJsonFuzzTest`, `GenerationFileFuzzTest`, `StoreVersionFu
 the path walker (below); [M2] CRX3 with its protobuf header (`Crx3FuzzTest`), the CRX zip and manifest
 (`CrlSetArchiveFuzzTest`), `crl-set` (`CrlSetFuzzTest`; `-max_len` `MAX_CRX_BYTES + 1` for the three), OneCRL records,
 the denylist JSON, preload DER; the distrust condition's key reader and compiled form (§4.1, `KeyAlgorithmFuzzTest`,
-`DistrustConditionFuzzTest`); [M3] precert TBS, log
+`DistrustConditionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
+(`CertDataFuzzTest`) and of its history file (`DistrustHistoryFuzzTest`); [M3] precert TBS, log
 list. **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;
 `-Xmx256m -rss_limit_mb=2560 -timeout=10` (the §9.2 parser target overrides with `-timeout=1`); `-max_len` = each target's cap + 1 (filters:
 `MAX_FILTER_BYTES + 1`); allocation budgets in each decoder; differential oracles in-process through

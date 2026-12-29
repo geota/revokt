@@ -49,8 +49,14 @@ object DataArtifacts {
     /** The denylist's resource, relative to the class-path root, which the engine's `DenylistLoader` reads. */
     const val DENYLIST_RESOURCE = "revokt/denylist.json"
 
+    /** The distrust dates' resource in the same jar, which the engine's `DistrustLoader` reads. */
+    const val DISTRUST_RESOURCE = "revokt/distrust.json"
+
+    /** The dated roots NSS no longer holds and the maintainer's corrections, in the denylist project's directory. */
+    const val DISTRUST_HISTORY = "distrust-history.json"
+
     /** The denylist jar's [LICENSE_ATTRIBUTE]: its inputs' licences, whose texts are its [LICENSE_ENTRY]. */
-    const val DENYLIST_LICENSE = "BSD-3-Clause AND ISC; contains data from Chromium and rustls-webpki, see $LICENSE_ENTRY"
+    const val DENYLIST_LICENSE = "BSD-3-Clause AND ISC AND MPL-2.0; contains data from Chromium, rustls-webpki and NSS, see $LICENSE_ENTRY"
 
     /** The Gradle property that carries the denylist's date version, `YYYY.MM.DD`. */
     const val DENYLIST_VERSION_PROPERTY = "revokt.denylistVersion"
@@ -72,15 +78,21 @@ object DataArtifacts {
             "chromium" to "368cca1106be99d39ecd32a38d8305585d802a475effb66380b91ffc9bcf709b",
             // rustls-webpki 0.103.17's LICENSE (ISC-style).
             "rustls-webpki" to "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a",
+            // NSS's COPYING (MPL-2.0) at b6ab982f.
+            "nss" to "a20c1a32d1f8102432360b42e932869f7c11c7cdbacf9cac554c422132af47f4",
         )
 
     /** [DENYLIST_LICENCE_PINS] as the job's `--licence-pins` value. */
     fun licencePins(): String = DENYLIST_LICENCE_PINS.entries.joinToString(",") { "${it.key}=${it.value}" }
 
-    /** The job's outputs, in its output directory: the file, the licences, the predicate, and whether to release. */
+    /** The job's outputs, in its output directory: the files, the licences, the predicate, whether to release, and why the
+     * distrust dates are the last release's (empty when they are new). */
     const val DENYLIST_FILE = "denylist.json"
+    const val DISTRUST_FILE = "distrust.json"
     const val DENYLIST_LICENSE_FILE = "LICENSE-DATA"
     const val DENYLIST_PREDICATE_FILE = "predicate.json"
     const val DENYLIST_PUBLISH_FILE = "publish"
-    val DENYLIST_OUTPUTS: List<String> = listOf(DENYLIST_FILE, DENYLIST_LICENSE_FILE, DENYLIST_PREDICATE_FILE, DENYLIST_PUBLISH_FILE)
+    const val DENYLIST_HELD_FILE = "held"
+    val DENYLIST_OUTPUTS: List<String> =
+        listOf(DENYLIST_FILE, DISTRUST_FILE, DENYLIST_LICENSE_FILE, DENYLIST_PREDICATE_FILE, DENYLIST_PUBLISH_FILE, DENYLIST_HELD_FILE)
 }

@@ -17,8 +17,9 @@ rustls-webpki 0.103.17 (references.md, "M2: OneCRL, the denylist and the path la
 | `DENYLIST` | the `revokt-denylist` data artifact (§3) | `ARTIFACT_DATE` | `DENYLIST` (`EVIDENCE`, `DENYLIST`, false) | L1 |
 | `ONECRL` | Remote Settings `security-state/onecrl` (§2), and its seed | `LAST_VERIFIED_POLL` | `ONECRL` (`EVIDENCE`, `ONECRL`, true) | L2 |
 | `CRLSET` | [crlset.md](crlset.md) | `NOT_AFTER` | `CRLSET` (`EVIDENCE`, `CRLSET`, false) | L2 |
+| `DISTRUST` | the `revokt-denylist` data artifact (§3 "The distrust dates") | `ARTIFACT_DATE` | `DISTRUST` (`EVIDENCE`, `DISTRUST`, true), `DISTRUST_UNCHECKED` (`UNEVALUABLE`, `DISTRUST`, true), core §4.2 | L5 |
 
-`Rule.PRECEDENCE` holds them in the order `REVOKED`, `DENYLIST`, `ONECRL`, `CRLSET` at the head of the evidence group,
+`Rule.PRECEDENCE` holds the first three in the order `REVOKED`, `DENYLIST`, `ONECRL`, `CRLSET` at the head of the evidence group,
 and each maps to `BasicReason.REVOKED` (§4; the §9 `Rule` test, `RuleGoldenTest`). Neither preset puts `DENYLIST` or `ONECRL`
 in `requiredDatasets` or in its staleness map, so neither dataset fires `NO_DATA` or `STALE` unless a policy adds it
 (`RevoktPolicyTest`; test-plan.md's 30-day-old OneCRL row). A consumer that adds one to `requiredDatasets` gets
@@ -116,8 +117,8 @@ hashes of the SPKI TLV (`DenylistJobTest`):
 Neither list has an exemption in its verifier. The denylist holds no other entry.
 
 **The artifact.** `revokt-denylist` is a data artifact of §7.2's job: date-versioned `YYYY.MM.DD`, weekly, attested, not
-in the BOM, a jar holding only the manifest, `META-INF/LICENSE-DATA` with each input's licence, and the stored
-`/revokt/denylist.json` (`DataArtifactPluginFunctionalTest`). The file is compact JSON with the members, in this order,
+in the BOM, a jar holding only the manifest, `META-INF/LICENSE-DATA` with each input's licence, and two stored files,
+`/revokt/denylist.json` and `/revokt/distrust.json` ("The distrust dates" below; `DataArtifactPluginFunctionalTest`). The denylist is compact JSON with the members, in this order,
 `denylistFormat` (the integer 1), `date` (the version), `inputs` and `spkiSha256` (`DenylistJobTest`):
 - `inputs`: `[{"name":"chromium","commit":<40 lowercase hex>,"sha256":<64 lowercase hex of the .inc file>},
   {"name":"rustls-webpki","version":<the crates.io version>,"cksum":<the crates.io index checksum of the .crate>}]`;
@@ -129,9 +130,9 @@ against the index checksum, extracts Chromium's list by the rules above and chec
 pin (the SHA-256 of `src/verify_cert.rs` and of each file the list names, as read at 0.103.17; the maintainer's
 decision of 2026-12-16, B173): with every hash equal it takes the pinned hashes, and any difference fails the run,
 naming the version and the changed files, for the maintainer to review and re-pin. It records the inputs, and releases only when
-`spkiSha256` differs from the previous release's (one that drops an entry fails unless the maintainer names exactly
+`spkiSha256` or the distrust file's `anchors` differ from the previous release's (one that drops an entry fails unless the maintainer names exactly
 the dropped entries, B173); the GitHub attestation binds the jar, and with it the inputs it names,
-to the run, under SLSA provenance and the [denylist predicate](../attestation/denylist-v1.md) (B152; `DenylistJobTest`, `DataArtifactPluginFunctionalTest`, fixture (dl3)). Anyone can rebuild the file from the inputs it names
+to the run, under SLSA provenance and the [denylist predicate](../attestation/denylist-v2.md) (B152; `DenylistJobTest`, `DataArtifactPluginFunctionalTest`, fixture (dl3)). Anyone can rebuild the file from the inputs it names
 and compare it byte for byte.
 
 **Authenticity is the project's attestation, which revokt does not verify at run time; the denylist is
@@ -156,6 +157,43 @@ for the life of the instance: `generationId` is its `date`, `sourceTimestampMill
 false and `seedFormat` null; it is never stored and never synced.
 
 **A denylist hit** on a certificate, the L1 test of §4 (`DenylistMatchTest`): `SHA-256(rawSpki)` is in `spkiSha256`.
+
+**The distrust dates** (`DistrustJobTest`, `DistrustLoadTest`, `DistrustStartTest`; what they decide: core §4.2). The jar's second file,
+`/revokt/distrust.json`, holds the roots Mozilla trusts only for certificates issued up to a date. It is compact JSON with the
+members, in this order, `distrustFormat` (the integer 1), `date` (the version of the run that wrote it), `inputs` and `anchors`:
+- `inputs`: `[{"name":"nss","commit":<40 lowercase hex>,"sha256":<64 lowercase hex of certdata.txt>},
+  {"name":"history","sha256":<64 lowercase hex of distrust-history.json>}]`;
+- `anchors`: `{"spkiSha256":<64 lowercase hex>,"distrustAfter":<whole seconds since the epoch>}`, strictly ascending by key.
+
+The job reads NSS's `master` commit and `lib/ckfw/builtins/certdata.txt` at it, the file Firefox compiles in, and
+`data/denylist/distrust-history.json`, a reviewed file of the repository. Its rules, each of which fails when it does not hold:
+- `certdata.txt` is read by a strict grammar of its objects, attributes and values, whole. `CKA_NSS_SERVER_DISTRUST_AFTER` is
+  `CK_BBOOL CK_FALSE` or the 13 bytes `YYMMDDHHMMSSZ` of a real time in 2000 to 2049; an object without the attribute has no
+  date, as NSS reads it.
+- Every root with a server date counts, whatever its trust bits. Certificates of one key agree on the date; one with neither a
+  date nor server trust has no say.
+- The history's `departed` lists the dated roots that left `certdata.txt`, each with the last commit that held it
+  (`tools/distrust_history.py` finds them again from NSS's repository), since a root's date leaves with it. A root whose date
+  NSS withdrew before it left is not one of them. Its `corrections`
+  override a key, last; a null date removes it. Each names in `answers` the date it corrects, NSS's or the departed list's, null for
+  none, and fails once that is another one, so it never undoes a date NSS sets later. A `departed` key that is in `certdata.txt` again, a key twice in a list,
+  and a correction that changes nothing fail, so neither list goes stale.
+- Against the previous release a key that is gone or a later date fails unless `corrections` names it. So when NSS drops a dated
+  root, a person records it in `departed`, and when NSS takes a date back or moves it later, a correction that says the same agrees to
+  it; that one changes nothing only once a release holds it. An earlier date or a new key passes.
+
+A failure here, a history file that cannot be read included, does not stop a denylist update: the jar then keeps the previous release's `distrust.json`, older `date` included, and the
+workflow's last job fails, naming the reason, for a person to look. With no previous release the whole run
+fails, and so does one that would keep dates whose NSS licence is no longer the pinned one, as after a re-pin: the maintainer
+changed the pin and has to look.
+
+The loader reads the file as it does the denylist's ("Loading" below applies, with `dataset = DISTRUST`), each file on its own: one absent, unread
+or refused leaves the other loaded. Beside the members and their forms, it refuses an empty `anchors` and a `distrustAfter` that is not
+an integer from 1 to 253402300799. A jar older than the dates has no such file, which is no warning. The dates do not expire: a file
+stays in force for as long as the app ships it.
+
+A forged file can add hits, which reject chains, or leave them out, which returns the app to the platform's answer. A hit that moves
+`Verdict.path` can also bring an exemption by anchor into play (core §10 residual 21).
 
 ## 4. The L1/L2 path layer
 
@@ -284,7 +322,7 @@ each certificate as they build, so a path out of date is never one of theirs. re
 accepted the chain, and a chain with nothing listed must not fail on revokt's reading of the clock.
 
 **Aggregation.** A path is **clean** when it is in date and carries no hit of any path-level evidence rule (L1, L2, a policy's
-distrust condition and, from M4, L5). What the condition adds, for a policy that has one, is in core §4.1 "On a path".
+distrust condition and the distrust dates, L5). What the condition adds, for a policy that has one, is in core §4.1 "On a path", and what the dates add in core §4.2.
 The paths aggregated are the `ANCHOR`-terminal ones, or the `PRELOAD`-terminal ones when no `ANCHOR` path was found (§4
 step 8). When one of them is clean no path-level rule fires and `Verdict.path` is the first clean one; when none is,
 `Verdict.path` is the first path with a hit, one in date before any other, and each path-level rule with a hit on it
@@ -324,7 +362,7 @@ it can cut the path at one below a listed certificate. Beside a path out of date
 platform's path, and with it a listed certificate that only the preload holds, or a listed anchor above one. Therefore,
 when the first walk's path is `PRELOAD`, or the reported path is not in date, and a presented
 certificate or an anchor is not strict DER, the paths are found once more, as the re-walk finds them but with those
-certificates as candidates, and each is tested with L1 and L2. When one in date, of the kind the re-walk stops at (`PRELOAD` after a `PRELOAD` first walk, else `ANCHOR`), carries no path-level rule beyond those already
+certificates as candidates, and each is tested with L1 and L2, and beside a path out of date with the distrust dates (core §4.2). When one in date, of the kind the re-walk stops at (`PRELOAD` after a `PRELOAD` first walk, else `ANCHOR`), carries no path-level rule beyond those already
 fired, a clean one where none fired, the decision stands, so a copy presented beside the honest certificate rejects
 nothing. When none does and one carries such a rule, the status is `NOT_DER`, as step 6 decides when such a path ends at
 an anchor: no reported path, `pathsFound` 0, and each hit a `PathHit` with `onReportedPath` false. Unlike step 6's exit

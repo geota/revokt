@@ -23,7 +23,7 @@ import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
 import dev.revokt.engine.runtime.CrliteRuntime
-import dev.revokt.engine.runtime.hasDenylistSource
+import dev.revokt.engine.runtime.hasBundledFile
 import java.lang.ref.WeakReference
 import java.net.URI
 import java.net.URISyntaxException
@@ -158,14 +158,14 @@ internal class RevoktConfig(
     /**
      * Whether [dataset] has a local data source (spec §4 V): the seed for `CRLITE`; for `ONECRL` a seed whose header names
      * `seedFormat` 2 (onecrl.md §2), any seed until `start()` has read that header, which `start()` then checks again
-     * (`seedCarriesOneCrl`), and after it only that format, an absent or unreadable header none (a `start()` that throws forgets the read); the bundled denylist for
-     * `DENYLIST`.
+     * (`seedCarriesOneCrl`), and after it only that format, an absent or unreadable header none (a `start()` that throws forgets the read); the bundled file for
+     * `DENYLIST` and for `DISTRUST`.
      */
     fun hasLocalSource(dataset: Dataset): Boolean =
         when (dataset) {
             Dataset.CRLITE -> seed != null
             Dataset.ONECRL -> seed != null && runtime.seedCarriesOneCrl() != false
-            Dataset.DENYLIST -> runtime.hasDenylistSource()
+            Dataset.DENYLIST, Dataset.DISTRUST -> runtime.hasBundledFile(dataset)
             else -> false
         }
 
@@ -176,7 +176,10 @@ internal class RevoktConfig(
     /** Whether a CRLite source is configured, a seed included. */
     val hasCrliteSource: Boolean get() = hasLocalSource(Dataset.CRLITE) || hasFetchingSource(Dataset.CRLITE)
 
-    /** Whether any dataset that lists revoked or distrusted certificates has a source; `INTERMEDIATES` lists none. */
+    /**
+     * Whether any dataset that lists revoked certificates has a source: `INTERMEDIATES` lists none, and `DISTRUST` only
+     * says when a root stopped being trusted.
+     */
     val hasRevocationSource: Boolean
         get() =
             Dataset.entries.any { dataset ->
@@ -185,7 +188,7 @@ internal class RevoktConfig(
                         hasLocalSource(dataset) || hasFetchingSource(dataset)
                     }
 
-                    Dataset.INTERMEDIATES -> {
+                    Dataset.INTERMEDIATES, Dataset.DISTRUST -> {
                         false
                     }
                 }

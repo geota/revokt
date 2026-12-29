@@ -40,7 +40,7 @@ internal class DenylistRetentionTest : SeedFixture() {
             )
         val first = runtime()
         val file = DenylistFile.parse(TestDenylist.json().encodeToByteArray())
-        first.denylist.start { DenylistLoad.Loaded(file) }
+        first.denylist.start { BundledLoad.Loaded(file) }
         val now = ts + 2 * hour
         first.startTask(first.startSeed(false, now)) { now }
         assertNotNull(
@@ -65,7 +65,7 @@ internal class DenylistRetentionTest : SeedFixture() {
         artifact = null
         val second = runtime()
         val other = DenylistFile.parse(TestDenylist.json(date = "2026.12.08").encodeToByteArray())
-        second.denylist.start { DenylistLoad.Loaded(other) }
+        second.denylist.start { BundledLoad.Loaded(other) }
         second.startTask(second.startSeed(false, now)) { now }
         assertEquals(
             installed,

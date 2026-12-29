@@ -12,6 +12,7 @@ import dev.revokt.Finding
 import dev.revokt.ParseReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
+import dev.revokt.SignatureVerifier
 import dev.revokt.TerminalKind
 import dev.revokt.engine.parse.CertificateParse
 import dev.revokt.engine.parse.CertificateParser
@@ -28,9 +29,9 @@ import okio.ByteString.Companion.toByteString
  * - **Step 2, one-certificate paths only:** the caller's path does not make its leaf an anchor. A leaf byte-equal to
  *   an anchor of [snapshot] (the one read at entry, through [index]) is `FOUND`, keyed by its own SPKI, before step 3's
  *   keyability check, as decide's step 2 does; any other leaf is gated like every leaf (the maintainer's decision on
- *   #195). This and the origin of the path's root, which the policy's condition asks
- *   for ([asksOrigin]), are all that consults the snapshot, so `anchorSnapshotId` is [snapshot]'s id then and 0 for a
- *   longer path with no condition.
+ *   #195). This and the path's root, whose origin the policy's condition asks for and which the distrust dates look for
+ *   among the anchors ([asksRoot], spec §4.1, §4.2), are all that consults the snapshot, so `anchorSnapshotId` is
+ *   [snapshot]'s id then and 0 for a longer path with neither. [verifier] is asked only about a root that is no anchor.
  * - **Strict DER** (§9.2): the path is the only one, so when any certificate on it is not strict DER, the leaf
  *   first, the decision is `NOT_DER` with that certificate's clause, as webpki and mozilla::pkix fail such a chain.
  * - **Step 3's leaf checks** run on the path's leaf: unparseable or over `MAX_CERT_BYTES` is `PARSE_FAILED`, outside
@@ -48,7 +49,8 @@ internal fun decideVerified(
     path: List<ByteArray>,
     index: CandidateIndex,
     snapshot: AnchorSnapshot,
-    asksOrigin: Boolean = false,
+    asksRoot: Boolean,
+    verifier: SignatureVerifier,
 ): PathDecision {
     require(path.isNotEmpty()) { "a verified path runs leaf to anchor: it is not empty" }
     val parses = arrayOfNulls<ParsedCertificate>(path.size)
@@ -56,7 +58,7 @@ internal fun decideVerified(
         Finding.Path
             .Builder()
             .source(ChainSource.PLATFORM)
-    val snapshotId = verifiedAnchorSnapshotId(path, snapshot, asksOrigin)
+    val snapshotId = verifiedAnchorSnapshotId(path, snapshot, asksRoot)
     val leafParse =
         when (val r = CertificateParser.parse(path[0])) {
             is CertificateParse.Failed -> {
@@ -111,6 +113,10 @@ internal fun decideVerified(
             reportedPathSha256s = hashes,
         )
     val queried = leaf.takeIf { !gated }
+    val placed =
+        lazy(LazyThreadSafetyMode.NONE) {
+            placedAsRoot(parses.last(), index, verifier)
+        }
     return PathDecision(
         base.build(),
         detail,
@@ -121,6 +127,7 @@ internal fun decideVerified(
         parses.toList(),
         certs,
         mtc = mtc,
+        placed = { placed.value },
     )
 }
 
@@ -183,11 +190,11 @@ private fun parseFailed(
 
 /**
  * `anchorSnapshotId` on the verified-path route: [snapshot]'s id for a one-certificate path, whose leaf step 2 compares
- * with the snapshot's anchors, and for any path whose root's origin a condition asks for ([asksOrigin]); 0 for a longer
- * path without one, which consults no snapshot ([PathDetail.anchorSnapshotId]).
+ * with the snapshot's anchors, and for any path whose root a condition or the distrust dates ask about ([asksRoot]); 0 for
+ * a longer path with neither, which consults no snapshot ([PathDetail.anchorSnapshotId]).
  */
 internal fun verifiedAnchorSnapshotId(
     path: List<ByteArray>,
     snapshot: AnchorSnapshot,
-    asksOrigin: Boolean,
-): Long = if (path.size == 1 || asksOrigin) snapshot.id else 0
+    asksRoot: Boolean,
+): Long = if (path.size == 1 || asksRoot) snapshot.id else 0

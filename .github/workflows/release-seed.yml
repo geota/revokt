@@ -454,10 +454,11 @@ jobs:
           ID: ${{ steps.draft.outputs.id }}
         run: bash .github/scripts/release_publish.sh publish "${ID:?}"
 
-  # The bundled SPKI denylist (onecrl.md §3, B152): the revokt-denylist jar, its own release denylist-YYYY.MM.DD, under
-  # the same publishing switch and environment as the seeds. The build job reads Chromium's main through Gitiles and
-  # rustls-webpki's newest release from crates.io, verifies the .crate against the index checksum, checks the file with
-  # the engine's loader, packs and verifies the jar, and compares the entries with the last release's, whose jar it
+  # The bundled SPKI denylist and the distrust dates (onecrl.md §3, B152): the revokt-denylist jar, its own release
+  # denylist-YYYY.MM.DD, under the same publishing switch and environment as the seeds. The build job reads Chromium's
+  # main through Gitiles, rustls-webpki's newest release from crates.io and NSS's master from GitHub, verifies the .crate
+  # against the index checksum, checks the files with the engine's loaders, packs and verifies the jar, and compares the
+  # entries with the last release's, whose jar it
   # fetches by release and asset id and verifies by its attestations, from the commit its tag names, first
   # (denylist_previous.sh). Read permissions only. The publish job checks the previous release again, and claims the
   # tag before it publishes, as the seed publish job does.
@@ -469,13 +470,16 @@ jobs:
       contents: read       # the checkout and the published releases (the previous denylist)
       attestations: read   # gh attestation verify of the previous denylist release
     env:
-      DENYLIST_PREDICATE_TYPE: https://github.com/geota/revokt/blob/main/docs/attestation/denylist-v1.md
+      DENYLIST_PREDICATE_TYPE: https://github.com/geota/revokt/blob/main/docs/attestation/denylist-v2.md
     outputs:
       version: ${{ steps.version.outputs.version }}
       publish: ${{ steps.facts.outputs.publish }}
       sha256: ${{ steps.facts.outputs.sha256 }}
       predicate-sha256: ${{ steps.facts.outputs.predicate-sha256 }}
       entries: ${{ steps.facts.outputs.entries }}
+      dates: ${{ steps.facts.outputs.dates }}
+      # true when a rule of the distrust dates failed and the jar keeps the last release's (denylist-held).
+      held: ${{ steps.facts.outputs.held }}
       # The release the entries were compared with (empty for the first): the publish job requires it to be the floor
       # still, so a publish-only rerun never releases against a stale comparison.
       previous-tag: ${{ steps.previous.outputs.previous-tag }}
@@ -484,7 +488,8 @@ jobs:
       - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: block
-          # The inputs (data/denylist/README.md): Chromium's Gitiles, crates.io's sparse index and its .crate host.
+          # The inputs (data/denylist/README.md): Chromium's Gitiles, crates.io's sparse index and its .crate host, and
+          # NSS's repository (its refs from github.com, its files from raw.githubusercontent.com).
           # GitHub: Temurin through setup-java (api.adoptium.net, github.com and the asset hosts), the previous release
           # and its attestations (api.github.com), and the run artifact (*.actions.githubusercontent.com,
           # *.blob.core.windows.net). Sigstore's TUF repositories: the trust roots of gh attestation verify. Gradle:
@@ -493,6 +498,7 @@ jobs:
             chromium.googlesource.com:443
             index.crates.io:443
             static.crates.io:443
+            raw.githubusercontent.com:443
             api.adoptium.net:443
             github.com:443
             api.github.com:443
@@ -577,14 +583,22 @@ jobs:
           cp -- data/denylist/build/denylist/predicate.json "$OUT/$jar.denylist.json"
           publish=$(cat data/denylist/build/denylist/publish)
           case $publish in true|false) ;; *) echo "::error::the job wrote no publish decision"; exit 1 ;; esac
+          held=false
+          if [ -s data/denylist/build/denylist/held ]; then
+            held=true
+            # One line of printable ASCII, so nothing the job read can start a workflow command.
+            echo "::warning::the jar keeps the last release's distrust dates: $(tr -cd '[:print:]' < data/denylist/build/denylist/held | cut -c1-500)"
+          fi
           {
             echo "publish=$publish"
+            echo "held=$held"
             echo "sha256=$(sha256sum "$OUT/$jar" | cut -d' ' -f1)"
             echo "predicate-sha256=$(sha256sum "$OUT/$jar.denylist.json" | cut -d' ' -f1)"
             echo "entries=$(jq -r .entries "$OUT/$jar.denylist.json")"
+            echo "dates=$(jq -r .distrust.entries "$OUT/$jar.denylist.json")"
           } >> "$GITHUB_OUTPUT"
-          jq -c '{version, entries, inputs}' "$OUT/$jar.denylist.json"
-          [ "$publish" = true ] || echo "::notice::the denylist's entries equal the last release's; nothing new to publish"
+          jq -c '{version, entries, inputs, distrust}' "$OUT/$jar.denylist.json"
+          [ "$publish" = true ] || echo "::notice::the entries of both files equal the last release's; nothing new to publish"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: denylist
@@ -609,7 +623,7 @@ jobs:
       VERSION: ${{ needs.denylist.outputs.version }}
       TAG: denylist-${{ needs.denylist.outputs.version }}
       SHA256: ${{ needs.denylist.outputs.sha256 }}
-      DENYLIST_PREDICATE_TYPE: https://github.com/geota/revokt/blob/main/docs/attestation/denylist-v1.md
+      DENYLIST_PREDICATE_TYPE: https://github.com/geota/revokt/blob/main/docs/attestation/denylist-v2.md
     steps:
       - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
@@ -681,7 +695,7 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: ${{ runner.temp }}/denylist/revokt-denylist-${{ needs.denylist.outputs.version }}.jar
-      - name: denylist-v1
+      - name: denylist-v2
         id: predicate
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
@@ -706,13 +720,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           ENTRIES: ${{ needs.denylist.outputs.entries }}
+          DATES: ${{ needs.denylist.outputs.dates }}
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/notes.md"
           {
             echo "The \`revokt-denylist\` jar of $VERSION: $ENTRIES SHA-256 hashes of the SPKIs Chromium's kSPKIBlockList and"
-            echo "rustls-webpki's DISTRUSTED_SPKIS list, built and checked by this repository's weekly job (onecrl.md §3)."
-            echo "Its SHA-256 is \`$SHA256\`; the inputs it was built from are in its revokt/denylist.json."
+            echo "rustls-webpki's DISTRUSTED_SPKIS list, and the $DATES roots that Mozilla's NSS trusts only for certificates"
+            echo "issued up to a date, built and checked by this repository's weekly job (onecrl.md §3)."
+            echo "Its SHA-256 is \`$SHA256\`; the inputs it was built from are in revokt/denylist.json and revokt/distrust.json."
             echo
             echo "Verify the jar before bundling it (data/denylist/README.md):"
             echo
@@ -771,3 +787,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ID: ${{ steps.draft.outputs.id }}
         run: bash .github/scripts/release_publish.sh publish "${ID:?}"
+
+  # A distrust rule that fails never stops a denylist update: the jar keeps the last release's dates, and this job fails
+  # the run so that a person looks (onecrl.md §3 "The distrust dates"). The reason is a warning of the denylist job.
+  denylist-held:
+    name: the distrust dates are this run's
+    needs: [denylist, denylist-publish]
+    if: ${{ !cancelled() && needs.denylist.outputs.held == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: block
+      - name: a rule of the distrust dates failed
+        run: |
+          echo "::error::the distrust dates are the last release's: see the denylist job's warning (data/denylist/README.md)"
+          exit 1

@@ -12,7 +12,9 @@ import okio.ByteString.Companion.toByteString
 /**
  * The certificate fields the L1/L2 evidence matchers read (onecrl.md and crlset.md): the DER and raw SPKI SHA-256s, and
  * the exact subject and issuer Name TLVs and serial INTEGER content as encoded; and what [mtcPath] reads.
- * [algorithm] is the key's as a distrust condition names it (spec §4.1), null for a key that cannot be read.
+ * [algorithm] is the key's as a distrust condition names it (spec §4.1), null for a key that cannot be read;
+ * [notBefore] the start of validity in epoch milliseconds, which a distrust date is held against (§4.2), null for one
+ * that cannot be read.
  */
 internal interface PathMatchCertificate {
     val bytesHash: ByteString
@@ -23,6 +25,7 @@ internal interface PathMatchCertificate {
     val isMtc: Boolean
     val isMtcCa: Boolean
     val algorithm: KeyAlgorithm?
+    val notBefore: Long?
 }
 
 /**
@@ -38,6 +41,7 @@ internal class MatchKeys private constructor(
     private val serialBytes: ByteString,
     override val isMtc: Boolean,
     override val isMtcCa: Boolean,
+    override val notBefore: Long?,
     spki: ByteArray,
 ) : PathMatchCertificate {
     /** Read on first use, which only a policy with a condition makes. */
@@ -58,6 +62,7 @@ internal class MatchKeys private constructor(
                 parsed.rawSerial().toByteString(),
                 isMtc(parsed),
                 isMtcCa(parsed),
+                parsed.tbs.validity.notBeforeMillis,
                 spki,
             )
         }

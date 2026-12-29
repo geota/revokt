@@ -367,7 +367,8 @@ public sealed class Finding {
 
     /**
      * One hit of the L1/L2 path layer (spec §4, onecrl.md §4): one per (rule, certificate, record), ordered by path in
-     * the order found, then leaf to terminal, then by rule precedence. A hit on a path other than `Verdict.path` fires
+     * the order found, then leaf to terminal, then by rule precedence. A root past its distrust date (§4.2) is one too,
+     * after those of L1 and L2. A hit on a path other than `Verdict.path` fires
      * no rule by itself. On a `NO_ISSUER` or `PARSE_FAILED` verdict with no path, or a `PATH_BUDGET_EXCEEDED` one whose
      * leaf the parser rejects, the presented certificates are tested instead, then the anchors that issued one: each
      * hit fires its rule with [onReportedPath] false.
@@ -378,7 +379,7 @@ public sealed class Finding {
         // The constructor takes its Builder, so the accessor Kotlin emits for the nested Builder keeps one signature as
         // fields are added (the class is growable).
 
-        /** The path-level evidence rule the hit is for: `DENYLIST`, `ONECRL` or `CRLSET`. */
+        /** The path-level evidence rule the hit is for: `DENYLIST`, `ONECRL`, `CRLSET` or `DISTRUST`. */
         public val rule: Rule = requireNotNull(builder.rule) { "rule is not set" }
 
         /** The dataset whose generation hit. */
@@ -391,7 +392,7 @@ public sealed class Finding {
 
         /**
          * The record that hit: the OneCRL record's `id`, the part of the CRLSet that matched (crlset.md), null for the
-         * denylist.
+         * denylist and for `DISTRUST`.
          */
         public val recordId: String? = builder.recordId
 

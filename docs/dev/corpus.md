@@ -295,9 +295,19 @@ path layer"), each kept byte for byte:
   1,536 bytes; 109 `kSPKIBlockList` rows). BSD-3-Clause, which `REUSE.toml` annotates.
 - `rustls-webpki-0.103.17.crate`: the `.crate` from `static.crates.io` (93,433 bytes), whose SHA-256 is the crates.io
   index's `cksum` `e3a0760a…3fd5`; it holds the 8 `DISTRUSTED_SPKIS` files and its ISC `LICENSE`.
+- `nss-b6ab982f/certdata.txt` and `nss-b6ab982f/COPYING`: NSS's root list and licence at
+  `b6ab982fbe6e7c7716317371648bab5045c5e0ec` (`mozilla/nss` `master` on 2026-12-27; SHA-256 `7feb7e59…` and `a20c1a32…`), for the
+  distrust dates; 166 roots, 7 dated. MPL-2.0, which `REUSE.toml` annotates.
+- `nss-b6ab982f/distrust-history.json`: revokt's own `data/denylist/distrust-history.json` as it was for that commit, 26 departed
+  roots. The job's file changes when NSS drops a dated root, which the recorded `certdata.txt` still holds, so the tests over the
+  recorded inputs read this copy. A newer NSS snapshot comes with the history of its day.
 
 They are test inputs only, read by no main source set. The jar the check path builds from them (`testDenylistJar`)
 carries their licences in `META-INF/LICENSE-DATA` exactly as a released jar does, and is never published. The build
 passes the directory to `revokt-denylist`'s tests as `-Drevokt.denylistCorpus` and to `writeTestDenylist`; Gitiles' `main`
 answer and the sparse index are the test's own (`RecordedInputs`). Newer inputs replace them only in their own PR, with
-the counts in test-plan.md (dl3) updated.
+the counts in test-plan.md (dl3) and "Distrust dates" updated.
+
+`revokt-engine`'s `DistrustOldStoreTest` has five certificates of its own, from revokt-corpus's CCADB export, in
+`src/jvmTest/resources/dev/revokt/engine/evaluate/certs/oldstore/`: Entrust G2 (`43df5774…`), SSL.com's RSA root (`85666a56…`),
+SSL.com TLS RSA Root CA 2022 as each of them signed it (`aac42585…`, `336cd76b…`) and a CA below it (`ffe93044…`).

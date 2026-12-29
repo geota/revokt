@@ -49,7 +49,10 @@ import okio.ByteString.Companion.toByteString
  * whether [reportedPath] is in date (onecrl.md §4 "In date"): only a walk's path can fail it, since the platform or the
  * fallback validated any other. After a re-walk it says whether any path aggregated is in date.
  * [confirms] asks the platform about [reportedPath] (spec §4.1 "On Android"), and is null when the platform or the
- * caller verified that path, or the platform names no path.
+ * caller verified that path, or the platform names no path. [placed] says whether the last certificate of
+ * [reportedPath] is the root it ends at ([placedAsRoot]), which only the distrust dates ask (§4.2): a path of the walker's
+ * or the fallback's always ends at an anchor of the index.
+ * [setAside] is a path the platform named that was not used, since it is not strict DER, for the distrust dates.
  * [mtc]: [reportedPath] is an [mtcPath] that the platform or the caller verified, whose keys and serial are here though
  * step 7 does not ask CRLite.
  */
@@ -68,7 +71,25 @@ internal class PathDecision(
     val inDate: Boolean = true,
     val mtc: Boolean = false,
     val confirms: (() -> Boolean)? = null,
+    val placed: () -> Boolean = { true },
+    val setAside: SetAside? = null,
 )
+
+/** A path step 4's platform verified that is not strict DER, by its failing [clause]: only its [leaf] and its [root] are held. */
+internal class SetAside(
+    val clause: DerClause,
+    val leaf: PathMatchCertificate,
+    root: () -> ParsedCertificate?,
+    placed: (ParsedCertificate?) -> Boolean,
+) {
+    private val last by lazy(LazyThreadSafetyMode.NONE, root)
+
+    /** The last certificate; null when it cannot be read. */
+    val root: PathMatchCertificate? by lazy(LazyThreadSafetyMode.NONE) { last?.let(MatchKeys::of) }
+
+    /** [PathDecision.placed] of it. */
+    val placed: Boolean by lazy(LazyThreadSafetyMode.NONE) { placed(last) }
+}
 
 /**
  * The inputs of [decide] besides the chain and the anchor snapshot.
@@ -351,6 +372,9 @@ private class Decider(
     /** A failing clause on a step-4 or step-6 path that was not used because it is not strict DER (the later one's). */
     private var notDerPath: DerClause? = null
 
+    /** The step-4 path of [notDerPath], when that is the one. */
+    private var setAside: SetAside? = null
+
     /** The leaf's failing keyability clause, once step 3 found it outside the profile (B139): it is walked, never queried. */
     private var unkeyable: KeyabilityClause? = null
 
@@ -441,6 +465,7 @@ private class Decider(
                 }
             }
         val ders = path.ders
+        var last = parses[0]
         val certs =
             ders.mapIndexed { i, der ->
                 // The step-4 call checked the leaf's exact bytes, which step 3 parsed and checked.
@@ -448,9 +473,16 @@ private class Decider(
                 val parsed = CertificateParser.parse(der)
                 derViolation(parsed, der)?.let {
                     notDerPath = it
+                    val root = { (CertificateParser.parse(ders.last()) as? CertificateParse.Parsed)?.certificate }
+                    setAside = SetAside(it, leaf, root) { last -> placedAsRoot(last, index, context.verifier) }
                     return null
                 }
-                (parsed as? CertificateParse.Parsed)?.let { MatchKeys.of(it.certificate) }
+                last = (parsed as? CertificateParse.Parsed)?.certificate
+                last?.let(MatchKeys::of)
+            }
+        val placed =
+            lazy(LazyThreadSafetyMode.NONE) {
+                placedAsRoot(last, index, context.verifier)
             }
         val key = if (ders.size == 1) leaf.spkiHash else certs[1]?.spkiHash
         return result(
@@ -459,6 +491,7 @@ private class Decider(
                 pathsFound = 1
                 reportedPath = certs
                 mtc = mtcPath(certs)
+                this.placed = { placed.value }
                 // On a PLATFORM chain the re-walk is step 5's walk, over the presented certificates read only then.
                 rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, question, afterPreload = false)
             },
@@ -891,6 +924,8 @@ private class Decider(
             inDate = draft.inDate,
             mtc = draft.mtc,
             confirms = question?.takeIf { draft.ders.isNotEmpty() }?.let { { it.accepts(draft.ders) } },
+            placed = draft.placed,
+            setAside = setAside,
         )
     }
 
@@ -953,6 +988,9 @@ private class Draft(
 
     /** Set by step 4 alone: the platform verified [reportedPath], and it is an [mtcPath]. */
     var mtc = false
+
+    /** Set by step 4 alone, whose path may not hold the root it ends at ([PathDecision.placed]). */
+    var placed: () -> Boolean = { true }
 }
 
 /**

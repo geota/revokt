@@ -145,7 +145,7 @@ the question can be asked of any terminal, also one that is not in the snapshot 
 The shadow shares the enforced evaluation's inputs: the presented chain, the clock read, the snapshots, the first walk's
 decision **as it was before any path rule ran**, and the verified-signature memo.
 
-- When neither policy has a condition and no `DISTRUST` generation is loaded, the shadow reuses the chosen path and
+- When neither policy has a condition, whether or not a `DISTRUST` generation is loaded (B208), the shadow reuses the chosen path and
   the CRLite answers, as today.
 - Otherwise the shadow chooses its own path: the path rules, the re-walk, CRLite over **its own** set of issuer keys, and the
   reported-path rules, with its own budgets, after the enforced verdict is final. No comparison of the two policies decides this. A

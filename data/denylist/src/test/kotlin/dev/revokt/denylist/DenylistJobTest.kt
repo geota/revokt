@@ -28,7 +28,7 @@ import kotlin.test.fail as testFail
 /**
  * onecrl.md §3 "What it holds", "The artifact" and fixture (dl3): the job over the inputs fixture (dl3) records
  * ([RecordedInputs], the corpus in `-Drevokt.denylistCorpus`), the input rules it verifies, the file's shape and its
- * self-load, the previous release's comparison and the predicate (docs/attestation/denylist-v1.md).
+ * self-load, the previous release's comparison and the predicate (docs/attestation/denylist-v2.md).
  */
 class DenylistJobTest {
     private val corpus: Path =
@@ -38,9 +38,16 @@ class DenylistJobTest {
             },
         )
     private val version = "2026.12.06"
+    private val history = { RecordedInputs(corpus).history }
 
     private fun job(overrides: Map<String, ByteArray> = emptyMap()) =
-        DenylistJob(RecordedInputs(corpus, overrides), RecordedInputs.PINS)
+        DenylistJob(RecordedInputs(corpus, overrides), RecordedInputs.PINS, history)
+
+    /** A last release whose denylist is [denylist], its other files those of a run a week before. */
+    private fun release(denylist: ByteArray): PreviousRelease {
+        val before = job().build("2026.11.30", null)
+        return PreviousRelease(denylist, before.distrust.file, before.licence)
+    }
 
     private fun fails(
         says: String,
@@ -156,48 +163,71 @@ class DenylistJobTest {
     @Test
     fun `data-path (dl3) inputs whose union equals the previous release's release nothing, a dropped entry fails`() {
         val older = job().build("2026.11.30", null).file
-        assertFalse(job().build(version, older).publish)
+        assertFalse(job().build(version, release(older)).publish)
         val text = older.decodeToString()
         val dropped = text.replace(Regex(""""spkiSha256":\["[0-9a-f]{64}","""), "\"spkiSha256\":[").encodeToByteArray()
-        assertTrue(job().build(version, dropped).publish)
+        assertTrue(job().build(version, release(dropped)).publish)
         fails("the previous release's file would not load") {
-            job().build(version, text.replace("\"denylistFormat\":1", "\"denylistFormat\":2").encodeToByteArray())
+            job().build(
+                version,
+                release(text.replace("\"denylistFormat\":1", "\"denylistFormat\":2").encodeToByteArray()),
+            )
         }
-        fails("is not before $version") { job().build(version, job().build(version, null).file) }
+        fails("is not before $version") { job().build(version, release(job().build(version, null).file)) }
         // A list that loses an entry never releases silently: an actual shrink, and a swap at the same count.
         val gone = "0".repeat(64)
         val shrink = text.replace("\"spkiSha256\":[", "\"spkiSha256\":[\"$gone\",").encodeToByteArray()
-        fails("drops 1 of the previous release's entries [$gone]") { job().build(version, shrink) }
-        assertTrue(job().build(version, shrink, setOf(gone)).publish)
+        fails("drops 1 of the previous release's entries [$gone]") { job().build(version, release(shrink)) }
+        assertTrue(job().build(version, release(shrink), setOf(gone)).publish)
         val first = Regex(""""spkiSha256":\["([0-9a-f]{64})"""").find(text)!!.groupValues[1]
         val swap = text.replace("\"spkiSha256\":[\"$first\"", "\"spkiSha256\":[\"$gone\"").encodeToByteArray()
         assertEquals(DenylistFile.parse(older).spkiSha256.size, DenylistFile.parse(swap).spkiSha256.size)
-        fails("drops 1 of the previous release's entries [$gone]") { job().build(version, swap) }
-        fails("and the allowed removals are [$first]") { job().build(version, swap, setOf(first)) }
-        assertTrue(job().build(version, swap, setOf(gone)).publish)
-        fails("drops 0 of the previous release's entries") { job().build(version, older, setOf(gone)) }
+        fails("drops 1 of the previous release's entries [$gone]") { job().build(version, release(swap)) }
+        fails("and the allowed removals are [$first]") { job().build(version, release(swap), setOf(first)) }
+        assertTrue(job().build(version, release(swap), setOf(gone)).publish)
+        fails("drops 0 of the previous release's entries") { job().build(version, release(older), setOf(gone)) }
         fails("there is no previous release") { job().build(version, null, setOf(gone)) }
-        fails("is not before $version") { job().build(version, job().build("2026.12.07", null).file) }
+        fails("is not before $version") { job().build(version, release(job().build("2026.12.07", null).file)) }
     }
 
     @Test
     fun `data-path (dl3) the previous file is read from the released jar`() {
         val dir = Files.createTempDirectory("denylist-prev")
         try {
-            val file = job().build("2026.11.30", null).file
-            val jar = dir.resolve("prev.jar")
-            ZipOutputStream(Files.newOutputStream(jar)).use { z ->
-                z.putNextEntry(ZipEntry(DenylistJob.RESOURCE))
-                z.write(file)
-                z.closeEntry()
+            val out = job().build("2026.11.30", null)
+            val entries =
+                mapOf(
+                    DenylistJob.RESOURCE to out.file,
+                    Distrust.RESOURCE to out.distrust.file,
+                    "META-INF/LICENSE-DATA" to out.licence,
+                )
+
+            fun jar(
+                name: String,
+                held: Map<String, ByteArray>,
+            ): Path =
+                dir.resolve(name).also { path ->
+                    ZipOutputStream(Files.newOutputStream(path)).use { z ->
+                        for ((entry, bytes) in held) {
+                            z.putNextEntry(ZipEntry(entry))
+                            z.write(bytes)
+                            z.closeEntry()
+                        }
+                    }
+                }
+            val read = PreviousRelease.of(jar("prev.jar", entries))
+            assertContentEquals(out.file, read.denylist)
+            assertContentEquals(out.distrust.file, read.distrust)
+            assertContentEquals(out.distrust.copying, read.nssLicence(RecordedInputs.NSS_COMMIT))
+            for (name in entries.keys) {
+                fails("holds no $name") { PreviousRelease.of(jar("less.jar", entries - name)) }
             }
-            assertContentEquals(file, DenylistJob.previousFile(jar))
             Files.write(dir.resolve("empty.jar"), ByteArray(0))
-            fails("the previous jar") { DenylistJob.previousFile(dir.resolve("empty.jar")) }
+            fails("the previous jar") { PreviousRelease.of(dir.resolve("empty.jar")) }
             ZipOutputStream(Files.newOutputStream(dir.resolve("other.jar"))).use { z ->
                 z.putNextEntry(ZipEntry("revokt/seed-compat.zip"))
             }
-            fails("holds no revokt/denylist.json") { DenylistJob.previousFile(dir.resolve("other.jar")) }
+            fails("holds no revokt/denylist.json") { PreviousRelease.of(dir.resolve("other.jar")) }
         } finally {
             dir.toFile().deleteRecursively()
         }
@@ -222,7 +252,13 @@ class DenylistJobTest {
             ),
             text,
         )
-        assertTrue(text.endsWith(""","entries":109}""" + "\n"), text)
+        assertTrue(
+            ""","entries":109,"distrust":{"distrustFormat":1,"date":"$version","file":{"name":"revokt/dis""" in text,
+        )
+        val distrust = p["distrust"] as JsonObject
+        assertEquals(sha256(out.distrust.file).hex(), str((distrust["file"] as JsonObject)["sha256"]))
+        assertEquals(json(out.distrust.file)["inputs"], distrust["inputs"])
+        assertTrue(text.endsWith(""","entries":33}}""" + "\n"), text)
 
         // A file the loader would refuse is never accepted: a date that is no calendar date, entries out of order.
         fails("would not load: date is not a YYYY.MM.DD date") { job().build("2026.02.30", null) }
@@ -247,16 +283,17 @@ class DenylistJobTest {
     }
 
     @Test
-    fun `data-path (dl3) a run that fails writes nothing, and one that succeeds writes the four outputs`() {
+    fun `data-path (dl3) a run that fails writes nothing, and one that succeeds writes its outputs`() {
         val dir = Files.createTempDirectory("denylist-out")
         try {
             val args = mapOf("--version" to version, "--out" to dir.toString())
             assertEquals(0, run(job(), args))
             assertEquals(
-                setOf("denylist.json", "LICENSE-DATA", "predicate.json", "publish"),
+                setOf("denylist.json", "distrust.json", "LICENSE-DATA", "predicate.json", "publish", "held"),
                 dir.toFile().list()!!.toSet(),
             )
             assertEquals("true\n", Files.readString(dir.resolve("publish")))
+            assertEquals("", Files.readString(dir.resolve("held")))
             assertEquals(1, run(job(mapOf(Webpki.crateUrl(RecordedInputs.VERSION) to ByteArray(1))), args))
             assertEquals(emptyList(), dir.toFile().list()!!.toList())
         } finally {
@@ -522,6 +559,7 @@ class DenylistJobTest {
         fun webpki(licence: ByteArray) = release("9.0.0", "LICENSE" to licence)
         val isc = this.isc
         val webpkiPin = RecordedInputs.PINS.getValue("rustls-webpki")
+        val nssPin = RecordedInputs.PINS.getValue("nss")
         fails("rustls-webpki 9.0.0's LICENSE is not the pinned licence: pinned $webpkiPin, read $empty") {
             job(webpki(ByteArray(0))).build(version, null)
         }
@@ -535,18 +573,19 @@ class DenylistJobTest {
         fails("is not the pinned licence") { job(webpki(retention.encodeToByteArray())).build(version, null) }
         assertEquals(109, job(webpki(isc)).build(version, null).entries.size)
         fails("no licence pin for rustls-webpki") {
-            DenylistJob(RecordedInputs(corpus), mapOf("chromium" to pinned)).build(version, null)
+            DenylistJob(RecordedInputs(corpus), mapOf("chromium" to pinned), history).build(version, null)
         }
         fails("the .crate holds no LICENSE") { job(release("9.0.0", "LICENSE" to null)).build(version, null) }
         // LICENSE-DATA holds each text byte for byte after a heading stating its length.
-        val out = job().build(version, null).licence
-        val text = String(out, Charsets.ISO_8859_1)
+        val release = job().build(version, null)
+        val text = String(release.licence, Charsets.ISO_8859_1)
         assertTrue("under BSD-3-Clause, LICENSE (${recorded.size} bytes):\n\n" in text, text)
         assertTrue(String(recorded, Charsets.ISO_8859_1) in text)
-        assertTrue(text.endsWith(String(isc, Charsets.ISO_8859_1)))
-        assertEquals(RecordedInputs.PINS, DenylistArgs.pins("chromium=$pinned,rustls-webpki=$webpkiPin"))
+        assertTrue(String(isc, Charsets.ISO_8859_1) in text)
+        assertTrue(text.endsWith(String(release.distrust.copying, Charsets.ISO_8859_1)))
+        assertEquals(RecordedInputs.PINS, DenylistArgs.pins("chromium=$pinned,rustls-webpki=$webpkiPin,nss=$nssPin"))
         assertEquals(null, DenylistArgs.pins("chromium=$pinned"))
-        assertEquals(null, DenylistArgs.pins("chromium=$pinned,rustls-webpki=${webpkiPin.uppercase()}"))
+        assertEquals(null, DenylistArgs.pins("chromium=$pinned,rustls-webpki=${webpkiPin.uppercase()},nss=$nssPin"))
     }
 
     @Test

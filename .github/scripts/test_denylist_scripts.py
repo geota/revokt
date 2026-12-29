@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 PREVIOUS = HERE / "denylist_previous.sh"
 REPO = "geota/revokt"
 SIGNER = f"{REPO}/.github/workflows/release-seed.yml"
-PREDICATE_TYPE = "https://github.com/geota/revokt/blob/main/docs/attestation/denylist-v1.md"
+PREDICATE_TYPE = "https://github.com/geota/revokt/blob/main/docs/attestation/denylist-v2.md"
 
 FAKE_GH = r"""#!/usr/bin/env bash
 # A fake gh for test_denylist_scripts.py: serves $FAKE_GH_DIR.
@@ -84,6 +84,7 @@ def commit(version):
 
 
 FILE = b'{"denylistFormat":1,"date":"2026.12.07","inputs":[],"spkiSha256":[]}'
+DATES = b'{"distrustFormat":1,"date":"2026.12.07","inputs":[],"anchors":[]}'
 
 
 class PreviousTest(unittest.TestCase):
@@ -126,7 +127,7 @@ class PreviousTest(unittest.TestCase):
         self.refs[tag] = {"ref": f"refs/tags/{tag}", "object": {"type": kind, "sha": sha}}
         (self.gh / "refs.json").write_text(json.dumps(list(self.refs.values())))
 
-    def prev_release(self, version=None, predicate=None, jar=True, file=FILE, draft=False):
+    def prev_release(self, version=None, predicate=None, jar=True, file=FILE, draft=False, dates=DATES):
         """A release with its jar; unless a draft, its tag at the commit the jar's attestations name."""
         version = version or self.PREV
         tag = f"denylist-{version}"
@@ -142,13 +143,17 @@ class PreviousTest(unittest.TestCase):
         with zipfile.ZipFile(buf, "w") as z:
             z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\n\r\n")
             z.writestr("revokt/denylist.json", file if not draft else file + b" ")
+            if dates is not None:
+                z.writestr("revokt/distrust.json", dates)
         (self.gh / "blobs" / str(aid)).write_bytes(buf.getvalue())
         if jar:
             listed.append({"id": aid, "name": name})
         (self.gh / "releases" / f"{rid}.json").write_text(json.dumps(listed))
         stated = {"version": version, "denylistFormat": 1,
                   "file": {"name": "revokt/denylist.json", "sha256": hashlib.sha256(file).hexdigest()},
-                  "inputs": [], "entries": 0}
+                  "inputs": [], "entries": 0,
+                  "distrust": {"distrustFormat": 1, "date": version, "inputs": [], "entries": 0,
+                               "file": {"name": "revokt/distrust.json", "sha256": hashlib.sha256(DATES).hexdigest()}}}
         if predicate:
             stated = predicate(stated)
         (self.gh / "verified").mkdir(exist_ok=True)
@@ -285,16 +290,26 @@ class PreviousTest(unittest.TestCase):
     def test_previous_release_without_the_predicate_fails(self):
         self.releases([{"tag_name": self.prev_release(), "draft": False}])
         (self.gh / "predicate-fails").write_text("")
-        self.assert_fails("has no denylist-v1 attestation")
+        self.assert_fails("has no denylist-v2 attestation")
 
     def test_a_predicate_for_another_version_or_file_fails(self):
         for change in (lambda p: {**p, "version": "2026.11.30"},
                        lambda p: {**p, "file": {**p["file"], "sha256": "0" * 64}},
-                       lambda p: {**p, "file": {**p["file"], "name": "revokt/seed-compat.zip"}}):
+                       lambda p: {**p, "file": {**p["file"], "name": "revokt/seed-compat.zip"}},
+                       lambda p: {**p, "distrust": {**p["distrust"], "file": {**p["distrust"]["file"], "sha256": "0" * 64}}},
+                       lambda p: {**p, "distrust": {**p["distrust"], "file": p["file"]}},
+                       lambda p: {k: v for k, v in p.items() if k != "distrust"}):
             with self.subTest(change=change):
                 self.output.write_text("")
                 self.releases([{"tag_name": self.prev_release(predicate=change), "draft": False}])
                 self.assert_fails("attestation is not for")
+
+    def test_a_jar_with_other_distrust_dates_or_none_fails(self):
+        for dates, says in ((DATES + b" ", "attestation is not for"), (None, "cannot read")):
+            with self.subTest(dates=dates):
+                self.output.write_text("")
+                self.releases([{"tag_name": self.prev_release(dates=dates), "draft": False}])
+                self.assert_fails(says)
 
     def test_api_errors_fail(self):
         (self.gh / "api-fails").write_text("")

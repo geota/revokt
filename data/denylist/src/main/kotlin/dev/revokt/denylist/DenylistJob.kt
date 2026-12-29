@@ -10,6 +10,7 @@ package dev.revokt.denylist
 import dev.revokt.RevoktLimits
 import dev.revokt.engine.denylist.DenylistFile
 import dev.revokt.engine.denylist.DenylistMalformedException
+import dev.revokt.engine.distrust.DistrustFile
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -39,11 +40,13 @@ internal data class DenylistInputs(
 }
 
 /**
- * What one run produced: [file], `/revokt/denylist.json`; [licence], `META-INF/LICENSE-DATA`; [predicate], the
- * docs/attestation/denylist-v1.md predicate; [publish], whether `spkiSha256` differs from the previous release's.
+ * What one run produced: [file], `/revokt/denylist.json`; [distrust], `/revokt/distrust.json`; [licence],
+ * `META-INF/LICENSE-DATA`; [predicate], the docs/attestation/denylist-v2.md predicate; [publish], whether the entries of
+ * either file differ from the previous release's.
  */
 internal class DenylistOutput(
     val file: ByteArray,
+    val distrust: DistrustOutput,
     val licence: ByteArray,
     val predicate: ByteArray,
     val entries: List<String>,
@@ -51,26 +54,64 @@ internal class DenylistOutput(
     val publish: Boolean,
 )
 
+/** The last release's files, from its jar [jar] (already verified by its attestations, release-seed.yml). */
+internal class PreviousRelease(
+    val denylist: ByteArray,
+    val distrust: ByteArray,
+    private val licences: ByteArray,
+) {
+    /** NSS's licence at [commit], the last section of the jar's `LICENSE-DATA`, whose heading states its length. */
+    fun nssLicence(commit: String): ByteArray {
+        val heading = Regex(Regex.escape(DenylistJob.nssHeading(commit)) + """ \(([0-9]{1,9}) bytes\):\n\n""")
+        val found = heading.findAll(String(licences, Charsets.ISO_8859_1)).lastOrNull()
+        val start = found?.let { it.range.last + 1 }
+        if (start == null || licences.size - start != found.groupValues[1].toInt()) {
+            fail("the previous jar's LICENSE-DATA does not end with NSS's licence")
+        }
+        return licences.copyOfRange(start, licences.size)
+    }
+
+    companion object {
+        /** [jar]'s files; a jar without one of them is none this job made. */
+        fun of(jar: Path): PreviousRelease =
+            try {
+                ZipFile(jar.toFile()).use { z ->
+                    fun read(name: String): ByteArray {
+                        val entry = z.getEntry(name) ?: fail("the previous jar holds no $name")
+                        return z.getInputStream(entry).use { it.readNBytes(RevoktLimits.MAX_JSON_BYTES.toInt() + 1) }
+                    }
+                    PreviousRelease(read(DenylistJob.RESOURCE), read(Distrust.RESOURCE), read("META-INF/LICENSE-DATA"))
+                }
+            } catch (e: ZipException) {
+                fail("the previous jar is not a jar", e)
+            } catch (e: IOException) {
+                fail("the previous jar cannot be read: ${e::class.java.name}", e)
+            }
+    }
+}
+
 /**
  * The weekly denylist job (onecrl.md §3, B152): reads Chromium's `main` and rustls-webpki's newest release through
  * [fetch], verifies the `.crate` against its index checksum, reads Chromium's list and checks webpki's against its pin
  * ([WebpkiPin]), writes the union as compact JSON, and
  * accepts the file only when the engine's own loader ([DenylistFile.parse]) loads it to exactly that union and date.
+ * [Distrust] writes the distrust dates beside it, from NSS and what [history] reads, `distrust-history.json`.
  * The output is a function of the inputs it names and the version alone, so a rebuild from them is byte-identical.
  * [licencePins] holds the SHA-256 of each input's licence text the maintainer approved, by input name (B173).
  */
 internal class DenylistJob(
     private val fetch: Fetch,
     private val licencePins: Map<String, String>,
+    private val history: () -> ByteArray,
     private val log: (String) -> Unit = {},
 ) {
     /**
-     * The file of [version] (`YYYY.MM.DD`, the run's UTC date), compared with [previous], the last release's file.
+     * The file of [version] (`YYYY.MM.DD`, the run's UTC date), compared with [previous], the last release.
      * [allowRemoval] is the maintainer's override for a release that drops entries: exactly the dropped hashes (B173).
      */
     fun build(
         version: String,
-        previous: ByteArray?,
+        previous: PreviousRelease?,
         allowRemoval: Set<String>? = null,
     ): DenylistOutput {
         val commit = Chromium.commit(fetch.get(Chromium.MAIN_URL, MAX_SMALL))
@@ -101,11 +142,13 @@ internal class DenylistJob(
         ) {
             fail("an allowed removal names entries but there is no previous release")
         }
-        val publish = previous == null || changed(previous, version, loaded, allowRemoval.orEmpty())
+        val changed = previous == null || changed(previous.denylist, version, loaded, allowRemoval.orEmpty())
         checkLicence(chromiumLicence, CHROMIUM, "Chromium's LICENSE at $commit", licencePins)
         checkLicence(webpkiLicence, Webpki.NAME, "${Webpki.NAME} ${release.version}'s LICENSE", licencePins)
-        val licence = licence(version, inputs, chromiumLicence, webpkiLicence)
-        return DenylistOutput(file, licence, predicate(version, file, inputs, entries.size), entries, inputs, publish)
+        val distrust = Distrust(fetch, licencePins, history, log).build(version, previous)
+        val licence = licence(version, inputs, chromiumLicence, webpkiLicence, distrust)
+        val predicate = predicate(version, file, inputs, entries.size, distrust)
+        return DenylistOutput(file, distrust, licence, predicate, entries, inputs, changed || distrust.publish)
     }
 
     companion object {
@@ -208,33 +251,30 @@ internal class DenylistJob(
             }
         }
 
-        /** The previous release's file, from its jar [jar] (already verified by its attestations, release-seed.yml). */
-        fun previousFile(jar: Path): ByteArray =
-            try {
-                ZipFile(jar.toFile()).use { z ->
-                    val entry = z.getEntry(RESOURCE) ?: fail("the previous jar holds no $RESOURCE")
-                    z.getInputStream(entry).use { it.readNBytes(RevoktLimits.MAX_JSON_BYTES.toInt() + 1) }
-                }
-            } catch (e: ZipException) {
-                fail("the previous jar is not a jar", e)
-            } catch (e: IOException) {
-                fail("the previous jar cannot be read: ${e::class.java.name}", e)
-            }
-
-        /** docs/attestation/denylist-v1.md: the predicate's fields, each the file's own. */
+        /** docs/attestation/denylist-v2.md: the predicate's fields, each the files' own. */
         fun predicate(
             version: String,
             file: ByteArray,
             inputs: DenylistInputs,
             entries: Int,
+            distrust: DistrustOutput,
         ): ByteArray =
             (
-                """{"version":"$version","denylistFormat":${DenylistFile.FORMAT},""" +
-                    """"file":{"name":"$RESOURCE","sha256":"${sha256(
-                        file,
-                    ).hex()}"},"inputs":${inputs.json()},"entries":$entries}""" +
-                    "\n"
+                """{"version":"$version","denylistFormat":${DenylistFile.FORMAT},"file":${named(RESOURCE, file)},""" +
+                    """"inputs":${inputs.json()},"entries":$entries,""" +
+                    """"distrust":{"distrustFormat":${DistrustFile.FORMAT},"date":"${distrust.date}",""" +
+                    """"file":${named(Distrust.RESOURCE, distrust.file)},"inputs":${distrust.inputs.json()},""" +
+                    """"entries":${distrust.entries}}}""" + "\n"
             ).encodeToByteArray()
+
+        private fun named(
+            resource: String,
+            file: ByteArray,
+        ): String = """{"name":"$resource","sha256":"${sha256(file).hex()}"}"""
+
+        /** The heading of NSS's licence, up to its length. */
+        fun nssHeading(commit: String): String =
+            "\n${Nss.NAME} $commit, ${Nss.CERTDATA} (CKA_NSS_SERVER_DISTRUST_AFTER), under MPL-2.0, ${Nss.COPYING}"
 
         /**
          * `META-INF/LICENSE-DATA`: each input with the licence its source carries, read at the version the file names,
@@ -245,20 +285,23 @@ internal class DenylistJob(
             inputs: DenylistInputs,
             chromium: ByteArray,
             webpki: ByteArray,
+            distrust: DistrustOutput,
         ): ByteArray {
             val head =
                 "revokt-denylist $version holds SHA-256 hashes of the SubjectPublicKeyInfos these inputs list,\n" +
-                    "each under its licence below.\n\n" +
+                    "and the dates NSS gives some of them, each under its licence below.\n\n" +
                     "$CHROMIUM ${inputs.chromiumCommit}, ${Chromium.INC} (kSPKIBlockList), under BSD-3-Clause, " +
                     "LICENSE (${chromium.size} bytes):\n\n"
             val middle =
                 "\n${Webpki.NAME} ${inputs.webpkiVersion}, src/verify_cert.rs (DISTRUSTED_SPKIS), under ISC, " +
                     "LICENSE (${webpki.size} bytes):\n\n"
-            return head.encodeToByteArray() + chromium + middle.encodeToByteArray() + webpki
+            val last = nssHeading(distrust.inputs.nssCommit) + " (${distrust.copying.size} bytes):\n\n"
+            return head.encodeToByteArray() + chromium + middle.encodeToByteArray() + webpki +
+                last.encodeToByteArray() + distrust.copying
         }
 
         /**
-         * Writes [output] to [dir] as [DenylistOutput]'s four files, each through a temporary file. Call [clear] before
+         * Writes [output] to [dir] as [DenylistOutput]'s files, `held` why the distrust dates are the last release's or empty, each through a temporary file. Call [clear] before
          * the run, so a run that fails leaves none of them.
          */
         fun write(
@@ -278,9 +321,22 @@ internal class DenylistJob(
             for (name in NAMES) Files.deleteIfExists(dir.resolve(name))
         }
 
-        private val NAMES = listOf("denylist.json", "LICENSE-DATA", "predicate.json", "publish")
+        private val NAMES =
+            listOf("denylist.json", "distrust.json", "LICENSE-DATA", "predicate.json", "publish", "held")
 
         private fun files(output: DenylistOutput): List<Pair<String, ByteArray>> =
-            NAMES.zip(listOf(output.file, output.licence, output.predicate, "${output.publish}\n".encodeToByteArray()))
+            NAMES.zip(
+                listOf(
+                    output.file,
+                    output.distrust.file,
+                    output.licence,
+                    output.predicate,
+                    "${output.publish}\n".encodeToByteArray(),
+                    output.distrust.held
+                        ?.let { "$it\n" }
+                        .orEmpty()
+                        .encodeToByteArray(),
+                ),
+            )
     }
 }

@@ -17,11 +17,17 @@ import dev.revokt.engine.walker.PathMatchCertificate
 import okio.ByteString
 import okio.ByteString.Companion.decodeHex
 
-/** A `/revokt/denylist.json` that is not the file onecrl.md §3 describes: the loader ignores it (`SEED_UNREADABLE`). */
-internal class DenylistMalformedException(
+/** A bundled file that is not the one onecrl.md §3 describes; [message] names the clause it breaks, never its contents. */
+internal open class BundledMalformedException(
     override val message: String,
     cause: Throwable? = null,
 ) : Exception(message, cause)
+
+/** A `/revokt/denylist.json` that is not the file onecrl.md §3 describes: the loader ignores it (`SEED_UNREADABLE`). */
+internal class DenylistMalformedException(
+    message: String,
+    cause: Throwable? = null,
+) : BundledMalformedException(message, cause)
 
 /**
  * The bundled SPKI denylist (onecrl.md §3 "The artifact", "Loading") and its per-certificate hit function ("A denylist

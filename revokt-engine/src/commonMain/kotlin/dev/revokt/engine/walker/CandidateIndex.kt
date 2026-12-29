@@ -118,6 +118,15 @@ internal class CandidateIndex private constructor(
 
     fun isAnchorBytes(c: Cert): Boolean = c.bytesHash in anchorBytes
 
+    /** Whether an anchor has [c]'s name and key ([RootIdentity]), whatever its other bytes are. */
+    fun holdsRoot(c: PathMatchCertificate): Boolean =
+        store.any {
+            it.spkiHash == c.spkiHash && RootIdentity.of(
+                it,
+                canonicaliser,
+            ) == RootIdentity.of(c, canonicaliser)
+        }
+
     /**
      * Whether [c]'s bytes are a [preload] certificate's, wherever [related] yielded it (spec §5.1 invariant: "found in
      * Mozilla's signed preload by Mozilla's bytes"); never for an anchor's bytes, which the preload drops.

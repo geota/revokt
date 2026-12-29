@@ -41,19 +41,19 @@ internal object PolicyTable {
     private const val DAY_MILLIS = 24L * 60 * 60 * 1_000
 
     /**
-     * `DEFAULT` rejects only the evidence (M2's `DENYLIST`, `ONECRL` and `CRLSET` included, onecrl.md §5), the budget,
+     * `DEFAULT` rejects only the evidence (the path rules' included, onecrl.md §5), the budget,
      * missing data, a chain that is not strict DER and what a policy's condition could not test. `STALE` never fires in
      * it, and allows (spec revision 47): setting a `rejectStaleAfter` makes it fire and report, and rejecting takes
      * `rule(…, REJECT)` as well.
      */
     private fun defaultOutcome(rule: Rule): Outcome =
         when (rule) {
-            Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.POLICY, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA,
-            Rule.NOT_DER, Rule.POLICY_UNCHECKED,
+            Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.POLICY, Rule.DISTRUST,
+            Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.NOT_DER, Rule.POLICY_UNCHECKED,
             -> Outcome.REJECT
 
-            Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.NOT_COVERED,
-            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.STALE,
+            Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.DISTRUST_UNCHECKED, Rule.NOT_ENROLLED,
+            Rule.NO_SCTS, Rule.NOT_COVERED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.STALE,
             -> Outcome.ALLOW
         }
 
@@ -62,9 +62,10 @@ internal object PolicyTable {
         when (rule) {
             Rule.NOT_COVERED -> Outcome.ALLOW
 
-            Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.POLICY, Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA,
-            Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.NOT_DER, Rule.POLICY_UNCHECKED,
-            Rule.NOT_ENROLLED, Rule.NO_SCTS, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.STALE,
+            Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.POLICY, Rule.DISTRUST,
+            Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.NOT_DER,
+            Rule.POLICY_UNCHECKED, Rule.DISTRUST_UNCHECKED, Rule.NOT_ENROLLED, Rule.NO_SCTS,
+            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.STALE,
             -> Outcome.REJECT
         }
 
@@ -91,10 +92,10 @@ internal object PolicyTable {
         }
 
     /**
-     * The rules marked "empty path" in the spec §8 table: they fire only on an empty reported path, where `anchorIn`
-     * never matches, so `exemptAnchors` skips them.
+     * The rules marked "empty path" in the spec §8 table: they fire where revokt sees no anchor, or not one it can
+     * vouch for, so `anchorIn` has nothing to match and `exemptAnchors` skips them.
      */
-    val EMPTY_PATH: Set<Rule> = setOf(Rule.NO_ISSUER)
+    val EMPTY_PATH: Set<Rule> = setOf(Rule.NO_ISSUER, Rule.DISTRUST_UNCHECKED)
 
     /**
      * The minor that introduced [rule]: every M1 rule is 0.1's, every later one 0.4's. Before 1.0 a rule may enter with
@@ -107,7 +108,7 @@ internal object PolicyTable {
             -> "0.1"
 
             Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED,
-            Rule.POLICY, Rule.POLICY_UNCHECKED,
+            Rule.POLICY, Rule.POLICY_UNCHECKED, Rule.DISTRUST, Rule.DISTRUST_UNCHECKED,
             -> "0.4"
         }
 

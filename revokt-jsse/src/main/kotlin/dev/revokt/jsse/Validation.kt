@@ -314,8 +314,8 @@ private fun noFetchingSource(
                 DiagnosticCode.NO_FETCHING_SOURCE,
                 Severity.WARNING,
                 dataset,
-                if (dataset == Dataset.DENYLIST) {
-                    "required dataset $dataset has a bundled denylist and no fetching source, so its data changes " +
+                if (dataset == Dataset.DENYLIST || dataset == Dataset.DISTRUST) {
+                    "required dataset $dataset has a bundled file and no fetching source, so its data changes " +
                         "only when the artifact is replaced and the instance restarted"
                 } else {
                     "required dataset $dataset has a seed and no fetching source, so its data changes only " +

@@ -13,6 +13,7 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
@@ -22,15 +23,27 @@ import java.util.concurrent.TimeoutException
 import kotlin.system.exitProcess
 
 /**
- * The denylist job's entry (`writeDenylist`): `--version YYYY.MM.DD --out <dir> --licence-pins <name=hex,...> [--previous <jar>] [--allow-removal <hex,...>]`. Reads its inputs
+ * The denylist job's entry (`writeDenylist`): `--version YYYY.MM.DD --out <dir>
+ * --licence-pins <name=hex,...> --history <file> [--previous <jar>] [--allow-removal <hex,...>]`. Reads its inputs
  * over HTTPS ([HttpsFetch]), builds and checks the file ([DenylistJob]), and only then writes the outputs. Exit 0 when
  * written, 1 when the job failed (nothing written), 2 on a usage error.
  */
 fun main(args: Array<String>) {
     val parsed = DenylistArgs.parse(args) ?: usage()
     val pins = DenylistArgs.pins(parsed.getValue("--licence-pins")) ?: usage()
-    exitProcess(run(DenylistJob(HttpsFetch(), pins, STDERR), parsed))
+    exitProcess(run(DenylistJob(HttpsFetch(), pins, history(parsed), STDERR), parsed))
 }
+
+/** Reads `--history`, `distrust-history.json`; one that cannot be read fails the dates, not the denylist ([Distrust]). */
+internal fun history(args: Map<String, String>): () -> ByteArray =
+    {
+        val file = args.getValue("--history")
+        try {
+            Files.readAllBytes(Path.of(file))
+        } catch (e: IOException) {
+            fail("the distrust history $file cannot be read: ${e::class.java.name}", e)
+        }
+    }
 
 /** Runs [job] with [args] and reports on stderr: 0 when the outputs are written, 1 otherwise. */
 internal fun run(
@@ -40,7 +53,7 @@ internal fun run(
     val out = Path.of(args.getValue("--out"))
     DenylistJob.clear(out)
     return try {
-        val previous = args["--previous"]?.let { DenylistJob.previousFile(Path.of(it)) }
+        val previous = args["--previous"]?.let { PreviousRelease.of(Path.of(it)) }
         val allow =
             args["--allow-removal"]?.let { list ->
                 list.split(',').toSet().also { hashes ->
@@ -49,7 +62,9 @@ internal fun run(
             }
         val output = job.build(args.getValue("--version"), previous, allow)
         DenylistJob.write(out, output)
-        STDERR("wrote $out: ${output.entries.size} entries, publish=${output.publish}")
+        STDERR(
+            "wrote $out: ${output.entries.size} entries, ${output.distrust.entries} dates, publish=${output.publish}",
+        )
         0
     } catch (e: DenylistJobException) {
         STDERR("nothing written: ${e.message}")
@@ -67,10 +82,10 @@ internal val STDERR: (String) -> Unit = { System.err.println("denylist: $it") }
  * once, nothing else.
  */
 internal object DenylistArgs {
-    /** `--licence-pins chromium=<hex>,rustls-webpki=<hex>` as name to SHA-256, or null when it is not exactly that. */
+    /** `--licence-pins chromium=<hex>,rustls-webpki=<hex>,nss=<hex>` as name to SHA-256, or null when it is not exactly that. */
     fun pins(value: String): Map<String, String>? {
         val pins = value.split(',').map { it.substringBefore('=', "") to it.substringAfter('=', "") }
-        val names = setOf(DenylistJob.CHROMIUM, Webpki.NAME)
+        val names = setOf(DenylistJob.CHROMIUM, Webpki.NAME, Nss.NAME)
         return pins.toMap().takeIf { m ->
             pins.size == names.size && m.keys == names &&
                 m.values.all { isLowerHex(it, 64) }
@@ -81,7 +96,7 @@ internal object DenylistArgs {
 
     fun parse(
         args: Array<String>,
-        required: Set<String> = setOf("--version", "--out", "--licence-pins"),
+        required: Set<String> = setOf("--version", "--out", "--licence-pins", "--history"),
     ): Map<String, String>? {
         if (args.size % 2 != 0) return null
         val out = LinkedHashMap<String, String>()
@@ -167,7 +182,7 @@ internal fun readWithin(
 
 private fun usage(): Nothing {
     System.err.println(
-        "usage: --version YYYY.MM.DD --out <dir> --licence-pins chromium=<hex>,rustls-webpki=<hex> [--previous <jar>] [--allow-removal <hex,...>]",
+        "usage: --version YYYY.MM.DD --out <dir> --licence-pins chromium=<hex>,rustls-webpki=<hex>,nss=<hex> --history <file> [--previous <jar>] [--allow-removal <hex,...>]",
     )
     exitProcess(2)
 }

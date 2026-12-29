@@ -68,6 +68,7 @@ public final class dev/revokt/Dataset : java/lang/Enum {
 	public static final field CRLITE Ldev/revokt/Dataset;
 	public static final field CRLSET Ldev/revokt/Dataset;
 	public static final field DENYLIST Ldev/revokt/Dataset;
+	public static final field DISTRUST Ldev/revokt/Dataset;
 	public static final field INTERMEDIATES Ldev/revokt/Dataset;
 	public static final field ONECRL Ldev/revokt/Dataset;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
@@ -404,6 +405,7 @@ public final class dev/revokt/Layer : java/lang/Enum {
 	public static final field CRLITE Ldev/revokt/Layer;
 	public static final field CRLSET Ldev/revokt/Layer;
 	public static final field DENYLIST Ldev/revokt/Layer;
+	public static final field DISTRUST Ldev/revokt/Layer;
 	public static final field ONECRL Ldev/revokt/Layer;
 	public static final field PATH Ldev/revokt/Layer;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
@@ -733,6 +735,8 @@ public final class dev/revokt/Rule : java/lang/Enum {
 	public static final field CRLSET Ldev/revokt/Rule;
 	public static final field Companion Ldev/revokt/Rule$Companion;
 	public static final field DENYLIST Ldev/revokt/Rule;
+	public static final field DISTRUST Ldev/revokt/Rule;
+	public static final field DISTRUST_UNCHECKED Ldev/revokt/Rule;
 	public static final field ENGINE_ERROR Ldev/revokt/Rule;
 	public static final field ISSUER_UNKNOWN_TO_MOZILLA Ldev/revokt/Rule;
 	public static final field MTC_UNCHECKED Ldev/revokt/Rule;
