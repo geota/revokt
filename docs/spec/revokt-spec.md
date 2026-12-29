@@ -689,8 +689,8 @@ parameters for one, has another hash. A reissued or cross-signed certificate is 
 an author lists the hash of each one known (`GuideExamplesTest`).
 
 **`cert.rsaBits`** is read from every key whose `KeyAlgorithm` is `RSA`, whichever of its three identifiers it has (`RsaBitsTest`). The key is
-a BIT STRING with no unused bits that holds an `RSAPublicKey` and nothing else: a SEQUENCE of two INTEGERs with minimal lengths, the first
-one, the modulus, minimal and above zero. The length of any other is unknown.
+a BIT STRING with no unused bits that holds an `RSAPublicKey` and nothing else: a SEQUENCE of two INTEGERs, lengths and
+values minimal, the first one, the modulus, above zero. The length of any other is unknown.
 
 **The leaf's times** are whole seconds. A path has a leaf only if it is strict DER (§9.2), so its times have seconds, `Z` and a date from
 1970 on. The CA writes `notBefore`, and can write an earlier day than the one it signed on. RFC 5280 counts both end seconds as valid, so a

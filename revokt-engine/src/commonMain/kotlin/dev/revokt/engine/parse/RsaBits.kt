@@ -12,8 +12,8 @@ internal object RsaBits {
 
     /**
      * The length of the key in the `SubjectPublicKeyInfo` TLV [spki], whose algorithm the caller has read as RSA. Null
-     * unless the BIT STRING has no unused bits and holds exactly an `RSAPublicKey` with minimal headers and a modulus that
-     * is minimal and above zero. Never throws.
+     * unless the BIT STRING has no unused bits and holds exactly an `RSAPublicKey` with minimal headers, two minimal
+     * INTEGERs and a modulus above zero. Never throws.
      */
     fun read(spki: ByteArray): Int? =
         try {
@@ -29,9 +29,10 @@ internal object RsaBits {
             val fields = key.child(key.read(SEQUENCE, SITE))
             key.requireEnd("RSAPublicKey")
             val modulus = fields.read(INTEGER, SITE).content
-            fields.read(INTEGER, SITE)
+            val exponent = fields.read(INTEGER, SITE).content
             fields.requireEnd("RSAPublicKey")
-            if (ctx.nonMinimal.isEmpty()) significant(spki, modulus) else null
+            val strict = ctx.nonMinimal.isEmpty() && Keyability.minimalInteger(spki, exponent)
+            if (strict) significant(spki, modulus) else null
         } catch (_: DerException) {
             null
         }

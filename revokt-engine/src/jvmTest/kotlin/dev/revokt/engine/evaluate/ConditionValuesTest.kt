@@ -256,10 +256,12 @@ class ConditionValuesTest {
         }
         val unread = rsaLeaf(padded, X500_RSA)
         val v = evaluated(shorterThan(2_048), unread, i)
-        rejected(v)
+        // CRLite's profile has no such identifier: PARSE_FAILED, which DEFAULT allows.
+        rejected(v, Rule.POLICY, Rule.PARSE_FAILED)
         val hit = distrusted(unread, isIssuer = false, key = KeyAlgorithm.RSA, restedOnUnknown = true)
         assertEquals(listOf(hit), distrusted(v))
-        accepted(evaluated(shorterThan(2_048), rsaLeaf(rsaKey(4_096), X500_RSA), i))
+        val good = evaluated(shorterThan(2_048), rsaLeaf(rsaKey(4_096), X500_RSA), i)
+        assertEquals(setOf(Rule.PARSE_FAILED), assertIs<Verdict.Accepted>(good).rules)
     }
 
     private fun of(c: FixtureCert): PathMatchCertificate = MatchKeys.of(WalkerCerts.parse(c.der))
