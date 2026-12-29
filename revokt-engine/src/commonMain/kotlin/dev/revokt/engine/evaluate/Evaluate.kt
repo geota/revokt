@@ -70,10 +70,12 @@ internal class EvaluationInput(
     ) : this(ByteChain(presented), host, snapshot, policy, source, preload, origins, tlsScts)
 
     /** The path rules [policy] has in force over this evaluation's snapshot (spec §4 "Path aggregation"). */
-    fun pathRules(policy: PolicyForm): PathRules =
-        policy.distrustCondition
-            ?.let { PathRules(snapshot.pathEvidence, it, origins.value, snapshot.dates) }
-            ?: PathRules(snapshot.pathEvidence, dates = snapshot.dates)
+    fun pathRules(policy: PolicyForm): PathRules {
+        val ctLogs = Dataset.CT_LOGS in snapshot.datasets
+        return policy.distrustCondition
+            ?.let { PathRules(snapshot.pathEvidence, it, origins.value, snapshot.dates, ctLogs) }
+            ?: PathRules(snapshot.pathEvidence, dates = snapshot.dates, ctLogs = ctLogs)
+    }
 
     /**
      * The `INTERMEDIATES` generation as the index holds it, `Verdict.dataStates[INTERMEDIATES]`'s source (spec §7.4 "The
@@ -257,7 +259,8 @@ internal class Answered(
  *   re-walk when no found path is clean (onecrl.md §4), or, on `NO_ISSUER` or `PARSE_FAILED` with no path, over the
  *   presented certificates and the anchors that issued one. It has its own guard, so a throw in it leaves step 7 to
  *   run, and a throw in step 7 cannot erase its hits (a hit needs no other dataset). It runs once a decision exists,
- *   and not at all when no L1/L2 dataset has a generation and the policy has no condition. It runs before step 7
+ *   and not at all when no L1/L2 dataset has a generation, no distrust dates are loaded and the policy has no condition,
+ *   but for a path out of date with a source of the CT log list. It runs before step 7
  *   because every path the re-walk completes adds its leaf-issuer key, which step 7 queries; the decision it leaves
  *   (its reported path, keys and detail) is the evaluation's from then on.
  * - **Step 7:** [queryCrlite], once per distinct leaf-issuer key.

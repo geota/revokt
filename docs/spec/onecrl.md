@@ -303,7 +303,7 @@ platform takes the real chain, and the path through the expired one would be the
   one that revokt's issuer rules refuse either. A certificate the parser rejects and an
   undecided link count as they do there. The cost: an honest chain is rejected when it has no path in date, carries such a
   certificate, and the store holds a listed anchor, of a key family that fits where the certificate can be split.
-- **No path in date, and the re-walk's budget spent.** The status is `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, as for a
+- **No path in date, and the re-walk's budget spent.** Unless only the CT log list started it ("The re-walk"), the status is `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, as for a
   first walk that finds no path within its budget: no reported path, every hit kept with `onReportedPath` false and its
   rule beside it, the leaf-issuer keys still queried. Otherwise a server could hide a listed certificate that only the
   preload holds, by spending the budget on expired certificates before the re-walk reaches it. An honest chain does not
@@ -333,7 +333,11 @@ outcome by building around a listed issuer and rejecting a listed leaf (`pkixbui
 discarding a path that fails and trying more (BoringSSL `pki/path_builder.cc:1016-1033` at `3ee9d4fa`), and webpki by
 treating a distrusted key as a non-fatal error that moves to the next candidate (`src/error.rs:363-381`).
 
-**The re-walk** (`RewalkTest`, fixtures (pl5) to (pl8)). It runs only when the first path is not in date, or has a hit
+**The re-walk** (`RewalkTest`, fixtures (pl5) to (pl8)). It needs something to ask of a path: L1/L2 data, a policy's
+condition, the distrust dates, or a source of the Certificate Transparency log list, whatever its list's state (core §5.7).
+The last starts it only when the first path is not in date, and then a path in date is the only thing it looks for: when none is
+found, the first path stays, and a spent budget is no `PATH_BUDGET_EXCEEDED`, since nothing is loaded that could have been hidden (B247;
+`CtExpiredPathTest`). It runs only when the first path is not in date, or has a hit
 and none on the leaf: a leaf hit lies on every path, so the rule fires at once, as Firefox rejects a listed leaf after building
 (`pkixbuild.cpp:354-358`). A CRLSet serial hit on the leaf stops it too, though it depends on the path's parent key:
 another path could only differ by a parent that un-blocks the serial, which would weaken a rejection (`RewalkRobustnessTest`).
@@ -351,7 +355,7 @@ the first walk keeps one because it reports one ([intermediates.md](intermediate
 whose path is `PRELOAD`, which ended with every candidate explored and no anchor reached, no `ANCHOR` path exists, so
 the re-walk stops at the first clean `PRELOAD` path instead (fixture (pl9); B150). It ends otherwise when the candidates are exhausted or a budget
 is spent (`rewalkEnd`, §4), and while an aggregated path is in date a spent budget never demotes the first walk's `Found`: the
-aggregation runs over the paths completed so far. With none in date it is `PATH_BUDGET_EXCEEDED` ("In date"). `pathsFound` is the number of distinct paths found, paths compared by
+aggregation runs over the paths completed so far. With none in date it is `PATH_BUDGET_EXCEEDED` ("In date"), but for a re-walk that only the CT log list started. `pathsFound` is the number of distinct paths found, paths compared by
 their certificates' DER leaf to terminal, so the first walk's path, which the re-walk yields again, counts once
 (fixture (pl2)). Every path it completes adds its leaf-issuer key to `issuerSpkiSha256s` for L3, in the order found,
 unless the key is there already, since step 7 queries each distinct key once.

@@ -538,7 +538,7 @@ as the re-walk, and the verdict's `source` is `MIXED` when the paths found inclu
 reuses the first walk's memo under its own fresh budgets; while an aggregated path is in date a `Budget` on the re-walk **never demotes**
 the first walk's `Found`: the rule is evaluated over the paths found so far (the hit path plus any
 clean path the re-walk completed), whether the re-walk completed is recorded as `rewalkEnd` on the evaluation's `DEBUG` line,
-and `PATH_BUDGET_EXCEEDED` fires from the re-walk only when it spent its budget with no aggregated path in date (else only from decide's steps 3 to 6); the §9.1 properties cover the re-walk and the preload from 0.4 (test-plan.md §9.1 P9). **Data
+and `PATH_BUDGET_EXCEEDED` fires from the re-walk only when it spent its budget with no aggregated path in date and not only the CT log list started it (else only from decide's steps 3 to 6); the §9.1 properties cover the re-walk and the preload from 0.4 (test-plan.md §9.1 P9). **Data
 rules (`NO_DATA`, `STALE`)** are map lookups over the generation snapshot taken at
 flow step 2, computed **before** the catch boundary and merged into every verdict,
 `ENGINE_ERROR` included.
@@ -1621,8 +1621,11 @@ reported. It runs under every policy, also one that allows its rules. The first 
 - **Row 3** excuses only a root known to be the user's or the app's. An `UNKNOWN` origin is judged as a shipped root is, and so is a path that
   ends at a preload certificate, or one that is out of date: a server chooses which expired certificates it sends, and with them the root. So with a source of `CT_LOGS` every anchor snapshot reads the shipped roots, whatever the policy.
 - **Exemptions** of the three rules see no anchor when `Verdict.path` is not in date, as for an L1 or L2 rule (onecrl.md §4 "Exemptions"; `CtExpiredPathTest`).
-  So under `STRICT` a private CA fails when the platform accepts its chain and the path revokt reports has an expired intermediate. The app then renews the intermediate,
-  or exempts the rules by host. revokt looks for a path in date beside such a one only where L1/L2 data, a condition or the distrust dates are loaded (onecrl.md §4 "The re-walk").
+  So under `STRICT` a private CA fails when the platform accepts its chain and revokt finds no path in date. Its operator then renews the intermediate,
+  or the app exempts the rules by host.
+- **A path in date beside an expired one:** a server may send its expired and its renewed intermediate. So when the first path is out of date, a source of `CT_LOGS`
+  starts the search for one in date (onecrl.md §4 "The re-walk"), and what it finds is `Verdict.path`, whose issuer and root CT judges. The source starts it, not a usable list:
+  with none, or a stale one, `CT_LIST_UNUSABLE` would reject the same private CA. The policy's outcomes do not matter, so a shadow sees the same path.
 - **Row 5:** no handshake waits for the list, and until the first sync ends CT accepts. A sync that ends without a list leaves row 6 until a later one
   brings it. An app that must work without Mozilla's server allows `CT_LIST_UNUSABLE`, and then whoever blocks the sync switches CT off for it.
 - **Row 8:** a server that sends more than 32 SCTs can turn `CT` into `CT_UNVERIFIED`, never into `MET`.

@@ -506,7 +506,8 @@ internal class Layered(
  * `pathsFound`. The aggregation then runs over every path found so far, a spent budget included, so the re-walk never
  * demotes the first walk's `Found` while an aggregated path is in date. When none is, the presented certificates are
  * tested too, and a spent budget is `PATH_BUDGET_EXCEEDED` ([noneInDate]). A `PRELOAD` path is then held against the
- * certificates that are not strict DER ([besideNotStrict]). The decision then reports the aggregation's path, its
+ * certificates that are not strict DER ([besideNotStrict]). With a source of the CT log list and no path rule in force
+ * the re-walk looks for a path in date alone, and one that finds none leaves the first path. The decision then reports the aggregation's path, its
  * terminal and anchor; `issuerSpkiSha256s` holds the reported path's key first, then each other path's in the order
  * found, each distinct key once (none for a leaf outside the keyability profile, which is never queried); `rewalkEnd`
  * says how the re-walk ended; and a `PLATFORM` decision's source becomes `MIXED` once the re-walk found a path besides
@@ -526,7 +527,9 @@ internal fun layerPaths(
     publish: (Layered) -> Unit = {},
 ): Layered {
     val evidence = rules.evidence
-    val first = if (rules.none) emptyList() else foundPaths(decision)
+    // CT asks for a path in date only, so with its list alone a first path in date needs nothing here (B247).
+    val nothingToAsk = rules.none && (decision.inDate || !rules.ctLogs)
+    val first = if (nothingToAsk) emptyList() else foundPaths(decision)
     if (first.isEmpty()) return withoutPath(decision, evidence).also(publish)
     val tester = PathTester(rules)
     first.forEach(tester::add)
@@ -571,7 +574,8 @@ internal fun layerPaths(
     val tested = tester.result()
     val result = tested.copy(failure = tested.failure ?: failure)
     val layered = Layered(rewalked(decision, tester, result.reported, end, rewalk.reads()), result)
-    return settle(if (tester.anyInDate()) layered else noneInDate(layered, evidence, end))
+    // With no path rule in force no hit can be hidden, so a spent budget leaves the first path (B247).
+    return settle(if (tester.anyInDate() || rules.none) layered else noneInDate(layered, evidence, end))
 }
 
 private fun withoutPath(

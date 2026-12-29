@@ -3068,3 +3068,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (team lead, M3; for the maintainer to confirm): **the walk's `VERIFIED`-only memo also holds SCT signatures (B246).** Without it each handshake checked them anew, about 0.7 ms for two on a
   Mac, in `DEFAULT` too, which nearly used up goal 5's 1 ms (warm p95 0.82 to 0.97 ms). With it a warm handshake costs about 0.01 ms more than without CT (p95 0.05 to 0.24 ms), and a first contact still about 0.7 ms. The key covers the whole question. The memo grows from 1,024 to 4,096 entries (about 1 MB when full), since a
   leaf brings two or three SCTs beside about one link of its own. SCTs can push out links, and the reverse, at the price of a first contact.
+- 2026-12-28 (team lead, M3; for the maintainer to confirm): **a source of the CT log list starts the search for a path in date (B247).** Only when the first path is out of date,
+  and whatever the list's state: a private CA whose server sends its expired and its renewed intermediate must not be rejected by `CT`, `CT_UNVERIFIED` or `CT_LIST_UNUSABLE`. L1/L2 data, a condition
+  and the distrust dates start it already. With the list alone a spent budget leaves the first path, where it is `PATH_BUDGET_EXCEEDED` otherwise: no evidence is loaded that expired
+  certificates could hide, and `DEFAULT` would reject what it accepts without the list.
