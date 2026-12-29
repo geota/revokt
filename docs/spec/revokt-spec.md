@@ -1500,7 +1500,7 @@ Layers by milestone: **[M2] L1/L2** over every path the walker (or an exhaustive
 
 ### 5.6 SCTs and what a log signed [M3]
 An **SCT** is a log's signed promise to publish a certificate (RFC 6962 §3.2). To verify one, revokt reads the list that holds it and
-rebuilds the bytes the log signed. No rule uses this yet, so no verdict changes. CRLite keeps its own reading of the same bytes (§6.1, §9.2),
+rebuilds the bytes the log signed. §5.7 says what each SCT is worth. CRLite keeps its own reading of the same bytes (§6.1, §9.2),
 which is laxer and stays as it is.
 
 **The list.** An SCT list is a `SignedCertificateTimestampList`: a `u16` length, then items, each a `u16` length and its bytes.
@@ -1524,6 +1524,41 @@ Other types are allowed. For any other log the extensions are signed over and no
 
 **The precertificate TBS** is the leaf's `Cert.tbs` (§9.2) without its SCT-list extension (`PrecertTbsTest`). All other bytes stay as they are. The lengths of the TBS, of `[3]` and
 of the SEQUENCE in it are written anew, in minimal form. When no extension is left, `[3]` goes too.
+
+### 5.7 Judging SCTs [M3]
+What the SCTs of a connection are worth against the log list ([ct-logs.md](ct-logs.md)). No rule uses this yet, so no verdict changes.
+
+**Each SCT** (`SctJudgeTest`, `SctJudgeOracleTest`). There are two lists, the one embedded in the leaf and the one from the TLS extension (§5.6). Each
+is read in its order, and for each item the first line that matches decides:
+
+1. the same bytes as an earlier item of this list: **ignored**;
+2. it does not decode: **ignored**;
+3. its log is not in the list, which holds only the logs that count: **ignored**;
+4. it is from the future, its log is `tiled` and its extensions are not well-formed with one `leaf_index`, or it is embedded and the reported
+   path has one certificate, so no issuer: **ignored**;
+5. its log's key is not P-256: **unjudged**, `LOG_KEY`;
+6. it does not name SHA-256 (4) with ECDSA (3): **ignored**;
+7. it is embedded and the issuer, the second certificate of the reported path, cannot be read: **unjudged**, `ISSUER`;
+8. 32 signatures of this list were checked already: **unjudged**, `BUDGET`;
+9. its signature is checked under its log's key, over the bytes of §5.6. `VERIFIED` is **good** and `INVALID` is **ignored**. `UNSUPPORTED`, or a verifier that
+   throws, is **unjudged**, `VERIFIER`.
+
+An ignored SCT counts for nothing. An unjudged one could have counted, and revokt does not know. Each list has its own 32 checks, so SCTs of one cannot
+use up the other's. The issuer's key hash is that of the reported path, never of another path or of a presented certificate that is not on it.
+
+**The policy** (`CtEvidenceTest`) is Firefox's, without the rule for retired logs, whose state the list does not carry. A set of SCTs meets it when either:
+
+- those from the TLS extension name at least 2 logs, of at least 2 operators; or
+- the embedded ones name at least N logs, of at least 2 operators. N is 2 when the leaf's `notAfter` is at most 180 days (15,552,000 seconds) after its
+  `notBefore`, else 3. N is also 3 when either date cannot be read or `notAfter` is before `notBefore`.
+
+SCTs of the two lists are never added up. Two SCTs of one log name one log. Operators are the list's of today.
+
+**What is known.** The policy is asked twice: of the good SCTs, and of the good and unjudged ones together. When only the second meets it, the SCTs were not
+judged, which is neither met nor not met. So a spent budget never turns SCTs that meet the policy into SCTs that do not.
+
+**One answer per signature.** Within one evaluation, its shadow included, a signature is checked once per SCT, delivery and, when embedded, issuer key. An answer
+that was already there still counts as one of the 32, so the outcome does not depend on it.
 
 ## 6. CRLite engine [M1]
 
