@@ -86,8 +86,8 @@ internal fun ask(
 ): ConditionAnswer {
     val known = path.root(origins)
     val root = known ?: RootFacts.UNKNOWN
-    val first = path.certs.first()
-    val leaf = leafFacts(first)
+    val leaf = leafFacts(path.certs.first())
+    val keys = path.certs.map { it?.keyFacts() }
 
     fun couldBe(isIssuer: Boolean) = condition.distrusts(KeyFacts.UNKNOWN, isIssuer, leaf, root) != Answer.NONE
     val hits = LinkedHashMap<Distrusted, Boolean>()
@@ -98,7 +98,7 @@ internal fun ask(
             unread = unread || couldBe(isIssuer)
             continue
         }
-        val answer = condition.distrusts(cert.keyFacts(), isIssuer, leaf, root)
+        val answer = condition.distrusts(keys[index] ?: KeyFacts.UNKNOWN, isIssuer, leaf, root)
         if (answer != Answer.NONE) hits[Distrusted(cert.bytesHash, cert.algorithm, isIssuer)] = answer == Answer.SOME
     }
     val missing = known == null && couldBe(isIssuer = true)
@@ -106,7 +106,7 @@ internal fun ask(
         hits,
         complete = path.inDate && !unread && !missing,
         unread = unread || (missing && path.terminal == TerminalKind.ANCHOR),
-        leafAlways = first != null && condition.distrustsUnderEveryRoot(first.keyFacts(), leaf),
+        leafAlways = keys.first()?.let { condition.distrustsUnderEveryRoot(it, leaf) } == true,
     )
 }
 

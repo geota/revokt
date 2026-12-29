@@ -28,15 +28,13 @@ internal class KeyFacts(
  * (§9.2); any other time, and a lifetime below zero, is unknown.
  */
 internal class LeafFacts(
-    notBeforeMillis: Long?,
-    notAfterMillis: Long?,
+    private val notBeforeMillis: Long?,
+    private val notAfterMillis: Long?,
 ) {
-    private val from = seconds(notBeforeMillis)
-    private val to = seconds(notAfterMillis)
-
     /** In seconds since 1970. */
-    val notBefore: Long? get() = from
-    val lifetimeSeconds: Long? get() = if (from == null || to == null) null else (to - from).takeIf { it >= 0 }
+    val notBefore: Long? get() = seconds(notBeforeMillis)
+    val lifetimeSeconds: Long? get() =
+        notBefore?.let { from -> seconds(notAfterMillis)?.minus(from) }?.takeIf { it >= 0 }
 
     private fun seconds(millis: Long?): Long? = millis?.takeIf { it >= 0 && it % MILLIS == 0L }?.div(MILLIS)
 
