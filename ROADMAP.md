@@ -158,7 +158,8 @@ for a missing list. Allowed in `DEFAULT`, rejected in `STRICT`.
 ## More CEL
 
 Conditions over more facts. Built: one CA's key, by its hash, so an app can block a CA before any list has it. To come: the root's key,
-a certificate's dates, RSA key length, and the host, then exemptions written in CEL. The app still needs no CEL library. The design is [condition-facts.md](docs/design/condition-facts.md).
+a certificate's dates, RSA key length, and the host, then exemptions written in CEL. The app still needs no CEL library.
+The design is [condition-facts.md](docs/design/condition-facts.md).
 
 ## 1.0
 

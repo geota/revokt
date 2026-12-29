@@ -92,7 +92,7 @@ flowchart LR
 | **Denylist** | keys that Chromium and rustls refuse outright | the `revokt-denylist` jar |
 | **Distrust dates** | certificates issued after the date Mozilla set for their root, such as Entrust's | the same jar |
 | **Chrome's CRLSets** | certificates and keys that Chrome blocks | opt-in: `crlSet(…)` |
-| **Your own conditions** | a kind of key you no longer trust, P-256 for example | opt-in: [the guide](docs/guide/distrusting-keys.md) |
+| **Your own conditions** | a kind of key you no longer trust, P-256 for example, or one CA's key | opt-in: [the guide](docs/guide/distrusting-keys.md) |
 
 A Merkle Tree Certificate directly under its CA is recognised on a path the platform verified, but nobody publishes revocation data
 for those that revokt could use yet. That alone (`MTC_UNCHECKED`) is allowed in `DEFAULT` and rejected in `STRICT`.
