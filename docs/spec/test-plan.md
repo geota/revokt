@@ -1355,10 +1355,11 @@ tests; **live checks** are informational.
     `native/producer-oracle/record-sct-goldens.sh`: the precertificate TBS, the items, and the signed bytes of each SCT as embedded and as TLS.
 - **M3: judging SCTs** (§5.7; pure functions, no rule):
   - `SctJudgeTest`: each line alone and each pair of lines on one SCT → the earlier one's answer, with no signature checked; each answer of the verifier, a throw
-    included; the same SCT twice; the 32nd check made and the 33rd not; what costs no check; one check per SCT, delivery and issuer key, a known answer still counted.
+    included; the same SCT twice, also when it is unjudged for each reason; each line with no budget left; the 32nd check made and the 33rd not; what costs no check; one check per SCT, delivery and issuer key, a known answer still counted.
   - `CtEvidenceTest`: two logs of one operator, one log twice, a log that does not count; 180 days, one second more, and dates that cannot be read or are the wrong way
     round; embedded and TLS SCTs not added up; two unjudged SCTs that meet the policy only together; the issuer read, unreadable and absent; a full budget
-    of one list leaves the other's; real certificates under their issuer and under another.
+    of one list leaves the other's; real certificates under their issuer and under another; the bytes checked for a TLS SCT; answers kept for one
+    leaf → refused for the same certificate with another serial.
   - `SctJudgeOracleTest`: §5.7 stated a second time over how each SCT was made, against the evaluator on 100,000 generated leaves, paths and TLS lists; a set that
     meets the policy with no budget is, under any, met or not known.
   - `CtCorpusTest` [with the large corpus]: every final certificate of the CT seed valid on 2026-10-29 whose issuer the issuer corpus holds, against Mozilla's list of that

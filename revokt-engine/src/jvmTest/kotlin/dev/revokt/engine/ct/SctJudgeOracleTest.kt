@@ -11,6 +11,7 @@ import dev.revokt.engine.ct.SctFixtures.Sig
 import dev.revokt.engine.ct.SctFixtures.leaf
 import dev.revokt.engine.ct.SctFixtures.onPath
 import dev.revokt.engine.ct.SctFixtures.sct
+import dev.revokt.engine.ct.SctFixtures.sha256
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.parse.TestSct
 import org.junit.jupiter.api.Timeout
@@ -153,8 +154,9 @@ class SctJudgeOracleTest {
             }
         val embedded = case.embedded.ifEmpty { null }?.map { it.bytes() }
         val tls = case.tls.ifEmpty { null }?.let { TestSct.list(*it.map(Made::bytes).toTypedArray()) }
-        val judge = SctJudge(SctFixtures.list, NOW, SctSignatures(Scripted()), budget)
-        return CtEvidence.of(leaf(embedded, case.days), path, tls, judge)
+        val leaf = leaf(embedded, case.days)
+        val judge = SctJudge(SctFixtures.list, NOW, SctSignatures(Scripted(), leaf.sha256()), budget)
+        return CtEvidence.of(leaf, path, tls, judge)
     }
 
     @Test

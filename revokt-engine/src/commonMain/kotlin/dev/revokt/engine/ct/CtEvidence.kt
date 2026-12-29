@@ -50,7 +50,7 @@ internal class CtEvidence(
 
         /**
          * The SCTs of [leaf] on [path], leaf first, whose second certificate is the issuer, and those of [tlsScts], the TLS
-         * extension's list as received, null when there is none.
+         * extension's list as received, null when there is none. Throws when [judge] holds another leaf's answers.
          */
         fun of(
             leaf: ParsedCertificate,
@@ -58,6 +58,7 @@ internal class CtEvidence(
             tlsScts: ByteArray?,
             judge: SctJudge,
         ): CtEvidence {
+            judge.requireLeaf(leaf)
             val issuer =
                 when {
                     path.size < 2 -> SctIssuer.None

@@ -6,12 +6,14 @@ package dev.revokt.engine.ct
 import dev.revokt.CtUnjudged
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
+import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.parse.SctItem
 import dev.revokt.engine.parse.SignedSct
 import dev.revokt.verify.Classified
 import dev.revokt.verify.verifyClassified
 import okio.ByteString
 import okio.ByteString.Companion.decodeHex
+import okio.ByteString.Companion.toByteString
 
 /** What one item of an SCT list is worth (spec §5.7 "Each SCT"). */
 internal sealed interface SctAnswer {
@@ -47,10 +49,12 @@ internal sealed interface SctIssuer {
 
 /**
  * The signature answers of one evaluation, which its shadow shares (spec §5.7 "The shadow"): one per SCT, delivery and,
- * for an embedded SCT, issuer key. For one leaf and one log list only, since neither is in the key. Not thread-safe.
+ * for an embedded SCT, issuer key. They are for the leaf whose DER has the SHA-256 [leafSha256] alone ([requireLeaf]) and
+ * for one log list, since neither is in the key. Not thread-safe.
  */
 internal class SctSignatures(
     private val verifier: SignatureVerifier,
+    private val leafSha256: ByteString,
 ) {
     private data class Key(
         val sct: ByteString,
@@ -58,6 +62,11 @@ internal class SctSignatures(
     )
 
     private val answers = HashMap<Key, Classified>()
+
+    /** Throws unless [leaf] is the one these answers are for: another's SCTs would be answered from this one's. */
+    fun requireLeaf(leaf: ParsedCertificate) {
+        check(leaf.der.toByteString().sha256() == leafSha256) { "the signature answers are another leaf's" }
+    }
 
     /** The answer for [item] of [log] over [signed]; [issuer] is null for an SCT from the TLS extension. */
     fun check(
@@ -89,6 +98,9 @@ internal class SctJudge(
     private val signatures: SctSignatures,
     private val budget: Int = SIGNATURE_CHECKS,
 ) {
+    /** Throws unless this judges the SCTs of [leaf] ([SctSignatures.requireLeaf]). */
+    fun requireLeaf(leaf: ParsedCertificate): Unit = signatures.requireLeaf(leaf)
+
     /** The answers for [items] from the TLS extension, in order; [signed] gives the bytes a log signed for an SCT. */
     fun tls(
         items: List<SctItem>,

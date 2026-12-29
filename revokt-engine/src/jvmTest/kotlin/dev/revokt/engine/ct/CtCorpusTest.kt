@@ -4,6 +4,7 @@
 package dev.revokt.engine.ct
 
 import dev.revokt.VerifyResult
+import dev.revokt.engine.ct.SctFixtures.sha256
 import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonArray
 import dev.revokt.engine.json.JsonObject
@@ -86,7 +87,8 @@ class CtCorpusTest {
         issuer: ByteString = leaf.issuer,
     ): CtEvidence {
         val path = listOf(null, SctFixtures.OnPath(issuer))
-        return CtEvidence.of(leaf.certificate, path, null, SctJudge(list, NOW, SctSignatures(verifier)))
+        val signatures = SctSignatures(verifier, leaf.certificate.sha256())
+        return CtEvidence.of(leaf.certificate, path, null, SctJudge(list, NOW, signatures))
     }
 
     @Test
@@ -99,14 +101,13 @@ class CtCorpusTest {
             with
                 .parallelStream()
                 .filter { leaf -> judged(leaf, list).let { !it.met || it.unjudged.isNotEmpty() } }
-                .map {
-                    it.certificate.der
-                        .toByteString()
-                        .sha256()
-                        .hex()
-                }.toList()
+                .toList()
         println("CT corpus: ${leaves.size} certificates, ${without.size} without SCTs, ${failed.size} that fail")
-        assertEquals(listOf(EMPTY_LIST), failed)
+        assertEquals(listOf(EMPTY_LIST), failed.map { it.certificate.sha256().hex() })
+        val pinned = judged(failed.single(), list)
+        assertEquals(false to false, pinned.met to pinned.couldMeet)
+        assertEquals(emptySet(), pinned.unjudged)
+        assertEquals(emptyList(), pinned.failures)
         assertTrue(without.none { judged(it, list).couldMeet })
         val other = "another issuer".encodeToByteArray().toByteString().sha256()
         assertTrue(with.filterIndexed { i, _ -> i % 50 == 0 }.none { judged(it, list, other).couldMeet })

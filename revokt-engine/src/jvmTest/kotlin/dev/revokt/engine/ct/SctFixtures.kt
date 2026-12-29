@@ -101,6 +101,9 @@ internal object SctFixtures {
         return TestSct.parsed(TestCert(validity = validity, extensions = listOfNotNull(other, list)).der)
     }
 
+    /** The digest that binds signature answers to this leaf. */
+    fun ParsedCertificate.sha256(): ByteString = der.toByteString().sha256()
+
     /** A certificate of a path of which only the key hash is read. */
     class OnPath(
         override val spkiHash: ByteString,

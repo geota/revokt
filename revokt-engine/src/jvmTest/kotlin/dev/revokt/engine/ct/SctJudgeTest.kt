@@ -24,6 +24,7 @@ import kotlin.test.assertNotNull
 /** Spec §5.7 "Each SCT": its nine lines, their order, the budget, and one answer per signature. */
 class SctJudgeTest {
     private val verifier = Scripted()
+    private val leaf = "the leaf".encodeToByteArray().toByteString().sha256()
     private val key = SctIssuer.Key("the issuer".encodeToByteArray().toByteString().sha256())
 
     private fun items(scts: List<ByteArray>) = assertNotNull(SctReader.read(TestSct.list(*scts.toTypedArray())))
@@ -32,15 +33,16 @@ class SctJudgeTest {
     private fun embedded(
         scts: List<ByteArray>,
         issuer: SctIssuer = key,
-        signatures: SctSignatures = SctSignatures(verifier),
+        signatures: SctSignatures = SctSignatures(verifier, leaf),
+        budget: Int = SctJudge.SIGNATURE_CHECKS,
     ): List<String> =
-        SctJudge(list, NOW, signatures)
+        SctJudge(list, NOW, signatures, budget)
             .embedded(items(scts), issuer) { sct, hash -> sct.logId.toByteArray() + hash.toByteArray() }
             .map(::text)
 
     private fun tls(
         scts: List<ByteArray>,
-        signatures: SctSignatures = SctSignatures(verifier),
+        signatures: SctSignatures = SctSignatures(verifier, leaf),
     ): List<String> = SctJudge(list, NOW, signatures).tls(items(scts)) { it.logId.toByteArray() }.map(::text)
 
     private fun text(answer: SctAnswer): String =
@@ -78,7 +80,7 @@ class SctJudgeTest {
         assertEquals(listOf("A1", IGNORED, "VERIFIER", "VERIFIER"), embedded(scts))
         assertEquals(listOf("A1", IGNORED, "VERIFIER", "VERIFIER"), tls(scts))
         val failures =
-            SctJudge(list, NOW, SctSignatures(verifier))
+            SctJudge(list, NOW, SctSignatures(verifier, leaf))
                 .tls(items(scts)) { ByteArray(0) }
                 .mapNotNull { (it as? SctAnswer.Unjudged)?.failure }
         assertEquals(listOf(VerifyResult.UNSUPPORTED, VerifyResult.INVALID), failures.map { it.result })
@@ -111,7 +113,10 @@ class SctJudgeTest {
             Line(7, "ISSUER", issuer = SctIssuer.Unreadable),
         )
 
-    private fun one(vararg broken: Line): String {
+    private fun one(
+        vararg broken: Line,
+        budget: Int = SctJudge.SIGNATURE_CHECKS,
+    ): String {
         val sct =
             sct(
                 broken.firstNotNullOfOrNull { it.log } ?: Log.B2,
@@ -120,12 +125,16 @@ class SctJudgeTest {
                 leafIndex = broken.all { it.leafIndex },
                 algorithms = broken.firstOrNull { it.number == 6 }?.algorithms ?: TestDer.bytes(4, 3),
             )
-        return embedded(listOf(sct), broken.firstNotNullOfOrNull { it.issuer } ?: key).single()
+        return embedded(listOf(sct), broken.firstNotNullOfOrNull { it.issuer } ?: key, budget = budget).single()
     }
 
     @Test
     fun `each line decides alone, and of two the earlier one, with no signature checked`() {
-        for (line in lines) assertEquals(line.answer, one(line), "line ${line.number}")
+        for (line in lines) {
+            assertEquals(line.answer, one(line), "line ${line.number}")
+            assertEquals(line.answer, one(line, budget = 0), "lines ${line.number} and 8")
+        }
+        assertEquals("BUDGET", embedded(listOf(sct(Log.B2)), budget = 0).single(), "line 8")
         for ((i, first) in lines.withIndex()) {
             for (second in lines.drop(i + 1).filter { it.number > first.number }) {
                 // An SCT has one log and one issuer.
@@ -160,6 +169,21 @@ class SctJudgeTest {
     }
 
     @Test
+    fun `an item seen before is ignored also when the first was not judged`() {
+        fun twice(sct: ByteArray) = listOf(sct, sct)
+        assertEquals(listOf("LOG_KEY", IGNORED), embedded(twice(sct(Log.ODD_KEY))))
+        assertEquals(listOf("ISSUER", IGNORED), embedded(twice(sct(Log.A1)), SctIssuer.Unreadable))
+        for (sig in listOf(Sig.UNSUPPORTED, Sig.THROWS)) {
+            assertEquals(listOf("VERIFIER", IGNORED), embedded(twice(sct(Log.A1, sig))), "$sig")
+        }
+        assertEquals(listOf("BUDGET", IGNORED), embedded(twice(sct(Log.A1)), budget = 0))
+        assertEquals(
+            listOf("A1", "BUDGET", IGNORED, IGNORED),
+            embedded(listOf(sct(Log.A1)) + twice(sct(Log.B1)) + sct(Log.A1), budget = 1),
+        )
+    }
+
+    @Test
     fun `the 32nd check is made and the 33rd is not`() {
         val bad = List(31) { sct(Log.A1, Sig.INVALID, nonce = it) }
         val ignored = List(31) { IGNORED }
@@ -181,7 +205,7 @@ class SctJudgeTest {
 
     @Test
     fun `a signature is checked once per SCT, delivery and issuer, and a known answer still costs`() {
-        val shared = SctSignatures(verifier)
+        val shared = SctSignatures(verifier, leaf)
         val scts = List(32) { sct(Log.A1, nonce = it) } + sct(Log.B1)
         val first = embedded(scts, signatures = shared)
         assertEquals("BUDGET", first.last())

@@ -4,6 +4,7 @@
 package dev.revokt.engine.ct
 
 import dev.revokt.CtUnjudged
+import dev.revokt.VerifyResult
 import dev.revokt.engine.ct.SctFixtures.Log
 import dev.revokt.engine.ct.SctFixtures.NOW
 import dev.revokt.engine.ct.SctFixtures.Scripted
@@ -11,6 +12,7 @@ import dev.revokt.engine.ct.SctFixtures.Sig
 import dev.revokt.engine.ct.SctFixtures.leaf
 import dev.revokt.engine.ct.SctFixtures.onPath
 import dev.revokt.engine.ct.SctFixtures.sct
+import dev.revokt.engine.ct.SctFixtures.sha256
 import dev.revokt.engine.ct.SctFixtures.validity
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.parse.PrecertTbs
@@ -24,7 +26,9 @@ import dev.revokt.verify.JcaSignatureVerifier
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -39,7 +43,7 @@ class CtEvidenceTest {
         tls: ByteArray? = null,
         path: List<PathMatchCertificate?> = this.path,
         budget: Int = SctJudge.SIGNATURE_CHECKS,
-    ) = CtEvidence.of(leaf, path, tls, SctJudge(SctFixtures.list, NOW, SctSignatures(verifier), budget))
+    ) = CtEvidence.of(leaf, path, tls, SctJudge(SctFixtures.list, NOW, SctSignatures(verifier, leaf.sha256()), budget))
 
     private fun list(vararg scts: ByteArray) = TestSct.list(*scts)
 
@@ -117,6 +121,45 @@ class CtEvidenceTest {
     }
 
     @Test
+    fun `both failures of the verifier are kept, in order, under one reason`() {
+        val evidence = evidence(leaf(listOf(sct(Log.A1, Sig.UNSUPPORTED))), list(sct(Log.B1, Sig.THROWS)))
+        assertEquals(setOf(CtUnjudged.VERIFIER), evidence.unjudged)
+        assertEquals(
+            listOf(VerifyResult.UNSUPPORTED to null, VerifyResult.INVALID to "scripted"),
+            evidence.failures.map { it.result to it.error },
+        )
+    }
+
+    @Test
+    fun `an SCT from the TLS extension is checked over the leaf's own bytes`() {
+        val leaf = leaf(null)
+        val scts = list(sct(Log.A1), sct(Log.B1))
+        assertTrue(evidence(leaf, scts).met)
+        val signed =
+            assertNotNull(SctReader.read(scts)).map { SctSignedData.tls(assertNotNull(it.sct), leaf).toByteString() }
+        assertEquals(signed, verifier.calls.map { it.message })
+    }
+
+    @Test
+    fun `the answers kept for one leaf are refused for the same certificate with another serial`() {
+        val der = ProducerCorpus.resource("certs/letsencrypt.org-1.der")
+        val leaf = TestSct.parsed(der)
+        val serial = leaf.rawSerial().toByteString()
+        val at = der.toByteString().indexOf(serial) + serial.size - 1
+        val changed = TestSct.parsed(der.copyOf().also { it[at] = (it[at] + 1).toByte() })
+        assertNotEquals(serial, changed.rawSerial().toByteString())
+        val issuer = TestSct.parsed(ProducerCorpus.resource("certs/letsencrypt.org-2.der")).rawSpki().toByteString()
+        val path = listOf(null, SctFixtures.OnPath(issuer.sha256()))
+
+        fun judge(of: ParsedCertificate) =
+            SctJudge(SctFixtures.realLogs(), NOW, SctSignatures(JcaSignatureVerifier(), of.sha256()))
+        val shared = judge(leaf)
+        assertTrue(CtEvidence.of(leaf, path, null, shared).met)
+        assertFailsWith<IllegalStateException> { CtEvidence.of(changed, path, null, shared) }
+        assertFalse(CtEvidence.of(changed, path, null, judge(changed)).met)
+    }
+
+    @Test
     fun `an SCT unjudged beside enough good ones changes nothing but the reasons`() {
         val evidence = evidence(leaf(listOf(sct(Log.A1), sct(Log.B1), sct(Log.ODD_KEY))))
         assertTrue(evidence.met)
@@ -172,7 +215,7 @@ class CtEvidenceTest {
 
             fun under(parent: String): CtEvidence {
                 val hash = certificate(parent).rawSpki().toByteString().sha256()
-                val judge = SctJudge(keys, NOW, SctSignatures(JcaSignatureVerifier()))
+                val judge = SctJudge(keys, NOW, SctSignatures(JcaSignatureVerifier(), leaf.sha256()))
                 return CtEvidence.of(leaf, listOf(null, SctFixtures.OnPath(hash)), null, judge)
             }
             assertTrue(under("$site-2").met, site)
