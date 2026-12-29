@@ -127,6 +127,7 @@ internal object DevicePki {
     /**
      * A leaf under [issuer] whose subject CN is [cn], with a subjectAltName of the [dns] names and [ips] addresses, or
      * none when both are empty; its chain is the leaf, [issuer] and [above] (the issuer's own issuers, root last).
+     * [scts] gives the SCT list to embed for the precertificate TBS the logs sign; none when null.
      */
     fun leaf(
         issuer: Ca,
@@ -134,10 +135,11 @@ internal object DevicePki {
         ips: List<ByteArray> = emptyList(),
         cn: String = "revokt device leaf",
         above: List<X509Certificate> = emptyList(),
+        scts: ((ByteArray) -> ByteArray)? = null,
     ): Leaf {
         val keys = ecKeys()
         val san = dns.map { Der.tlv(0x82, it.encodeToByteArray()) } + ips.map { Der.tlv(0x87, it) }
-        val cert = certificate(keys, Der.name(cn), issuer.key, issuer.subject, ca = false, san = san)
+        val cert = certificate(keys, Der.name(cn), issuer.key, issuer.subject, ca = false, san = san, scts = scts)
         return Leaf(keys, cert, listOf(cert, issuer.certificate) + above)
     }
 
@@ -169,6 +171,7 @@ internal object DevicePki {
     private fun ecKeys(curve: String = P256): KeyPair =
         KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec(curve)) }.generateKeyPair()
 
+    @Suppress("LongParameterList") // One parameter per part of a certificate the tests vary.
     private fun certificate(
         subjectKeys: KeyPair,
         subject: ByteArray,
@@ -176,9 +179,11 @@ internal object DevicePki {
         issuer: ByteArray,
         ca: Boolean,
         san: List<ByteArray>,
+        scts: ((ByteArray) -> ByteArray)? = null,
     ): X509Certificate {
         val ecdsaSha256 = Der.seq(Der.oid("1.2.840.10045.4.3.2"))
         val now = System.currentTimeMillis()
+        val serial = BigInteger.valueOf(now).add(BigInteger.valueOf(serials.getAndIncrement()))
         val extensions =
             buildList {
                 if (ca) {
@@ -196,10 +201,11 @@ internal object DevicePki {
                     }
                 }
             }
-        val tbs =
+
+        fun tbs(extensions: List<ByteArray>): ByteArray =
             Der.seq(
                 Der.tlv(0xA0, Der.integer(BigInteger.valueOf(2))),
-                Der.integer(BigInteger.valueOf(now).add(BigInteger.valueOf(serials.getAndIncrement()))),
+                Der.integer(serial),
                 ecdsaSha256,
                 issuer,
                 Der.seq(Der.utcTime(Date(now - DAY_MILLIS)), Der.utcTime(Date(now + DAY_MILLIS))),
@@ -207,9 +213,14 @@ internal object DevicePki {
                 subjectKeys.public.encoded,
                 Der.tlv(0xA3, Der.seq(*extensions.toTypedArray())),
             )
+        val list =
+            scts?.invoke(tbs(extensions))?.let {
+                Der.extension("1.3.6.1.4.1.11129.2.4.2", critical = false, Der.tlv(0x04, it))
+            }
+        val signed = tbs(extensions + listOfNotNull(list))
         val signature = Signature.getInstance("SHA256withECDSA").apply { initSign(issuerKey) }
-        signature.update(tbs)
-        return x509(Der.seq(tbs, ecdsaSha256, Der.tlv(0x03, byteArrayOf(0) + signature.sign())))
+        signature.update(signed)
+        return x509(Der.seq(signed, ecdsaSha256, Der.tlv(0x03, byteArrayOf(0) + signature.sign())))
     }
 
     /** Just enough DER for the certificates above. */

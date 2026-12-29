@@ -1104,8 +1104,9 @@ tests; **live checks** are informational.
     another as its own `<trust-anchors>`; "without a `<domain-config>`" is the platform's `RootTrustManager` over a key
     store of the first CA. No test chain carries SCTs a CT log signed, so the CT gap is a delegate over the real
     `RootTrustManager` whose handshake-time call validates at the peer host and whose hostname-only call throws.
-  - `CtDeviceTest` [emulator] [M3] (§5.7): over the path the platform names, good embedded SCTs → `MET`; none → `CT_UNVERIFIED`; no list → `CT_LIST_UNUSABLE`; an added root → no
-    finding; a CA of a `<domain-config>` alone → judged; `Evaluator.evaluate` with the platform's path and a TLS list → `MET`, and with an empty one → `CT`.
+  - `CtDeviceTest` [emulator] [M3] (§5.7): over the path the platform names. Under a CA that only a `<domain-config>` trusts, judged as a shipped root is: good embedded
+    SCTs → `MET`; none → `CT_UNVERIFIED`; no list → `CT_LIST_UNUSABLE`; `Evaluator.evaluate` with that path and a TLS list → `MET`, with an empty one → `CT`. Under an added
+    root → no finding, with a list and without.
   - `AndroidWiringStrictModeTest` [emulator] ((h)): wiring on the main thread under `StrictMode.detectDiskReads()`
     (a listener penalty, so a violation fails its test with its stack rather than ending the run as `penaltyDeath()`
     would) reads nothing there: on a cold process (a service in a process of its own, killed before and after), with
