@@ -292,9 +292,10 @@ val client =
   around `revokt.trustManager` can resume an older one, for up to a day by the JDK's default: if you must build it, shorten that with
   `clientSessionContext.sessionTimeout`, in seconds (0 means no limit)
   ([§8](docs/spec/revokt-spec.md#8-policy), "Resumed sessions").
-- **HTTP/2 coalescing.** OkHttp can reuse host A's HTTP/2 connection for host B at the same address when A's certificate
-  covers B, so no handshake runs for B: B inherits A's verdict, exemptions, conditions on the host and `<domain-config>`. Per-host policy needs a
-  separate `ConnectionPool` per host: a client made with `newBuilder()` shares its parent's ([§5.1](docs/spec/revokt-spec.md#51-common-flow), "HTTP/2 coalescing").
+- **Every host gets its own connection.** By itself OkHttp can send a request for host B over the HTTP/2 connection of host A, if both have the same address and
+  the certificate names both. revokt would not be asked about B. So `.revokt(...)` turns that off, at the cost of one more connection for each such host. If your
+  policy treats all hosts alike and you want the sharing back, call `hostnameVerifier(OkHttpClient().hostnameVerifier)` after `.revokt(...)`. A client you wire by
+  hand with `revokt.sslContext()` still shares ([§5.1](docs/spec/revokt-spec.md#51-common-flow), "Shared connections").
 - **Your client as revokt's fetcher.** `http = OkHttpFetcher(baseClient)` sends revokt's requests through your client,
   and its application and network interceptors see every one, so attach no interceptor that adds credentials to it. On
   OkHttp 5 an application interceptor's per-call overrides (`withCookieJar`, `withSslSocketFactory` and the rest) apply

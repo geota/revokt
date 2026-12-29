@@ -920,14 +920,16 @@ tests; **live checks** are informational.
   Robolectric, or the emulator matrix on API 28, 31, 34 and 36; CONTRIBUTING §6: pure path-building and detection
   logic may run on Robolectric, and every assertion over platform trust runs on the emulator):
   - `RevoktOkHttpTest` [JVM; `MockWebServer`, certificates minted by the module's test PKI] (§4 OkHttp lines, §5.1
-    "HTTP/2 coalescing"): a rejected leaf (`NO_ISSUER(PLATFORM_ONLY)` under `STRICT`; the `REVOKED` verdict itself is
+    "Shared connections"): a rejected leaf (`NO_ISSUER(PLATFORM_ONLY)` under `STRICT`; the `REVOKED` verdict itself is
     `HandshakeEvaluationTest`'s) under `ENFORCE` fails the call with `RevoktCertificateException` in the cause chain
     and sends nothing; under `OBSERVE` the call succeeds with one event; a later `sslSocketFactory(...)` replaces
     revokt (`evaluations` stays 0) and `revoktTrustManager()` is null; `revoktTrustManager()` is also null for a
     client whose socket factory was replaced while its revokt trust manager was kept, for one that pairs a wired factory
-    with another revokt trust manager, and for one whose factory is a consumer wrapper around the wired one; two clients over the default delegate count once; an HTTP/2 request
-    to a second host coalesced onto the first host's connection is not re-evaluated (one evaluation, one event, its
-    `host` the first host's); a `CertificatePinner` pin matching only an extra presented certificate fails the call,
+    with another revokt trust manager, and for one whose factory is a consumer wrapper around the wired one; two clients over the default delegate count once; over HTTP/2 a second
+    host with the first one's address and certificate gets a handshake, an evaluation and an event of its own, also after `newBuilder()`, after a
+    second `.revokt(…)` and with each host's pins, while calls to one host share a connection; OkHttp's default verifier set after `.revokt(…)`, or a client wired by hand with `sslContext(delegate)` → one evaluation for both;
+    an app's own verifier set before or after stays, and is asked for each host; other builder settings, before and after, stay; a certificate for another name or
+    address fails; a `CertificatePinner` pin matching only an extra presented certificate fails the call,
     and one on the path cleaned over the client's trust manager passes; the client holds its `SSLContext`, so
     `sslContext(delegate)` returns that context after a collection while the client lives (trust-managers.md); a new
     connection resumes a TLS session until the enforcement changes, then handshakes anew, while a pooled connection is
@@ -952,7 +954,7 @@ tests; **live checks** are informational.
     wired with revokt (as wired; revokt's socket factory with a plain trust manager; a bare `sslContext()` factory
     with a plain trust manager; a plain factory with revokt's trust manager), → `build()` throws
     `IllegalArgumentException`, and a fetch over it, wrapped, throws `IOException` before any request; a
-    `preconfigured` client with a replaced `hostnameVerifier` → `build()` throws; the OkHttp engine with no, a plain or
+    `preconfigured` client with a replaced `hostnameVerifier` → `build()` throws, and one with the verifier `.revokt(…)` set and other TLS builds; the OkHttp engine with no, a plain or
     a cleartext-only `preconfigured` client builds and fetches; CIO with the probe answering Android → `build()`
     throws naming `CIO_ON_ANDROID`, another engine on Android and CIO on the JVM build. A fetcher over a client wired by
     each adapter of §5.4 → `build()` throws `IllegalArgumentException`: a row of that adapter's test class.
@@ -968,7 +970,7 @@ tests; **live checks** are informational.
     before any request; a delegate `trustManager(delegate)` refuses throws and leaves the config unchanged; except for
     CIO, which has no `SSLContext`, the client holds its `SSLContext`, so `sslContext(delegate)` returns that context
     after a collection while the client lives, before and after its first request (trust-managers.md);
-    `RevoktKtorOkHttpTest` also: an HTTP/2 request coalesced onto another host's connection is not re-evaluated, and a
+    `RevoktKtorOkHttpTest` also: over HTTP/2 a second host gets a handshake of its own, over a `preconfigured` client too, and a
     wired client's request after a plain client's, or after one wired to another `Revokt`, to the same host on Ktor's
     shared `ConnectionPool` handshakes anew (a rejecting configuration still fails it); `RevoktKtorCioTest` also: with
     the probe answering Android the adapter throws `IllegalStateException` naming `CIO_ON_ANDROID`, with
@@ -1288,7 +1290,10 @@ tests; **live checks** are informational.
     `EvaluationRequest`; a TLS handshake over a socket, one whose peer host, SNI and certificate name differ too (`TrustManagerHostTest`).
     `ConditionHostDeviceTest` [emulator]: the socket's host in Conscrypt's handshake, not another name of the certificate.
   - `RevoktOkHttpTest`, `RevoktKtorOkHttpTest`, `RevoktKtorJavaTest`, `RevoktKtorAndroidTest`: a condition on the host refuses the named host in a handshake and no other;
-    `RevoktKtorCioTest`: it refuses every server. A request coalesced onto another host's connection is not refused.
+    `RevoktKtorCioTest`: it refuses every server. With OkHttp it refuses that host
+    while another host's HTTP/2 connection to the same server is open, and as the target of a redirect.
+  - `JavaHttpClientTest` [JVM; in `revokt-okhttp`, whose tests have an HTTP/2 server] and rows of `RevoktKtorJavaTest`, `RevoktKtorCioTest` and `RevoktKtorAndroidTest` (§5.1
+    "Shared connections"): a second host of the same server gets a handshake and an evaluation of its own.
   - `PolicyPropertyTest` [seeded worlds against an independent search for every path]: an accepted chain's reported path is in date,
     clean and tested in full; a chain with a clean path in date is accepted; where every rule rejects, a condition
     accepts nothing more; without one, where a root comes from changes nothing.

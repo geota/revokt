@@ -159,11 +159,8 @@ fun ctExceptFor(hosts: List<String>): RevoktPolicy =
         .build()
 ```
 
-A certificate without any SCTs then works for that host too. The exemption goes by the host name, which has two limits:
-
-- **Ktor's CIO engine** does not tell revokt the host, so the exemption never works there.
-- **OkHttp** can use one HTTP/2 connection for a second host that the certificate covers. That host then gets the exemption too. Use a client
-  with its own `ConnectionPool` for the exempt host.
+A certificate without any SCTs then works for that host too. The exemption goes by the host name. Ktor's CIO engine
+does not tell revokt the host, so the exemption never works there.
 
 ### Both
 

@@ -138,8 +138,10 @@ never canonicalises a name twice per pair.
 audit reads, never vanishes under load. The drain re-checks the tail after clearing its flag because an enqueue that
 lands between the last delivery and the clear would otherwise wait for the next handshake.
 
-**HTTP/2 coalescing.** OkHttp also treats a non-default `HostnameVerifier` instance as non-coalescable, but revokt does
-not rely on that to get per-host policy. `java.net.http` was not seen to coalesce across hosts, which is unverified.
+**Shared connections.** A condition, an exemption and a `<domain-config>` can all depend on the host, revokt cannot look into
+an exemption written in code, and a policy can change while connections are open. So the OkHttp binding keeps hosts apart
+always, not only for a policy that seems to need it. It relies on OkHttp comparing the verifier by identity, which the
+tests check on both OkHttp lines.
 
 **The due-time gate.** Without it, an app with both the in-process schedule and the WorkManager worker polls up to
 twice per 6 h, the foreground observer adds a poll per foreground, and every cold start polls. Production answers
@@ -161,7 +163,8 @@ the sync that heals a corrupt pointer, `live` file or unresolved read, which bef
 
 **`isSameTrustConfiguration` through `X509TrustManagerExtensions`.** A reflective `getMethods()` lookup on the
 delegate may not see `RootTrustManager.isSameTrustConfiguration` under Android's hidden-API restrictions; if it did not,
-the method would answer `true`, and OkHttp would coalesce hosts whose network security configs differ.
+the method would answer `true`, and a client that asks it could share a connection between hosts whose network security
+configs differ. OkHttp does not ask it.
 
 **The 3-arg overload over a plain delegate.** Because `RevoktTrustManager` declares the 3-arg method,
 `X509TrustManagerExtensions` wraps it, and OkHttp's `AndroidPlatform.buildCertificateChainCleaner` picks
