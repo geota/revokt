@@ -19,7 +19,17 @@ class GuideConditionsTest {
         val page = guide.readLines().joinToString("\n", postfix = "\n")
         val examples = example.findAll(page).map { it.destructured.toList() }.toList()
         assertEquals(page.lines().count { it == "```cel" }, examples.size, "each cel block is an example")
-        assertEquals(listOf("p256-issuers", "p256-any-issuer", "p256-anywhere", "blocked-key"), examples.map { it[0] })
+        val names =
+            listOf(
+                "p256-issuers",
+                "p256-any-issuer",
+                "p256-anywhere",
+                "blocked-key",
+                "root-from-a-day",
+                "short-rsa",
+                "long-lived",
+            )
+        assertEquals(names, examples.map { it[0] })
         for ((name, cel, json) in examples) assertEquals(json, RevoktCel.compile(cel).toJson(), name)
     }
 }

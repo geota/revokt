@@ -3,8 +3,8 @@
 
 # More facts for conditions, and exemptions in CEL
 
-Status: a design, not normative (issues #81 and #84). The facts of §2 were approved on 2026-12-28. Steps 1 and 2
-of §9 are built, with §8's recommended answers for what they touch (B230 to B237); spec §4.1 is normative for them. It extends
+Status: a design, not normative (issues #81 and #84). The facts of §2 were approved on 2026-12-28. Steps 1 to 4
+of §9 are built, with §8's recommended answers for what they touch (B230 to B237, B260 to B263); spec §4.1 is normative for them. It extends
 [policy.md](policy.md), whose rules, path selection and rollout stay. Section numbers are this note's unless they name another
 file. "Spec" is [the spec](../spec/revokt-spec.md), and its §4.2 is M4's.
 

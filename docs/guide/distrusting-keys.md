@@ -4,8 +4,9 @@
 # Distrusting a kind of key, or one CA
 
 Your app can refuse servers whose certificates use a kind of key you no longer trust. This page shows how, with P-256 as the
-example. P-256 is a widely used elliptic curve. It also shows how to [block one CA](#one-cas-key) by its key. revokt has no such
-rule of its own: nothing here happens until you turn it on.
+example. P-256 is a widely used elliptic curve. It also shows how to [block one CA](#one-cas-key) by its key, to
+[stop trusting a root from a day on](#a-root-from-a-day-on), and to refuse [short RSA keys](#short-rsa-keys) and
+[certificates that are valid for too long](#certificates-valid-for-too-long). revokt has no such rule of its own: nothing here happens until you turn it on.
 
 revokt is not released yet, and the API and the JSON on this page can change before 1.0. Every example here is run by a test.
 
@@ -28,14 +29,18 @@ A server sends a chain of certificates: its own first, then the CAs that issued 
 a **condition**, and revokt asks it about each certificate on that path. If the answer is true for any of them, the connection is
 refused.
 
-A condition can use four facts:
+A condition can use eight facts:
 
 | Fact | Meaning |
 |---|---|
 | `cert.key` | the kind of key, such as `"EC_P256"` or `"RSA"` |
 | `cert.spkiSha256` | the hash of the certificate's key, to name one key exactly |
+| `cert.rsaBits` | the length of an RSA key, such as 2048; only after `cert.key == "RSA" &&` |
 | `cert.isIssuer` | true for a CA certificate, false for the server's own |
 | `root.isSystem` | true when the root came with the device or the JDK, false when somebody added it, such as your company's CA |
+| `root.spkiSha256` | the hash of the root's key |
+| `leaf.notBefore` | when the server's own certificate starts to be valid |
+| `leaf.lifetimeSeconds` | how long the server's own certificate is valid: its end minus its start, in seconds |
 
 Each example below has two parts. The first is the condition in CEL, a small expression language, for people to read. The second is
 the same condition as JSON. **Your app needs only the JSON**: copy the whole line.
@@ -135,6 +140,57 @@ Good to know:
   connection is accepted. To block the servers below an intermediate whatever is above it, use the intermediate's own hash.
 - For several keys, or to join this with another example, write the condition yourself, such as
   `cert.spkiSha256 in ["<hash>", "<hash>"]`, and let `RevoktCel.compile` of the `revokt-cel` library print the JSON in a unit test.
+
+### A root, from a day on
+
+This stops trusting a root for new certificates only. Servers whose certificate starts before 2026-10-01 still work, until they
+renew. The hash is made up: put the root's in its place, in all three places. [One CA's key](#one-cas-key) says how to get it, and
+what it says about hashes is true here too. For another day, let `RevoktCel.compile` print the JSON.
+
+<!-- condition: root-from-a-day -->
+```cel
+!cert.isIssuer && root.spkiSha256 == "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210" && leaf.notBefore >= timestamp("2026-10-01T00:00:00Z")
+```
+
+```json
+{"conditionFormat":1,"facts":1,"expression":"!cert.isIssuer && root.spkiSha256 == \"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\" && leaf.notBefore >= timestamp(\"2026-10-01T00:00:00Z\")","axes":{"cert.isIssuer":[false,true],"leaf.notBefore":[1790812800],"root.spkiSha256":[["fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"]]},"distrusts":"20"}
+```
+
+The CA itself writes the start date into the certificate. A CA that lies, or whose key was stolen, can write an earlier one. Then
+block its key without a date.
+
+### Short RSA keys
+
+This refuses an RSA key below 2048 bits anywhere on the path, the root's too.
+
+<!-- condition: short-rsa -->
+```cel
+cert.key == "RSA" && cert.rsaBits < 2048
+```
+
+```json
+{"conditionFormat":1,"facts":1,"expression":"cert.key == \"RSA\" && cert.rsaBits < 2048","axes":{"cert.key":[["RSA"]],"cert.rsaBits":[2048]},"distrusts":"8"}
+```
+
+Without `cert.key == "RSA" &&` the condition is refused, because no other key has an RSA length.
+
+### Certificates valid for too long
+
+Public CAs agreed on a limit: a server certificate issued from 2026-03-15 on may be valid for 200 days at most
+([Baseline Requirements](https://cabforum.org/working-groups/server/baseline-requirements/requirements/), section 6.3.2). This
+refuses a longer one under a public root. Certificates from before that day could be longer, and still work.
+
+<!-- condition: long-lived -->
+```cel
+!cert.isIssuer && root.isSystem && leaf.notBefore >= timestamp("2026-03-15T00:00:00Z") && leaf.lifetimeSeconds >= 17280000
+```
+
+```json
+{"conditionFormat":1,"facts":1,"expression":"!cert.isIssuer && root.isSystem && leaf.notBefore >= timestamp(\"2026-03-15T00:00:00Z\") && leaf.lifetimeSeconds >= 17280000","axes":{"cert.isIssuer":[false,true],"root.isSystem":[false,true],"leaf.notBefore":[1773532800],"leaf.lifetimeSeconds":[17280000]},"distrusts":"0100"}
+```
+
+17280000 seconds are 200 days. The rule counts the first and the last second too, so a certificate of exactly 200 days has
+17279999 here. From 2027-03-15 on the limit for new certificates is 100 days.
 
 ### Which servers each P-256 example refuses
 
@@ -317,6 +373,8 @@ this happens to your servers. These cases are known:
   `CONDITION_ON_PLAIN_DELEGATE`.
 - **A trust manager of your own that names a path.** A condition judges the path your trust manager names. So it must return the path it
   verified, never the list the server sent.
+- **revokt cannot always tell which root a path ends at.** A condition on `root.spkiSha256` then takes the root for any, so it can
+  refuse a server under another root.
 - **The list of the device's roots could not be read.** This is rare. revokt then treats every root as a public one until the app
   restarts. Exempt your private CA if this must never affect it.
 

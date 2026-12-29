@@ -349,6 +349,7 @@ open class EvidenceFixtures {
         issuer: Ca,
         vararg extra: ByteArray,
         keys: KeyPair = leafKeys,
+        days: LongRange = CURRENT,
     ): X509Certificate {
         val names = Der.seq(Der.tlv(0x82, "localhost".encodeToByteArray()), Der.tlv(0x87, byteArrayOf(127, 0, 0, 1)))
         val extensions =
@@ -357,7 +358,7 @@ open class EvidenceFixtures {
                 Der.extension("2.5.29.37", Der.seq(Der.oid("1.3.6.1.5.5.7.3.1"))),
                 Der.extension("2.5.29.17", names),
             ) + extra
-        return certificate("localhost", keys, Der.name(issuer.name), issuer.keys, extensions)
+        return certificate("localhost", keys, Der.name(issuer.name), issuer.keys, extensions, days = days)
     }
 
     internal fun certificate(
@@ -540,8 +541,10 @@ open class EvidenceFixtures {
 
         var serial = 0x5EED_0000L
 
-        fun rsaKeys(algorithm: String = "RSA"): KeyPair =
-            KeyPairGenerator.getInstance(algorithm).apply { initialize(2048) }.generateKeyPair()
+        fun rsaKeys(
+            algorithm: String = "RSA",
+            bits: Int = 2_048,
+        ): KeyPair = KeyPairGenerator.getInstance(algorithm).apply { initialize(bits) }.generateKeyPair()
 
         fun keys(): KeyPair =
             KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
