@@ -20,11 +20,12 @@ a published module** (CONTRIBUTING §3 "Oracles are tools, never shipped"); `ver
   `upki_*` functions, which the engine never binds. `deny.toml` is its cargo-deny configuration (advisories, bans,
   licences, and sources limited to crates.io and the upki tag), run by the nightly `native` job.
 - `producer-oracle`: a Go CLI over Mozilla's `crlite/go/types` (`ParseCertificate`, `NewSerialFromCertificate`), run
-  out of process over a pipe (spec §9.1).
+  out of process over a pipe (spec §9.1). With the argument `sct` it is certificate-transparency-go's reading of a
+  certificate's SCTs (spec §5.6).
 - `zlint-oracle`: a Go CLI over zlint, recording the pinned zlint result of every D8-gap entry (spec §9.2). It is its
   own module so that zlint's zcrypto never moves the producer's pin.
 
-The Rust crates are built by the nightly `native` job and the Go CLIs only by `native/producer-oracle/record-goldens.sh`;
+The Rust crates are built by the nightly `native` job and the Go CLIs only by `native/producer-oracle/record-goldens.sh` and `record-sct-goldens.sh`;
 none is built by `./gradlew check`. `./gradlew :revokt-engine-upki:check -Prevokt.native` builds the shim and
 `revokt-oracle` itself (`cargo build --locked -p revokt-upki-shim`, `-p revokt-oracle`) before its tests: the
 cross-engine suite (#142) transcodes with `revokt-oracle transcode` and takes `clubcard-crlite`'s statuses from

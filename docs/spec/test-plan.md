@@ -1325,6 +1325,16 @@ tests; **live checks** are informational.
     a date NSS set again three releases on among them → held; a failure of
     the dates, a missing history file included, beside new denylist entries → released with the kept dates; the job's own history
     file → well formed; no previous release → the job fails.
+- **M3: SCTs and what a log signed** (§5.6; pure functions, no rule):
+  - `SctReaderTest`: each rule of the list and of an item, one byte short and one byte long at every length; an item that does not decode beside
+    one that does; the extension's framing; two SCT-list extensions, and a TBS with skipped bytes → ignored; the time at `now`, `now + 1` and
+    `Long.MAX_VALUE + 1`, and with a clock before 1970; the leaf index absent, twice, short, long, beside another type, truncated.
+  - `PrecertTbsTest`: a real certificate → the TBS of its logged precertificate without the poison extension; the SCT list first, in the middle, last and alone;
+    each length that shrinks across a length form.
+  - `SctSignedDataTest`: real SCTs of RFC 6962 logs and of tiled logs, embedded, and certificate-transparency-go's vector for a TLS SCT → verify under the
+    log's key; another issuer, and every signed field changed → do not.
+  - `SctOracleTest`: every committed replay input that parses and has an SCT-list extension, and the logged certificate, against certificate-transparency-go's answers, recorded by
+    `native/producer-oracle/record-sct-goldens.sh`: the precertificate TBS, the items, and the signed bytes of each SCT as embedded and as TLS.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,
   `corpus/mtc`, and certificates built from them):
   - `MtcPathTest` [each through decision step 4 and through a `verifiedPath`]: the MTC under its CA → `FOUND` with
@@ -1360,7 +1370,8 @@ the path walker (below); [M2] CRX3 with its protobuf header (`Crx3FuzzTest`), th
 (`CrlSetArchiveFuzzTest`), `crl-set` (`CrlSetFuzzTest`; `-max_len` `MAX_CRX_BYTES + 1` for the three), OneCRL records,
 the denylist JSON, preload DER; the distrust condition's key reader and compiled form (§4.1, `KeyAlgorithmFuzzTest`,
 `DistrustConditionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
-(`CertDataFuzzTest`) and of its history file (`DistrustHistoryFuzzTest`); [M3] precert TBS, log
+(`CertDataFuzzTest`) and of its history file (`DistrustHistoryFuzzTest`); [M3] the strict SCT list and
+precertificate TBS (§5.6, `SctReaderFuzzTest`, `PrecertTbsFuzzTest`), log
 list. **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;
 `-Xmx256m -rss_limit_mb=2560 -timeout=10` (the §9.2 parser target overrides with `-timeout=1`); `-max_len` = each target's cap + 1 (filters:
 `MAX_FILTER_BYTES + 1`); allocation budgets in each decoder; differential oracles in-process through

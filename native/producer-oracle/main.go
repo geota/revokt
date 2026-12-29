@@ -94,6 +94,14 @@ func oneLine(err error) string {
 }
 
 func main() {
+	// With the argument "sct" it answers for the certificate's SCTs instead (sct.go).
+	answer := verdict
+	if len(os.Args) == 2 && os.Args[1] == "sct" {
+		answer = sctVerdict
+	} else if len(os.Args) > 1 {
+		fmt.Fprintln(os.Stderr, "usage: producer-oracle [sct]")
+		os.Exit(2)
+	}
 	in := bufio.NewScanner(os.Stdin)
 	in.Buffer(make([]byte, 1<<20), 1<<20) // base64 of RevoktLimits.MAX_CERT_BYTES + 1 fits
 	out := bufio.NewWriter(os.Stdout)
@@ -113,7 +121,7 @@ func main() {
 				fmt.Fprintln(out, "REJECT base64: "+oneLine(err))
 				continue
 			}
-			fmt.Fprintln(out, verdict(der))
+			fmt.Fprintln(out, answer(der))
 		}
 	}
 	if err := in.Err(); err != nil {

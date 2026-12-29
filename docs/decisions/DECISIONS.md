@@ -2979,3 +2979,17 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     failure names the licence.
   - Predicate version 2 replaces version 1 before any denylist was released.
   - The dates alone are no revocation source, so `NO_REVOCATION_SOURCE` still warns.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **embedded SCTs are ignored when the parse skipped bytes of the leaf's TBS (B220).** The design does
+  not name this case. A log or a CA may have read the skipped bytes otherwise, so what was signed is not known, and guessing could only make an SCT
+  fail or pass by accident. Firefox refuses such a certificate; certificate-transparency-go drops some of the bytes and refuses others. An SCT
+  from the TLS extension is signed over the whole DER and still counts.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the strict list follows Chrome, not Firefox (B221).** As the design's §6.1 has it: a list with one
+  wrong length counts for nothing, where Firefox keeps the items before it, and an item with bytes after its signature does not decode, where
+  Firefox takes it. Two SCT-list extensions are ignored, where Firefox refuses the certificate. No leaf of the CT sample needs the laxer reading.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **an SCT's time may not pass `now`, and before 1970 every SCT is from the future (B222).** Chrome
+  allows 60 seconds more; the design does not. A negative clock compared unsigned would pass every SCT, so the time is held against it signed.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the SCT reading is core §5.6, not a companion (B223).** It is short, and the evaluation (§5) is what will use it. The log list
+  has its own companion.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **certificate-transparency-go is the independent reader (B224).** The Go producer oracle already pins v1.3.2, so an `sct` mode there adds
+  no dependency. Its answers are recorded, as the producer's are, so `check` needs no Go. A new replay input with an SCT list needs a new recording. The
+  vector for an SCT from the TLS extension is its test data (Apache-2.0), since no committed handshake holds one.
