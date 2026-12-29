@@ -58,7 +58,7 @@ class PrecertTbsTest {
     @Test
     fun `lengths shrink across every length form`() {
         val list = TestSct.extension()
-        for (size in listOf(0, 90, 100, 110, 120, 130, 200, 220, 240, 260, 65_000, 65_500, 65_536)) {
+        for (size in listOf(0, 90, 100, 110, 120, 130, 200, 220, 240, 260, 65_000, 65_350, 65_500, 65_536)) {
             val other = TestDer.extension("2.5.29.99", ByteArray(size))
             assertContentEquals(tbs(other), of(list, other), "an extension of $size bytes")
         }

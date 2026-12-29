@@ -1333,7 +1333,7 @@ tests; **live checks** are informational.
     each length that shrinks across a length form.
   - `SctSignedDataTest`: real SCTs of RFC 6962 logs and of tiled logs, embedded, and certificate-transparency-go's vector for a TLS SCT → verify under the
     log's key; another issuer, and every signed field changed → do not.
-  - `SctOracleTest`: every replay input with an SCT-list extension against certificate-transparency-go's answers, recorded by
+  - `SctOracleTest`: every committed replay input that parses and has an SCT-list extension, and the logged certificate, against certificate-transparency-go's answers, recorded by
     `native/producer-oracle/record-sct-goldens.sh`: the precertificate TBS, the items, and the signed bytes of each SCT as embedded and as TLS.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,
   `corpus/mtc`, and certificates built from them):

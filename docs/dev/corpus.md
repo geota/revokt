@@ -130,7 +130,8 @@ matrix's previous Conscrypt (`jvmTestConscryptPrevious`), merging each run's vie
 justifications are kept, rule-based justifications are recomputed, entries of versions that have left the matrix are
 pruned, and a new D8-gap entry with no zlint error gets none, so the replay fails until one is written by hand.
 
-**SCTs.** `producer/sct.tsv` holds certificate-transparency-go's reading of every replay input with an SCT-list extension (spec §5.6).
+**SCTs.** `producer/sct.tsv` holds certificate-transparency-go's reading of every committed replay input that revokt parses and that has an SCT-list
+extension, and of one logged certificate (spec §5.6).
 When such an input is added or changed, `SctOracleTest` fails until `sh native/producer-oracle/record-sct-goldens.sh` has run.
 
 ### The instrumented tier (#386)

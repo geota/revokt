@@ -82,17 +82,26 @@ class SctOracleTest {
                 it.substringBefore('\t') to it.substringAfter('\t')
             }
         assertEquals(rows.map { it.sha256 }.toSet(), goldens.keys, "run native/producer-oracle/record-sct-goldens.sh")
+        var agreed = 0
         for (row in rows) {
             val golden = goldens.getValue(row.sha256)
             val answer = row.answer()
             when {
-                row.certificate.ignoredElements.isNotEmpty() -> assertNull(answer, row.name)
-                golden.startsWith("OK ") -> assertEquals(golden, answer, row.name)
-                answer != null -> assertNotNull(StrictDer.firstViolation(row.certificate), "${row.name}: $golden")
+                row.certificate.ignoredElements.isNotEmpty() -> {
+                    assertNull(answer, row.name)
+                }
+
+                golden.startsWith("OK ") -> {
+                    assertEquals(golden, answer, row.name)
+                    agreed++
+                }
+
+                answer != null -> {
+                    assertNotNull(StrictDer.firstViolation(row.certificate), "${row.name}: $golden")
+                }
             }
         }
-        val agreed = goldens.values.count { it.startsWith("OK ") }
-        assertTrue(agreed > 100, "only $agreed inputs with an answer")
+        assertTrue(agreed > 100, "only $agreed inputs with the same answer")
     }
 
     private companion object {
