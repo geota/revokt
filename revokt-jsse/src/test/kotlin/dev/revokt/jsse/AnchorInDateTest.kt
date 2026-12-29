@@ -23,26 +23,49 @@ class AnchorInDateTest : ExemptionFixtures() {
     private val rules =
         listOf(Rule.NO_SCTS, Rule.NOT_ENROLLED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.NO_DATA, Rule.STALE)
 
+    /** `STRICT` with the exempt root in each of the two helpers, by the helper's name. */
+    private fun helpers(rule: Rule): Map<String, RevoktPolicy> =
+        mapOf(
+            "anchorIn" to
+                RevoktPolicy.STRICT
+                    .newBuilder()
+                    .exempt(rule, Exemption.anchorIn(exempt))
+                    .build(),
+            "exemptAnchors" to
+                RevoktPolicy.STRICT
+                    .newBuilder()
+                    .exemptAnchors(exempt)
+                    .build(),
+        )
+
+    /** Whether the attacker's server is let through; the company's own always is, and the public CA's without the trick never. */
+    private fun lifts(
+        rule: Rule,
+        policy: RevoktPolicy,
+        feed: Boolean,
+        what: String,
+    ): Boolean =
+        answering(rule, policy, feed).use { revokt ->
+            assertEquals(null, handshake(revokt, company, HOST), what)
+            assertEquals(rule, handshake(revokt, honest, HOST), what)
+            handshake(revokt, attack, HOST) != rule
+        }
+
     @Test
     fun `an expired certificate of the exempt root does not let another root's server through`() {
         assertTrue(accepts(trusted, attack))
-        val host = "shop.example"
-        val lifted = ArrayList<String>()
-        for (rule in rules) {
-            for ((name, policy) in mapOf(
-                "anchorIn" to RevoktPolicy.STRICT.newBuilder().exempt(rule, Exemption.anchorIn(exempt)),
-                "exemptAnchors" to RevoktPolicy.STRICT.newBuilder().exemptAnchors(exempt),
-            )) {
-                for (feed in listOf(true, false)) {
-                    answering(rule, policy.build(), feed).use { revokt ->
-                        val what = "$name, $rule, feed: $feed"
-                        assertEquals(null, handshake(revokt, company, host), what)
-                        assertEquals(rule, handshake(revokt, honest, host), what)
-                        if (handshake(revokt, attack, host) != rule) lifted += what
+        val lifted =
+            rules.flatMap { rule ->
+                helpers(rule).flatMap { (name, policy) ->
+                    listOf(true, false).map { "$name, $rule, feed: $it" to it }.filter { (what, feed) ->
+                        lifts(rule, policy, feed, what)
                     }
                 }
             }
-        }
         assertEquals(emptyList(), lifted)
+    }
+
+    private companion object {
+        const val HOST = "shop.example"
     }
 }
