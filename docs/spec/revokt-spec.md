@@ -744,7 +744,7 @@ cost: a condition on shipped roots can reject a private CA trusted for one domai
 `POLICY_UNCHECKED`, which no exemption lifts. On the JVM the shipped roots are the
 entries of `${java.home}/lib/security/cacerts` whose alias carries the JDK's ` [jdk` mark (`JvmPlatformTrustTest`); on
 Android, [android.md](android.md)'s. Neither depends on the delegate, nor on any dataset revokt loads. A rebuild of the snapshot
-publishes a change in the shipped roots alone, once a condition has asked for them (`RefreshAnchorsTest`).
+publishes a change in the shipped roots alone, once something has asked for them: a condition, or a source of `CT_LOGS` (`RefreshAnchorsTest`).
 
 **On a path** (`PolicyPathTest`, `PolicyUncheckedTest`; `PolicyPropertyTest`, over generated chains; `ConditionEvidenceTest`, over
 the JDK's trust manager and TLS). The condition is a path rule beside L1 and L2, asked about every path they test
