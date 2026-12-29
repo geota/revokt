@@ -268,7 +268,7 @@ class RevoktCelExemptionTest {
             assertEquals(!stranger && true in direct.values, exemption != null, expression)
             if (exemption == null) continue
             for ((input, lifts) in direct) {
-                assertEquals(lifts, exemption.isExempt(input.context), "$expression on ${input.facts}")
+                assertAnswer(lifts, exemption.isExempt(input.context)) { "$expression on ${input.facts}" }
             }
             assertEquals(tables.getOrPut(direct.values.toList()) { exemption }, exemption, expression)
             compiled++

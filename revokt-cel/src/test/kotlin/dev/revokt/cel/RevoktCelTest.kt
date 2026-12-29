@@ -12,12 +12,23 @@ import dev.cel.runtime.CelRuntime
 import dev.cel.runtime.CelRuntimeFactory
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
+import org.junit.jupiter.api.Timeout
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+
+/** [assertEquals], with a message made for a wrong answer only: a generated test asks for many thousands of answers. */
+internal inline fun assertAnswer(
+    expected: Boolean,
+    actual: Boolean,
+    message: () -> String,
+) {
+    if (expected != actual) assertEquals(expected, actual, message())
+}
 
 /** cel-java itself, over every fact, with a `dnsWithin` in other words than [RevoktCel]'s. */
 private object Cel {
@@ -196,7 +207,7 @@ class RevoktCelTest {
         matches: (Input) -> Boolean,
     ) {
         val table = Table(RevoktCel.compile(expression).toJson())
-        for (input in inputs) assertEquals(matches(input), table.answer(input), "$expression on ${input.facts}")
+        for (input in inputs) assertAnswer(matches(input), table.answer(input)) { "$expression on ${input.facts}" }
     }
 
     @Test
@@ -397,7 +408,7 @@ class RevoktCelTest {
             val program = Cel.program(generated.text)
             val expected = hosted.associateWith { program.eval(it.facts) as Boolean }
             // The generator's own reading of the expression, so that CEL is not the only witness.
-            for ((input, answer) in expected) assertEquals(generated.value(input), answer, "$what on ${input.facts}")
+            for ((input, answer) in expected) assertAnswer(generated.value(input), answer) { "$what on ${input.facts}" }
             val condition =
                 try {
                     RevoktCel.compile(generated.text)
@@ -408,7 +419,7 @@ class RevoktCelTest {
             if (condition == null) continue
             val json = condition.toJson()
             val table = Table(json)
-            for ((input, answer) in expected) assertEquals(answer, table.answer(input), "$what on ${input.facts}")
+            for ((input, answer) in expected) assertAnswer(answer, table.answer(input)) { "$what on ${input.facts}" }
             // Equal answers, equal table: the first expression with these answers wrote the same.
             val written = json.substring(json.lastIndexOf("\"axes\":"))
             assertEquals(tables.getOrPut(expected.values.toList()) { written }, written, what)
@@ -531,6 +542,8 @@ class RevoktCelTest {
     }
 
     @Test
+    // Seconds on a free machine; a CI runner under load took over the module's 60 s.
+    @Timeout(value = 3, unit = TimeUnit.MINUTES)
     fun `cel table equals direct evaluation for generated expressions over every fact`() {
         var compiled = 0
         var unguarded = 0
@@ -539,7 +552,7 @@ class RevoktCelTest {
             val what = "seed $seed: ${generated.text}"
             val program = Cel.program(generated.text)
             val direct = valued.associateWith { program.eval(it.facts) as Boolean }
-            for ((input, answer) in direct) assertEquals(generated.value(input), answer, "$what on ${input.facts}")
+            for ((input, answer) in direct) assertAnswer(generated.value(input), answer) { "$what on ${input.facts}" }
             val others = direct.entries.filter { it.key.key != "RSA" }.groupBy { it.key.facts - "cert.rsaBits" }
             val needsLength = others.values.any { alike -> alike.distinctBy { it.value }.size > 1 }
             val condition =
@@ -552,7 +565,7 @@ class RevoktCelTest {
             if (needsLength) unguarded++
             if (condition == null) continue
             val table = Table(condition.toJson())
-            for ((input, answer) in direct) assertEquals(answer, table.answer(input), "$what on ${input.facts}")
+            for ((input, answer) in direct) assertAnswer(answer, table.answer(input)) { "$what on ${input.facts}" }
             assertEquals(condition, DistrustCondition.parse(condition.toJson()), what)
             compiled++
         }
@@ -740,7 +753,7 @@ class RevoktCelTest {
             val program = Cel.program(generated.text)
             val direct = inputs.associateWith { program.eval(it.facts) as Boolean }
             // The generator's own reading of the expression, so that CEL is not the only witness.
-            for ((input, answer) in direct) assertEquals(generated.value(input), answer, "$what on ${input.facts}")
+            for ((input, answer) in direct) assertAnswer(generated.value(input), answer) { "$what on ${input.facts}" }
             val condition =
                 try {
                     RevoktCel.compile(generated.text)
@@ -756,7 +769,7 @@ class RevoktCelTest {
             if (condition != null) {
                 val json = condition.toJson()
                 val table = Table(json)
-                for ((input, answer) in direct) assertEquals(answer, table.answer(input), "$what on ${input.facts}")
+                for ((input, answer) in direct) assertAnswer(answer, table.answer(input)) { "$what on ${input.facts}" }
                 // Equal answers, equal table: the first expression with these answers wrote the same.
                 val written = json.substring(json.lastIndexOf("\"axes\":"))
                 assertEquals(tables.getOrPut(direct.values.toList()) { written }, written, what)
