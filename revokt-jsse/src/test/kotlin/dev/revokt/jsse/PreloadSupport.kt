@@ -63,12 +63,12 @@ internal fun Revokt.installPreloadBodies(
 }
 
 /**
- * Publishes [generation] as [dataset]'s on [this] instance's loader, `generationEpoch++`, then the loader's state publish
+ * Publishes [generation], or none, as [dataset]'s on [this] instance's loader, `generationEpoch++`, then the loader's state publish
  * (which republishes a preload set to every index): an install's end, its sync being the engine's tests.
  */
 internal fun Revokt.publishGeneration(
     dataset: Dataset,
-    generation: DatasetGeneration,
+    generation: DatasetGeneration?,
 ) {
     checkNotNull(loader)
         .submit {
@@ -77,7 +77,7 @@ internal fun Revokt.publishGeneration(
             ref.publish(
                 GenerationSnapshot(
                     current.generationEpoch + 1,
-                    current.datasets + (dataset to generation),
+                    if (generation == null) current.datasets - dataset else current.datasets + (dataset to generation),
                 ),
             )
             publish()

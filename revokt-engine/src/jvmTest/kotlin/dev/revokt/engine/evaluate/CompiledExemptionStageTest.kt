@@ -230,8 +230,8 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         }
     }
 
-    /** The rules whose exemptions see the anchor of a path out of date, but one: a Merkle Tree Certificate's is never one. */
-    private val seen: Map<Rule, Fires> =
+    /** The other rules on a path out of date, but one: a Merkle Tree Certificate's is never one. */
+    private val others: Map<Rule, Fires> =
         listOf(end, old).let { out ->
             mapOf(
                 Rule.NO_DATA to walked(snapshot(noGeneration()), presented = out),
@@ -243,13 +243,13 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         }
 
     @Test
-    fun `on a path out of date the root is unknown for every other rule too, where anchorIn sees it`() {
+    fun `on a path out of date the root is hidden for every other rule too`() {
         val host = "api.corp.example"
         val hash = a.bytesHash.hex()
         val other = cw.root("Z").bytesHash.hex()
         val but = compiled(listOf("*.corp.example"), listOf(other)) { within("corp.example") && root != other }
         val either = compiled(listOf("*.corp.example"), listOf(hash)) { within("corp.example") || root == hash }
-        for ((rule, fires) in seen) {
+        for ((rule, fires) in others) {
             fun lifts(exemption: Exemption): Boolean {
                 val v = fires.evaluate(exempting(rule, exemption), host)
                 assertTrue(rule in v.rules, "$rule fires: ${v.rules}")
@@ -257,7 +257,15 @@ class CompiledExemptionStageTest : NoPathFixtures() {
             }
             assertTrue(!lifts(rooted(a.bytesHash)), "$rule by its root")
             assertTrue(!lifts(but), "$rule by any root but another")
-            assertTrue(lifts(anchored(a.bytesHash)), "$rule by the shipped helper")
+            assertTrue(!lifts(anchored(a.bytesHash)), "$rule by the shipped helper")
+            val all = RevoktPolicy.STRICT.newBuilder().exemptAnchors(listOf(a.bytesHash.toByteArray()))
+            val v = assertIs<Verdict.Rejected>(fires.evaluate(all.build(), host), "$rule by exemptAnchors")
+            assertEquals(emptyList(), lifted(v), "$rule by exemptAnchors")
+            assertEquals(a.bytesHash, v.path.anchorSha256?.toByteString(), "$rule: the verdict keeps its anchor")
+            // An app's own exemption gets no anchor either.
+            val anchors = ArrayList<ByteString?>()
+            lifts(Exemption { anchors.add(it.path.anchorSha256?.toByteString()) })
+            assertEquals(listOf<ByteString?>(null), anchors, "$rule")
             assertTrue(lifts(hosted) && lifts(either), "$rule by its host")
         }
     }
@@ -288,18 +296,20 @@ class CompiledExemptionStageTest : NoPathFixtures() {
                 listOf(leaf, loose, crossed) to onecrl(i),
                 listOf(leaf, crossed) to onecrl(i),
             )) {
-                val policy = exempting(rule, rooted(a.bytesHash), RevoktPolicy.DEFAULT)
-                val run =
-                    cw.run(
-                        presented,
-                        listOf(a, p),
-                        policy,
-                        snapshot = snapshot,
-                        engine = StubEngine.always(answer),
-                    )
-                val v = run.evaluate().verdict
-                assertEquals(emptyList(), lifted(v), "${presented.map { it.label }} $rule")
-                assertIs<Verdict.Rejected>(v)
+                for (exemption in listOf(rooted(a.bytesHash), anchored(a.bytesHash))) {
+                    val policy = exempting(rule, exemption, RevoktPolicy.DEFAULT)
+                    val run =
+                        cw.run(
+                            presented,
+                            listOf(a, p),
+                            policy,
+                            snapshot = snapshot,
+                            engine = StubEngine.always(answer),
+                        )
+                    val v = run.evaluate().verdict
+                    assertEquals(emptyList(), lifted(v), "${presented.map { it.label }} $rule $exemption")
+                    assertIs<Verdict.Rejected>(v)
+                }
             }
         }
     }
@@ -310,11 +320,16 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         val nothing = layers()
         for (snapshot in listOf(nothing, onecrl(cw.root("Z")), withLogs(logs))) {
             for ((presented, first) in listOf(listOf(end, old, i) to true, listOf(end, i, old) to false)) {
-                val policy = exempting(Rule.NO_SCTS, rooted(a.bytesHash), RevoktPolicy.DEFAULT)
-                val engine = StubEngine.always(CrliteQueryResult.NO_SCTS)
-                val run = cw.run(presented, listOf(a), policy, snapshot = snapshot, engine = engine)
-                val lifts = Rule.NO_SCTS in lifted(run.evaluate().verdict)
-                assertEquals(!(first && snapshot === nothing), lifts, "${presented.map { it.label }}")
+                val rejecting = RevoktPolicy.DEFAULT.newBuilder().rule(Rule.NO_SCTS, Outcome.REJECT)
+                for (policy in listOf(
+                    exempting(Rule.NO_SCTS, rooted(a.bytesHash), RevoktPolicy.DEFAULT),
+                    rejecting.exemptAnchors(listOf(a.bytesHash.toByteArray())).build(),
+                )) {
+                    val engine = StubEngine.always(CrliteQueryResult.NO_SCTS)
+                    val run = cw.run(presented, listOf(a), policy, snapshot = snapshot, engine = engine)
+                    val lifts = Rule.NO_SCTS in lifted(run.evaluate().verdict)
+                    assertEquals(!(first && snapshot === nothing), lifts, "${presented.map { it.label }}")
+                }
             }
         }
     }
