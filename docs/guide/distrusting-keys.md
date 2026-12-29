@@ -42,7 +42,7 @@ A condition can use nine facts:
 | `root.spkiSha256` | the hash of the root's key |
 | `leaf.notBefore` | when the server's own certificate starts to be valid |
 | `leaf.lifetimeSeconds` | how long the server's own certificate is valid: its end minus its start, in seconds |
-| `host.dns` | the name your app connects to, in lowercase: `host.dns == "api.example.com"`, or `dnsWithin(host.dns, "example.com")` for that name and every name below it |
+| `host.dns` | the name the connection was opened for, in lowercase: `host.dns == "api.example.com"`, or `dnsWithin(host.dns, "example.com")` for that name and every name below it |
 
 Each example below has two parts. The first is the condition in CEL, a small expression language, for people to read. The second is
 the same condition as JSON. **Your app needs only the JSON**: copy the whole line.
@@ -198,8 +198,11 @@ day earlier gets through. From 2027-03-15 on the limit is 100 days, so change th
 
 ### One host, one root
 
-This refuses `api.example.com` unless its path ends at the root you name. Other hosts are not affected. The hash is made up: put the
-root's in its place, in all three places. [One CA's key](#one-cas-key) says how to get it.
+This refuses a connection to `api.example.com` when the path revokt found ends at another root than the one you name. The hash is made
+up: put the root's in its place, in all three places. [One CA's key](#one-cas-key) says how to get it.
+
+revokt judges the path it found, and the host the connection was opened for. The platform may have used another path, two hosts can share
+one connection, and sometimes revokt is not told the host, which then counts as any. [Limits](#limits) says when.
 
 <!-- condition: one-host -->
 ```cel
@@ -215,8 +218,8 @@ use `!(root.spkiSha256 in ["<hash>", "<hash>"])`.
 
 ### Your company's root, for your company's hosts
 
-This accepts a root for `corp.example` and the names below it, and refuses it for every other host. So whoever holds that root's key
-cannot use it to pose as another site. The hash is made up here too.
+This refuses a root for every host but `corp.example` and the names below it. The hash is made up here too, and what the example above
+says about paths and hosts is true here as well.
 
 <!-- condition: company-root -->
 ```cel
@@ -229,9 +232,8 @@ cannot use it to pose as another site. The hash is made up here too.
 
 Good to know, for both:
 
-- **The name is the one your app asks for**, never one from the certificate. Write names in lowercase, without a port.
+- **The name is the one the connection was opened for**, never one from the certificate. Write names in lowercase, without a port.
 - **A server that your app reaches by its IP address has no name.** It is no host you can name, so `company-root` refuses that root there.
-- **Without a host, revokt takes the strict side.** See [Limits](#limits) for where that happens.
 
 ### Which servers each P-256 example refuses
 
@@ -418,6 +420,9 @@ this happens to your servers. These cases are known:
   verified, never the list the server sent.
 - **revokt cannot always tell which root a path ends at.** A condition on `root.spkiSha256` then takes the root for any, so it can
   refuse a server under another root.
+- **The platform may have used another root.** Android usually says which path it accepted. The JDK does not, nor does a simple
+  `X509TrustManager`: a condition then judges the path revokt found from the server's certificates. When a CA is signed by two
+  roots, these can differ.
 - **revokt is not always told the host.** Ktor's CIO engine never says it, and code of yours that calls a trust manager without a host
   does not either. The host then counts as any: `one-host` refuses every server under another root, and `company-root` every server
   under that root. Use another engine with conditions on the host.
