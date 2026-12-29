@@ -34,11 +34,11 @@ Transparency.
 
 ## Why
 
-As of October 2026, a JVM or Android client has no maintained way to consume browser-grade PKI policy data:
+As of October 2026, we know of no maintained way for a JVM or Android client to consume browser-grade PKI policy data:
 
-- **No Kotlin or Java library reads CRLite**, OneCRL, Mozilla's intermediate preload set or Chrome's CRLSets.
-- **OkHttp does no revocation checking.** JSSE's OCSP and CRL support is off by default, slow, and tells the
-  certificate authority which sites you visit.
+- **We found no Kotlin or Java library that reads CRLite**, OneCRL, Mozilla's intermediate preload set or Chrome's CRLSets.
+- **OkHttp has no revocation check of its own.** The JDK's is off by default, and a client that asks an OCSP server itself
+  tells the certificate authority which sites you visit.
 - **The closest tool is [rustls/upki](https://github.com/rustls/upki)**: Rust, with a three-function C FFI and no
   Android targets.
 
@@ -286,12 +286,12 @@ val client =
   ([§8](docs/spec/revokt-spec.md#8-policy), "Established connections").
 - **Take revokt's `SSLContext`.** A resumed TLS session skips every trust manager. Clients wired with `.revokt(...)` or
   `revokt.sslContext()` resume none made before the last data, policy or enforcement change. An `SSLContext` you build
-  around `revokt.trustManager` can resume one for up to a day: if you must build it, shorten that with
+  around `revokt.trustManager` can resume an older one, for up to a day by the JDK's default: if you must build it, shorten that with
   `clientSessionContext.sessionTimeout`, in seconds (0 means no limit)
   ([§8](docs/spec/revokt-spec.md#8-policy), "Resumed sessions").
-- **HTTP/2 coalescing.** OkHttp reuses host A's HTTP/2 connection for host B when A's certificate covers B, so no
-  handshake runs for B: B inherits A's verdict, exemptions, conditions on the host and `<domain-config>`. Per-host policy needs a separate
-  `OkHttpClient` or `ConnectionPool` per host ([§5.1](docs/spec/revokt-spec.md#51-common-flow), "HTTP/2 coalescing").
+- **HTTP/2 coalescing.** OkHttp can reuse host A's HTTP/2 connection for host B at the same address when A's certificate
+  covers B, so no handshake runs for B: B inherits A's verdict, exemptions, conditions on the host and `<domain-config>`. Per-host policy needs a
+  separate `ConnectionPool` per host: a client made with `newBuilder()` shares its parent's ([§5.1](docs/spec/revokt-spec.md#51-common-flow), "HTTP/2 coalescing").
 - **Your client as revokt's fetcher.** `http = OkHttpFetcher(baseClient)` sends revokt's requests through your client,
   and its application and network interceptors see every one, so attach no interceptor that adds credentials to it. On
   OkHttp 5 an application interceptor's per-call overrides (`withCookieJar`, `withSslSocketFactory` and the rest) apply
@@ -334,10 +334,11 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 - **The directories above it.** revokt checks the directory and everything under it, not the path leading to it.
   Whoever can write a parent can swap the directory after revokt has resolved it, so every ancestor must be writable
   only by the owner (or root).
-- **What the checks cannot close.** The JDK cannot open a path relative to a directory it has already checked, so
-  between revokt's check of a path (no symbolic links, no other store nested inside) and its use there is a window.
+- **What the checks cannot close.** revokt opens each file by its path, so between its check of a path (no
+  symbolic links, no other store nested inside) and its use there is a window.
   Only someone the ownership check already trusts can race it: the owner, or the group under `OWNER_OR_GROUP`.
-- **Never share a directory across hosts.** The lock is an advisory `fcntl` lock, which does not hold over NFS.
+- **Never share a directory across hosts.** The lock is an advisory `fcntl` lock, which a network file system may keep
+  to one host.
 
 ## Features
 
@@ -372,7 +373,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | `revokt-bom` | | A BOM aligning the code artifacts | 0.1 |
 | `revokt-jsse` | JVM | The `Revokt` facade and its `X509TrustManager` | 0.2 |
 | `revokt-okhttp` | JVM | The OkHttp 4.12+ and 5.x binding | 0.3 |
-| `revokt-ktor-*` | JVM | One binding per Ktor engine | 0.3 |
+| `revokt-ktor-*` | JVM | One binding each for Ktor's OkHttp, Java, CIO and Android engines | 0.3 |
 | `revokt-android`, `revokt-android-work` | Android | Platform trust, storage, lifecycle and WorkManager sync | 0.3 |
 | `revokt-testing` | JVM | `FakeRevokt`, fixtures and the chain generator | 0.3 |
 | `revokt-bc` | JVM | Optional: a BouncyCastle `SignatureVerifier` for ML-DSA, SLH-DSA, the composite OIDs and the brainpool curves | 0.3 |

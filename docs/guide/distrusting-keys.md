@@ -373,7 +373,7 @@ In the app:
 3. **Enforce** it, as [above](#2-then-enforce). If that throws, the old policy is still in force: report it.
 4. **Close the open connections**, since the change is only for new ones. With OkHttp, stop your requests with
    `dispatcher.cancelAll()`, then call `connectionPool.evictAll()`. If you built an `SSLContext` of your own around
-   `revokt.trustManager`, replace it: it can bring back an old session for up to a day.
+   `revokt.trustManager`, replace it: it can bring back an old session, for up to a day by the JDK's default.
 5. **At every start**, set the newest stored instruction before the first request. If it cannot be read, talk only to the server that
    sends instructions.
 
@@ -414,7 +414,7 @@ this happens to your servers. These cases are known:
   send the proof of it during the handshake, not in the certificate. If your config has any `<domain-config>`, revokt cannot confirm
   the path of such a server, and refuses it. An exemption does not help.
 - **Android, a trust manager of your own.** If you give revokt a simple `X509TrustManager`, without the `checkServerTrusted` that also
-  takes a host name, it cannot always name the path. Those servers are refused. `revokt.validate()` warns about this with
+  takes a host name, it cannot always name the path. Those servers are refused. `revokt.validate(Enforcement.ENFORCE)` warns about this with
   `CONDITION_ON_PLAIN_DELEGATE`.
 - **A trust manager of your own that names a path.** A condition judges the path your trust manager names. So it must return the path it
   verified, never the list the server sent.

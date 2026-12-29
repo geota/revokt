@@ -45,7 +45,7 @@ independent implementations before anything is built on them. Nothing in 0.1 che
 | ✅ | `clubcard` port, v3 and v4 | A line-for-line Kotlin translation of Mozilla's CRLite filter decoder, checked against recorded results of the Rust original | #5, #6 |
 | ✅ | Certificate parser with the differential oracle | A strict DER parser for the fields revocation needs. Every certificate in the corpora is read by revokt and by the JDK, Conscrypt, Rust's `x509-parser`, a TLV locator and the certificate parsing of Mozilla's producer, and a disagreement that could change an answer fails the build unless it is recorded with a written justification | #9–#15 and their parts |
 | ✅ | Leniency, issuer and CT seed corpora | x509-limbo, 10 347 CA certificates, 132 041 real CT leaves and a hand-built corpus of oddities, pinned in [revokt-corpus](https://github.com/geota/revokt-corpus) | #14, #15, #64 |
-| ✅ | Oracle CI | The replay runs on every PR on JDK 17, 21, 25 and 27. A nightly job replays D1 on the next JDK's early-access build and fails when a newer Conscrypt is released, until it is admitted | #13, #55, #56 |
+| ✅ | Oracle CI | The replay runs on every PR that changes code, on JDK 17, 21, 25 and 27. A nightly job replays D1 on the next JDK's early-access build and fails when a newer Conscrypt is released, until it is admitted | #13, #55, #56 |
 | ✅ | `Rule` model, precedence and golden fixture | Every outcome is a named rule, in a fixed precedence; the `DEFAULT` and `STRICT` presets; a committed fixture whose CI diff only allows the changes the compatibility contract permits | #72, #73 |
 | ✅ | `Rule → BasicReason` map | Which `CertPathValidatorException` reason each rejection carries, so a missing-data rejection is never mistaken for a revocation | #72 |
 | ✅ | C2SP `index.bin` reader and writer, `GenerationFiles` | The on-disk layout of a filter generation, shared with rustls/upki, byte-identical to upki 1.0.1's writer | #86, #87 |
@@ -142,8 +142,8 @@ Merkle Tree Certificates as X.509 certificates in the ordinary evaluation:
 
 An app says that it no longer trusts certificates issued by, or holding, a kind of key, P-256 first. Off by default. The rule is a
 CEL condition that `revokt-cel` compiles to a small table, so the app needs no CEL library. The engine holds no condition
-of its own; the guide has tested P-256 examples to paste. Chrome and Firefox stop trusting P-256 CA keys in public chains on
-2027-03-15.
+of its own; the guide has tested P-256 examples to paste. Chrome and Firefox have announced that they stop trusting P-256 CA keys in public
+chains on 2027-03-15 ([the guide](docs/guide/distrusting-keys.md#why-you-may-want-this) links both).
 
 ## M4: distrust
 

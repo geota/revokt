@@ -1533,7 +1533,7 @@ points to; a reference in this file to either name means that file.
 the route's address matches, A's certificate covers B and B's pins pass, so `checkServerTrusted` never runs for B.
 On a coalesced connection, `RevoktEvent.host`, `hostIn`/`hostSuffixIn`, a condition's `host.dns`, `OBSERVE`
 attribution and flow step 1's `<domain-config>` are A's, and B inherits A's verdict (`RevoktOkHttpTest`). Per-host
-policy needs a separate `OkHttpClient` or `ConnectionPool` per host (§10 residual 11).
+policy needs a separate `ConnectionPool` per host, which a client made with `newBuilder()` does not have (§10 residual 11).
 
 **Deferred** ([readiness-and-store-modes.md](../design/readiness-and-store-modes.md)): read-only instances and the
 storage retry. An instance that cannot use its store runs in memory for the life of the process (§3).
@@ -2091,7 +2091,7 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      `DEFAULT` an update blackout leaves every newer certificate unchecked. The only closures are
      `rule(NOT_COVERED, REJECT)` (rejects every certificate newer than the data) and a `rejectStaleAfter`.
   11. **HTTP/2 coalescing** (§5.1): a coalesced host inherits the handshook host's verdict, a condition on the host included,
-     exemptions and `<domain-config>`; per-host policy needs a per-host client or pool.
+     exemptions and `<domain-config>`; per-host policy needs a per-host pool.
   12. **Android default fetcher without OkHttp**: Android's `HttpsURLConnection` answers a server's 401 Basic
      challenge and a proxy's 407 from the VM-global `Authenticator.getDefault()` with no per-connection suppression
      (`AndroidHttpFetcherTest`); revokt sends no credentials and treats 401/407 as `FAILED`, but a trusted

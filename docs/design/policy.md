@@ -306,7 +306,7 @@ Otherwise another root can give another answer.
    cannot read or apply the newest instruction, it talks to the recovery channel only.
 5. **Replace the connections.** The setter does not close open connections. Stop the clients' requests, close their pools, then go
    on. A client over `revokt.sslContext()` resumes no TLS session made before the change (§8 "Resumed sessions"), so the
-   `Revokt` instance stays. A context the app built around `revokt.trustManager` can resume one for up to a day: replace it.
+   `Revokt` instance stays. A context the app built around `revokt.trustManager` can resume one, for up to a day by the JDK's default: replace it.
 6. **Verify**: `STARTED`, `ENFORCE`, both rules' outcomes `REJECT`, the exemptions, and a fresh connection to a
    test host with a P-256 key, which must fail with `POLICY`.
 
