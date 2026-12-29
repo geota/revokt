@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package dev.revokt.consumer
 
-import dev.revokt.Dataset
 import dev.revokt.CompiledExemption
+import dev.revokt.Dataset
 import dev.revokt.DistrustCondition
 import dev.revokt.Enforcement
 import dev.revokt.Outcome

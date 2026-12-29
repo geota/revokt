@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The distrust-condition compiler (spec §3 module table, optional; §4.1): CEL in, a DistrustCondition out. It runs where
+// The compiler of distrust conditions and exemptions (spec §3 module table, optional; §4.1, §4.3): CEL in, a table out. It runs where
 // a condition is written, in an app's unit test or on a JVM; the engine applies the result with no CEL dependency.
 plugins {
     id("revokt.jvm-library")
@@ -21,12 +21,12 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     systemProperty("junit.jupiter.execution.timeout.default", "60 s")
-    // GuideConditionsTest compiles the guide's examples; the path reaches it without entering the cache key.
-    jvmArgumentProviders.add(GuideFile(rootProject.file("docs/guide/distrusting-keys.md")))
+    // GuideConditionsTest compiles the guides' examples; the path reaches it without entering the cache key.
+    jvmArgumentProviders.add(GuideFiles(rootProject.file("docs/guide")))
 }
 
-class GuideFile(
-    @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) val guide: File,
+class GuideFiles(
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) val guide: File,
 ) : CommandLineArgumentProvider {
     override fun asArguments(): List<String> = listOf("-Drevokt.guide=${guide.absolutePath}")
 }
