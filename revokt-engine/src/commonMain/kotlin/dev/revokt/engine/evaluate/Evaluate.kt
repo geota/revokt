@@ -28,6 +28,7 @@ import dev.revokt.engine.walker.AnchorOrigins
 import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PresentedCertificates
+import dev.revokt.engine.walker.SignatureMemo
 import dev.revokt.engine.walker.absorb
 import dev.revokt.engine.walker.isFatal
 import okio.ByteString
@@ -261,7 +262,7 @@ internal class Answered(
  *   (its reported path, keys and detail) is the evaluation's from then on.
  * - **Step 7:** [queryCrlite], once per distinct leaf-issuer key.
  * - **The CT layer (spec §5.7):** [ctLayer] over the path then reported, in its own guard, with [verifier] for the logs'
- *   signatures. It needs a clock read.
+ *   signatures and [memo] for those verified before. It needs a clock read.
  * - **Step 8:** [fire] over the facts gathered, then the exemptions for fired, exemptable `REJECT` rules, then the
  *   verdict ([verdict]). The exemptions' `PresentedChain` is built by [chainOf] (a test seam), and only once an
  *   exemption is about to run, since it hashes every SPKI and reads every SAN.
@@ -285,6 +286,7 @@ internal fun evaluate(
     timeSource: TimeSource = TimeSource.Monotonic,
     chainOf: (List<ByteArray>, List<ParsedCertificate?>) -> PresentedChain = PresentedChain::of,
     keepAnswers: Boolean = false,
+    memo: SignatureMemo? = null,
 ): Evaluated {
     val start = timeSource.markNow()
     val acc = Accumulator(engineName)
@@ -304,7 +306,7 @@ internal fun evaluate(
     val walked = acc.decision
     // A reported path has a leaf that was read; with none the CT layer asks for no answer.
     val leaf = walked?.parses?.firstOrNull()?.der ?: ByteArray(0)
-    val signatures = SctSignatures(verifier, leaf.toByteString().sha256())
+    val signatures = SctSignatures(verifier, leaf.toByteString().sha256(), memo)
     if (walked != null && now != null) testPaths(walked, input, input.policy, acc, CtInputs(now, signatures))
     val verdict = decideOutcome(input, input.policy, now, dataStates, published, acc, start, chainOf)
     val decision = acc.decision
@@ -452,8 +454,11 @@ private fun queryCrlite(
     }
 }
 
+/** The rules of [ctLayer], which reads the reported path (spec §5.7). */
+private val CT_RULES = setOf(Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)
+
 /**
- * The path an exemption of [rule] sees: [PathDecision.path], without its anchor for a path-level rule when that
+ * The path an exemption of [rule] sees: [PathDecision.path], without its anchor for a path-level or CT rule when that
  * path is not in date (onecrl.md §4 "Exemptions"). The platform's path is then another one, perhaps under another
  * anchor, so a server could otherwise choose the anchor with an expired certificate. The rules of the distrust dates do not
  * see it either on a path the platform did not accept or whose root was not placed ([PathLayerResult.rootKnown], spec §4.2).
@@ -463,7 +468,7 @@ private fun PathDecision.pathFor(
     layer: PathLayerResult,
 ): Finding.Path {
     val dates = rule == Rule.DISTRUST || rule == Rule.DISTRUST_UNCHECKED
-    val pathRule = dates || rule == Rule.POLICY || rule in PATH_LAYER_RULES.values
+    val pathRule = dates || rule == Rule.POLICY || rule in PATH_LAYER_RULES.values || rule in CT_RULES
     val hidden = (pathRule && !inDate) || (dates && !layer.rootKnown)
     return if (hidden) path.newBuilder().anchorSha256(null).build() else path
 }

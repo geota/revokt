@@ -9,8 +9,10 @@ import dev.revokt.VerifyResult
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.parse.SctItem
 import dev.revokt.engine.parse.SignedSct
+import dev.revokt.engine.walker.SignatureMemo
 import dev.revokt.verify.Classified
 import dev.revokt.verify.verifyClassified
+import okio.Buffer
 import okio.ByteString
 import okio.ByteString.Companion.decodeHex
 import okio.ByteString.Companion.toByteString
@@ -50,11 +52,13 @@ internal sealed interface SctIssuer {
 /**
  * The signature answers of one evaluation, which its shadow shares (spec §5.7 "The shadow"): one per SCT, delivery and,
  * for an embedded SCT, issuer key. They are for the leaf whose DER has the SHA-256 [leafSha256] alone ([requireLeaf]) and
- * for one log list, since neither is in the key. Not thread-safe.
+ * for one log list, since neither is in the key. Not thread-safe. [memo] is what outlives the evaluation, null for nothing:
+ * the `VERIFIED` signatures of the instance, the walk's among them, under the whole question ([question]).
  */
 internal class SctSignatures(
     private val verifier: SignatureVerifier,
     private val leafSha256: ByteString,
+    private val memo: SignatureMemo? = null,
 ) {
     private data class Key(
         val sct: ByteString,
@@ -77,13 +81,34 @@ internal class SctSignatures(
         signed: () -> ByteArray,
     ): Classified =
         answers.getOrPut(Key(item.bytes, issuer)) {
-            verifier.verifyClassified(
-                ECDSA_WITH_SHA256.toByteArray(),
-                log.spki.toByteArray(),
-                signed(),
-                sct.signature.toByteArray(),
-            )
+            val message = signed()
+            val asked = question(message, sct.signature) to log.spki.sha256()
+            if (memo?.get(asked) == VerifyResult.VERIFIED) return@getOrPut Classified(VerifyResult.VERIFIED, null)
+            verifier
+                .verifyClassified(
+                    ECDSA_WITH_SHA256.toByteArray(),
+                    log.spki.toByteArray(),
+                    message,
+                    sct.signature.toByteArray(),
+                ).also { if (it.result == VerifyResult.VERIFIED) memo?.put(asked, VerifyResult.VERIFIED) }
         }
+
+    /**
+     * The SHA-256 of everything but the key that decides a check: the algorithm, the signature and the signed bytes, the
+     * first two with their lengths. The 0 in front tells it from a walk's, the SHA-256 of a certificate, which starts with 0x30.
+     */
+    private fun question(
+        message: ByteArray,
+        signature: ByteString,
+    ): ByteString =
+        Buffer()
+            .writeByte(0)
+            .writeInt(ECDSA_WITH_SHA256.size)
+            .write(ECDSA_WITH_SHA256)
+            .writeInt(signature.size)
+            .write(signature)
+            .write(message)
+            .sha256()
 
     companion object {
         const val ECDSA_WITH_SHA256_OID: String = "1.2.840.10045.4.3.2"

@@ -83,9 +83,12 @@ internal fun ctLayer(
     }
 }
 
-/** Only a root known to be the user's or the app's is excused, never one of unknown origin (spec §4.1). */
+/**
+ * Only a root known to be the user's or the app's is excused, never one of unknown origin (spec §4.1), and only on a path in
+ * date: the server chooses which expired certificates it sends, and with them the root.
+ */
 private fun PathDecision.endsAtAddedRoot(input: EvaluationInput): Boolean =
-    input.origins.value.of(reportedPath.last()) == AnchorOrigin.ADDED
+    inDate && input.origins.value.of(reportedPath.last()) == AnchorOrigin.ADDED
 
 private fun judged(
     decision: PathDecision,

@@ -168,6 +168,7 @@ internal class RevoktEvaluator(
                 },
                 verifier = walk.verifier,
                 keepAnswers = keepAnswers,
+                memo = walk.crossCallMemo,
             )
         val verdict = evaluated.verdict
         val detail =

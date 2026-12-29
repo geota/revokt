@@ -1382,6 +1382,10 @@ tests; **live checks** are informational.
     TLS was observed and `CT_UNVERIFIED` where it was not, also with `CT_LIST_UNUSABLE` allowed; `exemptAnchors` covers the two non-answers and not `CT`;
     the verifier's failures → findings of their own, any other throw → `ENGINE_ERROR`; `DEFAULT` accepts all of it.
   - `CtDecisionOracleTest`: the table stated a second time over each of 4,320 combinations of root, MTC, list, embedded SCTs and TLS SCTs.
+  - `CtExpiredPathTest`: a path with an expired intermediate to an added root → judged, and one in date beside it → reported and excused; an exemption by anchor of each
+    of the three rules → lifts it on a path in date, not on one out of date; a second evaluation → no signature checked again.
+  - `SctJudgeTest`, `SctJudgeOracleTest`: the memo across evaluations → another leaf, issuer, delivery, signature or log key is checked; `INVALID`, `UNSUPPORTED` and a throw
+    are never kept; a hit costs budget; 25,000 generated cases with a memo that evicts → the answers without one.
   - `CtShadowTest`: a shared path → no second check; a path of the shadow's own under another issuer key → each SCT checked again; one policy's path
     at a shipped root and the other's at an added one → judged, and no finding; CT never changes the reported path.
   - `MtcPathTest`: no finding for an MTC, and one for each path that only resembles it. `EvaluatorTest`: a verified path consults the snapshot.

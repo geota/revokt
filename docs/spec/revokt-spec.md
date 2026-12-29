@@ -51,7 +51,7 @@ Not normative: [core-rationale.md §1](../design/core-rationale.md#1-problem-and
 4. **Pure-Kotlin engine**, `commonMain`, enforced by a CI-only native compile; 1.0 ships `jvm()` only.
 5. **Per-handshake cost**: p95 under 1 ms with the JIT warm and the signature memo populated; first
    contact with an honest chain performs at most depth + 1 signature verifications (§5.1), besides [M3] one for each SCT
-   judged, which every handshake repeats (§5.7; about 0.7 ms for two on a Mac, B246).
+   judged (§5.7).
 6. **Operable**: `Enforcement.OBSERVE` runs the exact policy that will be enforced and yields
    would-reject rates by rule, host, anchor and generation; runtime switch; explanatory status.
 7. **Binary-compatible within a major** from 1.0; opt-in APIs excluded from the promise.
@@ -469,7 +469,7 @@ sealed class Finding {
 class PresentedChain private constructor(…) { val size: Int; fun der(i: Int): ByteArray; fun parsed(i: Int): Boolean; fun subject(i: Int): ByteArray; fun issuer(i: Int): ByteArray; fun spkiSha256(i: Int): ByteArray /* SHA-256 of the SPKI TLV */; fun serial(i: Int): ByteArray /* rawSerial: INTEGER content bytes as encoded, sign byte and leading zeros preserved */; fun dnsNames(i: Int): List<String> }   // every presented certificate in presented order, so index i is AlgorithmIdMismatch.certIndex's (for a verifiedPath, that path, each certificate the parser reads parsed; only the leaf when the path is NOT_DER, and none when the leaf does not parse); an entry revokt did not parse keeps its raw der(i), has parsed(i) false, and empty subject, issuer, spkiSha256 and serial and an empty dnsNames, so nothing matches it; equality is by each entry's bytes and parsed flag; ByteArray getters return copies; an index outside 0 until size throws IndexOutOfBoundsException
 fun interface Exemption { fun isExempt(context: ExemptionContext): Boolean   // pure; runs after policy mapping for fired REJECT rules on exemptable rules; a throw = not exempt + Finding.EngineError(EXEMPTION)
     companion object {                                                        // shipped helpers, commonMain, in the same file as Exemption (a companion cannot straddle source sets; they need only ByteArray, String and okio.ByteString); the enterprise-CA and §5.2-gap cases without hand-written lambdas
-        @JvmStatic fun anchorIn(sha256s: Collection<ByteArray>): Exemption   // copied into a Set<okio.ByteString> at construction; matches context.path.anchorSha256 by content, the anchor of the reported path (null for an L1/L2 rule when that path is not in date, onecrl.md §4 "Exemptions"; reportedPathSha256s; M1: the first path found in §5.1's candidate order, as Firefox applies its anchor-dependent rules to the one chain it built)
+        @JvmStatic fun anchorIn(sha256s: Collection<ByteArray>): Exemption   // copied into a Set<okio.ByteString> at construction; matches context.path.anchorSha256 by content, the anchor of the reported path (null for an L1/L2 or [M3] CT rule when that path is not in date, onecrl.md §4 "Exemptions", §5.7; reportedPathSha256s; M1: the first path found in §5.1's candidate order, as Firefox applies its anchor-dependent rules to the one chain it built)
         @JvmStatic fun hostIn(hosts: Collection<String>): Exemption          // each entry normalised as host' (§5.1 flow step 2); matches context.host, which on an HTTP/2-coalesced connection is the host OkHttp handshook for (§5.1); an entry that is not ASCII (pass the A-label), is empty after normalisation, starts with '.' or holds a '*' throws IllegalArgumentException when the exemption is made; an empty or null context.host never matches
         @JvmStatic fun hostSuffixIn(suffixes: Collection<String>): Exemption // host' equals a suffix or ends with "." + suffix; private CAs serve many subdomains; entries normalised and checked as for hostIn
         @JvmStatic fun platformOnly(): Exemption } }                         // context.path.reason == PLATFORM_ONLY; a null host or anchorSha256 never matches hostIn/anchorIn
@@ -968,7 +968,7 @@ the re-walk lifts the hit, on Android when the platform verifies the first clean
 | `MAX_PRESENTED` / `MAX_PRESENTED_BYTES` | 64 / 1 MiB | presented certificates and their summed DER; beyond either the chain is `Budget(EXPLORATION_BUDGET)` without a walk (honest chains are under 20 KB; bounds per-handshake memory independently of `MAX_CERT_BYTES`) |
 | `MAX_EXPLORED` | 256 | the walk's one work budget, as webpki's `Budget` and mozilla::pkix's `buildForwardCallBudget`: candidates explored per walk, at every depth, an anchor, a memo hit and a candidate the issuer rules refuse included, a loop not (it is skipped uncharged); the 257th is not explored and ends the walk `Budget(EXPLORATION_BUDGET)`. Each exploration makes at most one verifier call, so it bounds the verifications too |
 | `FALLBACK_MAX_PRESENTED` | 8 | the PKIX fallback is skipped for longer presented chains; a `NotFound` on such a chain is `PATH_BUDGET_EXCEEDED`, never `NO_ISSUER`, whether the platform accepted it in step 1 or step 1 did not run (the walker-only harness, `Evaluator.evaluate`), and with the fallback enabled or disabled (decision step 6) |
-| `CROSS_CALL_MEMO_ENTRIES` | 1,024 | per `Revokt`; `VERIFIED` only; synchronized, shared by concurrent handshake threads across trust managers |
+| `CROSS_CALL_MEMO_ENTRIES` | 4,096 | per `Revokt`; the walk's signatures and [M3] those of SCTs (§5.7); `VERIFIED` only; synchronized, shared by concurrent handshake threads across trust managers |
 | `ACCEPTANCE_MEMO_ENTRIES` / `ACCEPTANCE_MEMO_TTL` | 1,024 / 24 h | per trust manager; the 3-arg null-host retry memo (flow step 1), keyed (chain hash, host'), written only after a Socket/SSLEngine overload's flow step 1 returned; absolute TTL; an expired entry costs a failed lazy cleaner on a long-lived connection and buys no safety, hence long |
 | `ENGINE_CLOSE_DRAIN` | 5 s | `RevocationEngine.close()` waits this long for in-flight queries (§3.2) |
 | `FETCH_TIMEOUT` | 30 s | default `FetchRequest.timeoutMillis`, enforced by the engine (§3), so "a sync attempt completed" is bounded |
@@ -1595,6 +1595,12 @@ judged, which is neither met nor not met. So a spent budget never turns SCTs tha
 that was already there still counts as one of the 32, so the outcome does not depend on it.
 The answers are bound to the leaf's SHA-256, and judging another leaf with them is an error (`CtEvidenceTest`).
 
+**Across handshakes** (`SctJudgeTest`, `SctJudgeOracleTest`, `CtExpiredPathTest`). A signature that was `VERIFIED` is kept in the walk's signature memo
+(§5.1 `CROSS_CALL_MEMO_ENTRIES`), and nothing else is. Its key is the SHA-256 of the log's SPKI, and that of the algorithm, the signature and the signed bytes, so another leaf, issuer, time,
+delivery or log key is another question. One found there costs budget as a check does, so no answer depends on what the memo holds.
+SCTs and the walk's links push each other out, the least recently used first. One handshake adds at most 32 SCTs from each list, and only real ones for its own leaf, so a server
+needs many certificates to empty the memo. The cost is then a first contact for the other sites, never another answer.
+
 **The decision** (`CtLayerTest`; `CtDecisionOracleTest`, over every combination; `CertificateTransparencyTest`, over a running instance).
 CT is a rule about the reported path: it reads `Verdict.path` after CRLite, under a guard of its own, and never changes which path is
 reported. It runs under every policy, also one that allows its rules. The first row that matches answers:
@@ -1603,7 +1609,7 @@ reported. It runs under every policy, also one that allows its rules. The first 
 |---|---|---|---|
 | 1 | no reported path, or no clock | no finding | nothing |
 | 2 | an MTC path (§5.1 step 3) | no finding | nothing |
-| 3 | the path ends at an anchor whose origin is `ADDED` (§4.1) | no finding | nothing |
+| 3 | the path is in date (onecrl.md §4 "In date") and ends at an anchor whose origin is `ADDED` (§4.1) | no finding | nothing |
 | 4 | no source provides `CT_LOGS` | no finding | nothing |
 | 5 | no list, and `CT_LOGS` is `pending` | no finding | nothing |
 | 6 | no list, or one last verified 70 days ago or more | `LIST_UNUSABLE` | `CT_LIST_UNUSABLE` |
@@ -1613,7 +1619,10 @@ reported. It runs under every policy, also one that allows its rules. The first 
 | 10 | anything else | `NOT_MET` | `CT` |
 
 - **Row 3** excuses only a root known to be the user's or the app's. An `UNKNOWN` origin is judged as a shipped root is, and so is a path that
-  ends at a preload certificate. So with a source of `CT_LOGS` every anchor snapshot reads the shipped roots, whatever the policy.
+  ends at a preload certificate, or one that is out of date: a server chooses which expired certificates it sends, and with them the root. So with a source of `CT_LOGS` every anchor snapshot reads the shipped roots, whatever the policy.
+- **Exemptions** of the three rules see no anchor when `Verdict.path` is not in date, as for an L1 or L2 rule (onecrl.md §4 "Exemptions"; `CtExpiredPathTest`).
+  So under `STRICT` a private CA fails when the platform accepts its chain and the path revokt reports has an expired intermediate. The app then renews the intermediate,
+  or exempts the rules by host. revokt looks for a path in date beside such a one only where L1/L2 data, a condition or the distrust dates are loaded (onecrl.md §4 "The re-walk").
 - **Row 5:** no handshake waits for the list, and until the first sync ends CT accepts. A sync that ends without a list leaves row 6 until a later one
   brings it. An app that must work without Mozilla's server allows `CT_LIST_UNUSABLE`, and then whoever blocks the sync switches CT off for it.
 - **Row 8:** a server that sends more than 32 SCTs can turn `CT` into `CT_UNVERIFIED`, never into `MET`.
