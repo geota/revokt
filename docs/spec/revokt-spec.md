@@ -71,7 +71,7 @@ verifier; non-JVM targets in 1.0.
 | `revokt-engine` `jvmMain` | jvm | `KotlinRevocationEngine` (the default engine) and its CRLite evaluation, the updater state machine and sync, the Remote Settings protocol and `MozillaRemoteSettings`, `RevoktStorage` (`@RevoktInternalApi` in 0.2; [0.3] a sealed type built by its factories), `RevoktStorage.inMemory()` and the store layout, `OwnershipCheck` and `NewerLayout`, the seed loader and archive reader, JVM-only until a second target is planned (the native compile checks the common parts only), `Staleness`, `RevoktPolicy` and its `Builder` (the public policy surface, with `java.time` members), `JvmStorage`, `actual canonicalSubject` (`X500Principal.getName(CANONICAL)`), `SeedSource` (`none`, `of`, `fromResource`, `bundled`), `SeedOpener` and `JvmSeedSource`, `JcaSignatureVerifier(provider)`, `PkixPathBuilderFallback`, `PlatformTrust` (both `@RevoktInternalApi` in 0.2), the `Rule → BasicReason` map (`java.security.cert`, so jvmMain; total over `Rule.entries`, asserted by the 0.1 golden fixture) and `RevoktCertificateException` beside it, `RevoktLoggers.jul()` | JDK |
 | `revokt-jsse` | jvm | `Revokt` facade and `Builder`, `RevoktTrustManager`, `JvmPlatformTrust`, `X509Certificate` adapters, `JdkHttpFetcher` (HttpsURLConnection over the platform's default TLS, the default `http` on the JVM; never on Android, §4) | `revokt-engine` |
 | `revokt-bc` *(optional)* | jvm | BouncyCastle `SignatureVerifier` for ML-DSA, SLH-DSA, composite OIDs and BC-only curves | `revokt-engine`, bcprov |
-| `revokt-cel` *(optional)* | jvm | `RevoktCel.compile`, the distrust-condition compiler (§4.1); for an app's tests, or a JVM that compiles at run time | `revokt-engine`, dev.cel:cel |
+| `revokt-cel` *(optional)* | jvm | `RevoktCel.compile`, the distrust-condition compiler (§4.1), and `compileExemption`, the same for exemptions (§4.3); for an app's tests, or a JVM that compiles at run time | `revokt-engine`, dev.cel:cel |
 | `revokt-okhttp` | jvm | `RevoktOkHttp.install(builder, revokt, delegate?)`, `OkHttpClient.Builder.revokt(…)`, `OkHttpClient.withRevokt(…)`, `OkHttpClient.revoktTrustManager()`, OkHttp-backed `HttpFetcher` | `revokt-jsse`, OkHttp 4.12+ / 5.x |
 | `revokt-ktor-core` | jvm | Ktor-backed `HttpFetcher` (refuses CIO on Android: R `CIO_ON_ANDROID`, §4) | `revokt-jsse`, ktor-client-core |
 | `revokt-ktor-okhttp`, `-ktor-cio`, `-ktor-java`, `-ktor-android` | jvm | One adapter per engine, no Ktor plugin (§5.4; Ktor's Android engine is a JVM artifact) | `revokt-ktor-core`, that engine; `revokt-ktor-okhttp` also `revokt-okhttp`, its OkHttp excluded for the engine's (`verifyPublishedOkHttp`) |
@@ -444,7 +444,7 @@ sealed class Finding {
     //   keyabilityClause: KeyabilityClause? — non-null ⇔ reason == PRODUCER_UNKEYABLE (§9.2 K1–K8), or (M2) the leaf is outside the profile and steps 4–6 gave PATH_BUDGET_EXCEEDED or NOT_DER (§5.1 step 3), or (M5) it is outside the profile and FOUND on an MTC path; derClause: DerClause? — non-null ⇔ NOT_DER (§9.2)
     //   terminalKind: TerminalKind? — null when the reported path is empty; else ANCHOR in M1; M2: PRELOAD for a preload-only path (a terminal of last resort), where anchorSha256 is null
     //   rewalkEnd (M2) — whether the re-walk completed or spent its budget, which demotes the first walk's Found only when no path is in date (onecrl.md §4 "In date")
-    //   anchorSnapshotId: Long — id of the snapshot read once at flow step 2 (Evaluator.evaluate: at its entry) and consumed at decision step 1; 0 when none was consulted (Evaluator.evaluate with a verifiedPath of two or more certificates, presented also set or not, where neither a distrust condition nor the distrust dates are in force and no source provides CT_LOGS: the condition and CT read the snapshot for the root's origin, the dates to place the root (§4.2); a one-certificate verifiedPath always consults the snapshot read at entry, for step 2's anchor test; an evaluation that reached no decision logs the id it would have consulted); the walker harness assigns ids to its fixture snapshots
+    //   anchorSnapshotId: Long — id of the snapshot read once at flow step 2 (Evaluator.evaluate: at its entry) and consumed at decision step 1; 0 when none was consulted (Evaluator.evaluate with a verifiedPath of two or more certificates, presented also set or not, where neither a distrust condition nor the distrust dates are in force and no source provides CT_LOGS: the condition and CT read the snapshot for the root's origin, the dates to place the root (§4.2); a compiled exemption that asks for the root (§4.3) places it with the same snapshot after the decision and leaves the 0; a one-certificate verifiedPath always consults the snapshot read at entry, for step 2's anchor test; an evaluation that reached no decision logs the id it would have consulted); the walker harness assigns ids to its fixture snapshots
     //   usedFallback: Boolean — true whenever a fallback path was evaluated, Found or Budget
     //   pathsFound: Int — 1 when the decision found a path (step 2, the walk, or the fallback after a walk NotFound), else 0; M2: the number of distinct paths found, the first walk's and those the re-walk completes, compared by their certificates' DER (onecrl.md §4)
     //   reportedPathSha256s — DER hashes leaf → terminal of the reported path: the walk's path, else the fallback path (on a walk Budget too, with terminalKind and anchorSha256 following it, so issuerSpkiSha256s[0] stays the reported path's key), else empty
@@ -474,6 +474,7 @@ fun interface Exemption { fun isExempt(context: ExemptionContext): Boolean   // 
         @JvmStatic fun hostIn(hosts: Collection<String>): Exemption          // each entry normalised as host' (§5.1 flow step 2); matches context.host, which on an HTTP/2-coalesced connection is the host OkHttp handshook for (§5.1); an entry that is not ASCII (pass the A-label), is empty after normalisation, starts with '.' or holds a '*' throws IllegalArgumentException when the exemption is made; an empty or null context.host never matches
         @JvmStatic fun hostSuffixIn(suffixes: Collection<String>): Exemption // host' equals a suffix or ends with "." + suffix; private CAs serve many subdomains; entries normalised and checked as for hostIn
         @JvmStatic fun platformOnly(): Exemption } }                         // context.path.reason == PLATFORM_ONLY; a null host or anchorSha256 never matches hostIn/anchorIn
+class CompiledExemption private constructor(…) : Exemption    // §4.3: the same questions in CEL, as a text an app loads
 // Exemptions.kt, @file:JvmName("Exemptions"): infix fun Exemption.and(other: Exemption): Exemption; infix fun Exemption.or(other: Exemption): Exemption   // Java: Exemptions.and(a, b). CEL's && and ||: short-circuiting but commutative; the side that decides the result wins whatever the other side did (true or broken = broken or true = exempt; false and broken = broken and false = not exempt), and its partner's throw is absorbed and not recorded; with no deciding side the first throw propagates and is recorded as not exempt plus the EXEMPTION engine error (when both throw, the left operand's); a fatal error (§5.5's catch rule) propagates at once; the outcome and findings never depend on operand order
 class ExemptionContext private constructor(…) { val rule: Rule; val chain: PresentedChain; val path: Finding.Path; val host: String? /* normalised */; val nowMillis: Long; val dataStates: Map<Dataset, Finding.DataState> }   // growable: new evidence lands as new nullable properties; internal builder
 @RevoktInternalApi class AnchorSnapshot private constructor(…) { val id: Long /* process-local counter, like generationEpoch; not stable across processes */; val sha256: ByteArray /* SHA-256 of the distinct anchor DERs as read (§5.3), sorted as unsigned bytes and concatenated, so neither the platform's order nor a duplicate changes it; stable */; val anchors: List<ByteArray> /* each anchor's getEncoded() (§5.3), in the platform's order, duplicates and anchors the parser rejects kept (the index drops them), an anchor whose getEncoded() throws left out; the PKIX fallback re-parses them */; val createdMillis: Long; val preloadGenerationId: String? /* null in M1; M2: the INTERMEDIATES generation the index holds; an INTERMEDIATES install republishes every live index, its anchors unchanged, and advances id (§7.4) */ }   // @RevoktInternalApi with PathBuilderFallback, its one consumer (§3)
@@ -710,7 +711,8 @@ certificate valid for N seconds has a `leaf.lifetimeSeconds` of N - 1.
   `hostIn(["a.example"])` and `dnsWithin(host.dns, "corp.example")` is `hostSuffixIn(["corp.example"])`. They differ in three ways (`HostNameTest`).
   No host never matches an exemption, and is any host for a condition: each is the strict side. Text that is no DNS name, an IP address too, is
   compared by the helpers as it was listed, where a condition knows that an address is no name and takes any other text for any host. And
-  the helpers normalise their entries, where a condition refuses a name that is not in the form of the first row.
+  the helpers normalise their entries, where a condition refuses a name that is not in the form of the first row. A compiled exemption (§4.3)
+  reads the host as a condition does, and takes the other side where it is unknown.
 - The name in `dnsWithin` has at most 250 characters. Below it 1,482 labels of one or two characters still fit, and below a shorter one at least
   56,354, so a text of 16 KiB cannot list all the names within a suffix, and no table has an answer for a name that cannot exist. A longer name is
   refused, by `parse` too: `==` says the same but for a few names.
@@ -1018,6 +1020,82 @@ platform store can lack it and reach an older, dated root that cross-signed it. 
 
 For the first two Mozilla's intermediates hold a certificate that leads to a root with no date, so with an `INTERMEDIATES` generation
 the re-walk lifts the hit, on Android when the platform verifies the first clean path found. Without one, a server that sends only the certificate of the dated root is rejected (§10 residual 23).
+
+### 4.3 Compiled exemptions
+
+A `CompiledExemption` is an `Exemption` (§4) that an app writes in CEL and holds as text, so it can load one as data. It asks what the four
+shipped helpers ask, and it runs where they do: for a fired `REJECT` rule that is exemptable, on the same `ExemptionContext`. What can be
+exempted does not change: `POLICY_UNCHECKED`, `REVOKED`, `DENYLIST` and `CRLSET`, for example, cannot be (`CompiledExemptionStageTest`).
+
+```kotlin
+// revokt-engine, commonMain
+class CompiledExemption private constructor(…) : Exemption { fun toJson(): String; companion object { @JvmStatic fun parse(json: String): CompiledExemption } }   // equals and hashCode by table; toString() shows the expression
+// revokt-cel
+object RevoktCel { @JvmStatic fun compileExemption(expression: String): CompiledExemption }
+```
+
+**The facts.** `facts` version 1 has these for an exemption, and none of a condition's others:
+
+| Fact | Type | Value | Helper |
+|---|---|---|---|
+| `host.dns`, in `dnsWithin(host.dns, "corp.example")` too | string | §4.1 "The host" | `hostIn`, `hostSuffixIn` |
+| `root.certSha256` | string | the SHA-256 of the DER of the root that the reported path ends at, in 64 lowercase hex digits | `anchorIn` |
+| `path.platformOnly` | bool | whether the path's reason is `PLATFORM_ONLY` | `platformOnly()` |
+
+**A doubt never lifts a rule.** An exemption accepts what a rule refused, so its strict side is the opposite of a condition's: with an
+unknown value it lifts the rule only if it would for every value the fact can have, and with two unknown facts only if it would for every
+combination (`CompiledExemptionTest`). A throw lifts nothing (§4).
+
+| Fact | Unknown |
+|---|---|
+| `host.dns` | where there is no host, or it is neither a DNS name nor an IP address |
+| `root.certSha256` | where `context.path.anchorSha256` is null, and where the path's last certificate is not known to be its root (§4.2 "A full test") |
+| `path.platformOnly` | never |
+
+- `anchorSha256` is null for a path that is empty or ends at a preload certificate, and wherever this spec hides it: on a path that is not
+  in date for `POLICY`, an L1, L2 or CT rule and the two rules of the dates, and for those two in the other cases §4.2 "Exemptions" names.
+- The last certificate must be known to be the root for every rule, not only for those of the dates. So an intermediate that a
+  `<domain-config>` trusts for one host cannot be exempted by `root.certSha256`, only by host. revokt works out whether it is known only
+  when a compiled exemption asks.
+- `NO_ISSUER` fires on an empty path, so an exemption of it that needs `root.certSha256` never lifts it.
+- `root.certSha256` names one certificate. A root renewed with the same key has another hash and is not exempt.
+
+**Beside the helpers.** Where the host is a DNS name and the last certificate is known to be the root, a compiled exemption answers as the
+helpers it is made of. Elsewhere there are two differences, and an expression without `!`, `!=` or `? :` lifts less in both
+(`CompiledExemptionTest`). `hostIn` and `hostSuffixIn` compare any text as it was listed, an IP address too, where a compiled exemption can
+name no address and takes any other text for an unknown host, so it does not match there. And `anchorIn` takes the path's last certificate as
+it is, for all but the rules of the dates.
+
+**It must name something.** `compileExemption` and `parse` refuse an exemption that lifts a rule for a host and a root that are both not
+listed in its table, for either value of `path.platformOnly`, and one that lifts nothing. The table is checked, so it does not matter how the
+expression is written. Refused are `true`, `path.platformOnly` alone, `!path.platformOnly`, `host.dns != "a.example"`,
+`root.certSha256 != "<hash>"`, `!dnsWithin(host.dns, "corp.example")`, and any of them after `||`. So where host and root are both unknown no
+compiled exemption lifts a rule.
+
+What it allows is the author's to judge:
+
+- **A wide suffix.** `dnsWithin(host.dns, "com")` names something, and lifts the rule for every host below `com`.
+- **One name alone.** `host.dns == "a.example"` lifts the rule for that host under any root, and `root.certSha256 == "<hash>"` for any host
+  under that root, which for a public CA's root is a large part of the web.
+- **`||` where `&&` is meant.** `root.certSha256 == "<hash>" || dnsWithin(host.dns, "corp.example")` lifts it for each of the two alone.
+- **A negation beside a name.** `host.dns == "a.example" && root.certSha256 != "<hash>"` lifts it for that host under every root but one.
+
+**The language** is that of §4.1 without `<`, `<=`, `>`, `>=`, numbers and `timestamp`, which no fact here takes. `RevoktCel.compileExemption`
+throws `IllegalArgumentException` where `compile` does, as far as a reason applies to these facts, and for an exemption that names nothing
+(`RevoktCelExemptionTest`).
+
+**The compiled form** is that of §4.1, with `exemptionFormat` for `conditionFormat` and `exempts` for `distrusts`, and the facts in the order
+of the table above. `<hash>` stands for 64 digits:
+
+```json
+{"exemptionFormat":1,"facts":1,"expression":"root.certSha256 == \"<hash>\" && dnsWithin(host.dns, \"corp.example\")","axes":{"host.dns":[["*.corp.example"]],"root.certSha256":[["<hash>"]]},"exempts":"8"}
+```
+
+`CompiledExemption.parse` reads exactly what `toJson()` writes and throws `IllegalArgumentException` for anything else: for what
+`DistrustCondition.parse` refuses, and for a space or an order that `toJson()` does not write. So a condition's text is no exemption, an
+exemption's is no condition, and a text that was cut short is neither. An edit by hand that leaves another table in the right form is not
+seen, since `expression` is not evaluated, so an app compares its text with its compiled expression in a test (`GuideConditionsTest`). A text a
+release wrote keeps its answers in later ones (`ExemptionGoldenTest`). The format is not promised before 1.0.
 
 ## 5. Trust manager [M1]
 
@@ -2256,7 +2334,7 @@ Certificates (**M5**, [merkle-tree-certificates.md](../design/merkle-tree-certif
 recognised on a path the platform verified, with `MTC_UNCHECKED` (step A, §5.1 "MTC path"), and later the walk verifies the link and a
 revocation answer comes from CRLite or from a list of revoked ranges (never a `RevocationEngine`, §3.2); distrusting keys by algorithm with a CEL condition and its compiler, `revokt-cel`
 ([policy.md](../design/policy.md)); per-anchor distrust dates (**M4**, §4.2; design: [distrust.md](../design/distrust.md)); CT (**M3**,
-[certificate-transparency.md](../design/certificate-transparency.md)); CEL conditions over more facts, and CEL exemptions
+[certificate-transparency.md](../design/certificate-transparency.md)); CEL conditions over more facts, and CEL exemptions (§4.3)
 ([condition-facts.md](../design/condition-facts.md)).
 
 ## 12. Approach 1 vs approach 2 for crema

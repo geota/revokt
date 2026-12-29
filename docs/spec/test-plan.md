@@ -1332,6 +1332,15 @@ tests; **live checks** are informational.
     certificate → the page's Kotlin throws; each server of the page's table → as its row says; the condition in the
     shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
     `GuideConditionsTest`, in `revokt-cel`: the CEL of each block compiles to the JSON beside it.
+  - **Compiled exemptions** (§4.3). `CompiledExemptionTest`: each expression equals its helper, for generated hosts and roots; the rows of the host table and a root that is
+    not known, where it lifts less; for generated tables, an unknown value lifts only where every value does; none lifts with both unknown; what names nothing → refused;
+    a condition's text, a text cut anywhere and any text `toJson()` does not write → refused. `CompiledExemptionFuzzTest`: over any text the same. `ExemptionGoldenTest`: the
+    JSON each release wrote. `RevoktCelExemptionTest`: the table equals direct CEL evaluation for generated expressions, and the refusals.
+  - `CompiledExemptionStageTest`: each exemptable rule lifted by root and by host, on a path of its own, and each other rule left; a throw; the cases that hide the root, beside `anchorIn`;
+    a platform path whose last certificate is not known to be the root, after a re-walk too → `anchorIn` lifts and the compiled exemption does not; the shadow policy; no signature checked unless one asks.
+    `CtExpiredPathTest`: the CT rules on a path out of date, by root → rejected, by host → lifted.
+  - `ExemptionGuideTest` [JDK trust manager], over `docs/guide/exemptions.md`: each JSON parses and names the CEL beside it; a private CA under `STRICT`, and a chain only the platform
+    completes → accepted for the company's hosts alone; watched first → nothing changes and the listener reports it.
   - `CtGuideExamplesTest` [TLS], over `docs/guide/certificate-transparency.md`: each Kotlin block equals the source the test runs, and no two share a name; each row of its table, under `DEFAULT`, the guide's policy and
     `STRICT` → these rules do as it says; a leaf revokt cannot read, one outside the profile with no path, and a clock that throws → accepted without `PARSE_FAILED` and `ENGINE_ERROR`, refused with them; the caller's
     example under `DEFAULT`, with no source and while the first list is pending → allowed without `MET`; each arm of the joined exemption → exempts alone.
@@ -1459,7 +1468,7 @@ re-hash included (`StoreJsonFuzzTest`, `GenerationFileFuzzTest`, `StoreVersionFu
 the path walker (below); [M2] CRX3 with its protobuf header (`Crx3FuzzTest`), the CRX zip and manifest
 (`CrlSetArchiveFuzzTest`), `crl-set` (`CrlSetFuzzTest`; `-max_len` `MAX_CRX_BYTES + 1` for the three), OneCRL records,
 the denylist JSON, preload DER; the distrust condition's key readers and compiled form (§4.1, `KeyAlgorithmFuzzTest`,
-`RsaBitsFuzzTest`, `HostNameFuzzTest`, `DistrustConditionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
+`RsaBitsFuzzTest`, `HostNameFuzzTest`, `DistrustConditionFuzzTest`) and the compiled exemption's (§4.3, `CompiledExemptionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
 (`CertDataFuzzTest`) and of its history file (`DistrustHistoryFuzzTest`); [M3] the strict SCT list and
 precertificate TBS (§5.6, `SctReaderFuzzTest`, `PrecertTbsFuzzTest`), and the CT log
 list's records (`CtLogRecordsFuzzTest`). **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;
