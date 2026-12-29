@@ -28,6 +28,8 @@ class GuideConditionsTest {
                 "root-from-a-day",
                 "short-rsa",
                 "long-lived",
+                "one-host",
+                "company-root",
             )
         assertEquals(names, examples.map { it[0] })
         for ((name, cel, json) in examples) assertEquals(json, RevoktCel.compile(cel).toJson(), name)

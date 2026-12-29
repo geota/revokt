@@ -45,7 +45,7 @@ class GuideExamplesTest : GuideFixtures() {
     fun `every block of the guide is a condition, its JSON or tested Kotlin`() {
         assertEquals(setOf("cel", "json", "kotlin"), Guide.blocks.map { it.language }.toSet())
         assertEquals(
-            p256 + "blocked-key" + "root-from-a-day" + "short-rsa" + "long-lived",
+            p256 + "blocked-key" + "root-from-a-day" + "short-rsa" + "long-lived" + "one-host" + "company-root",
             Guide.conditions.keys.toList(),
         )
         for ((name, c) in Guide.conditions) {
@@ -115,15 +115,16 @@ class GuideExamplesTest : GuideFixtures() {
         json: String,
         refused: List<List<X509Certificate>>,
         works: List<List<X509Certificate>>,
+        host: String? = null,
     ) = starting { policy = policy.newBuilder().distrustWhen(DistrustCondition.parse(json)).build() }.use { revokt ->
         for ((i, chain) in refused.withIndex()) {
             assertEquals(
                 setOf(Rule.POLICY),
-                assertIs<Verdict.Rejected>(revokt.evaluate(chain, null, platform), "$i").rules,
+                assertIs<Verdict.Rejected>(revokt.evaluate(chain, host, platform), "$host, $i").rules,
             )
         }
         for ((i, chain) in works.withIndex()) {
-            assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform), "$i")
+            assertIs<Verdict.Accepted>(revokt.evaluate(chain, host, platform), "$host, $i")
         }
     }
 
@@ -180,6 +181,29 @@ class GuideExamplesTest : GuideFixtures() {
                     clean,
                 ),
         )
+    }
+
+    @Test
+    fun `one host works under its own root only, and other hosts under any`() {
+        val json = blocking(privateRoot.certificate, "one-host")
+        // No host: any, so this one's too.
+        for (host in listOf("api.example.com", "API.Example.com.", null)) {
+            assertRefuses(json, refused = listOf(clean, p256Root), works = listOf(privateP256Ca), host = host)
+        }
+        for (host in listOf("www.example.com", "x.api.example.com", "192.0.2.1")) {
+            assertRefuses(json, refused = emptyList(), works = listOf(clean, p256Root, privateP256Ca), host = host)
+        }
+    }
+
+    @Test
+    fun `a company's root works for the company's hosts only, and other roots for any`() {
+        val json = blocking(privateRoot.certificate, "company-root")
+        for (host in listOf("corp.example", "a.b.corp.example")) {
+            assertRefuses(json, refused = emptyList(), works = listOf(clean, privateP256Ca), host = host)
+        }
+        for (host in listOf("www.example.com", "evilcorp.example", "192.0.2.1", null)) {
+            assertRefuses(json, refused = listOf(privateP256Ca), works = listOf(clean, p256Root), host = host)
+        }
     }
 
     @Test
