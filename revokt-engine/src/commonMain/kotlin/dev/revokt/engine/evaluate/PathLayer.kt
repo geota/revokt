@@ -51,7 +51,8 @@ internal class FoundPath(
  * [distrusted] are the certificates the policy's condition distrusts, ordered as [hits], and [conditionTested] is
  * whether the path reported was tested in full with it (spec §4.1 "On a path"): false without a condition, and until
  * such a test is done. [distrustTested] is the same for the distrust dates (§4.2), whose hits are [hits] of `DISTRUST`
- * after the others; where the test was not done [rules] has `DISTRUST_UNCHECKED`. [rootKnown] is false when
+ * after the others; where the test was not done [rules] has `DISTRUST_UNCHECKED`. [distrustCleared] is whether a clean path
+ * was confirmed and held against the dates in full. [rootKnown] is false when
  * the platform can be asked about the path reported and has not accepted it, or its root was not placed for the dates.
  */
 internal data class PathLayerResult(
@@ -62,6 +63,7 @@ internal data class PathLayerResult(
     val distrusted: List<Finding.DistrustedCertificate> = emptyList(),
     val conditionTested: Boolean = false,
     val distrustTested: Boolean = false,
+    val distrustCleared: Boolean = false,
     val rootKnown: Boolean = true,
 ) {
     companion object {
@@ -244,7 +246,8 @@ internal class PathTester(
         // §4.2 "Which path counts", 3: the rules of the path it replaces stay, beside those of its own hits.
         val reported = pastDateInstead() ?: chosen
         val fired = if (clean != null) emptySet() else listRules(chosen, inDate.isEmpty())
-        val distrustTested = (reported in aggregated && held(reported)) || inDate.any { paths[it].clean && held(it) }
+        val distrustCleared = inDate.any { paths[it].clean && held(it) }
+        val distrustTested = distrustCleared || (reported in aggregated && held(reported))
         val shown = paths[reported]
         return PathLayerResult(
             hits = pathHits(found) { it in shown.made } + pastDate(paths, shown.dates.passed),
@@ -256,6 +259,7 @@ internal class PathTester(
             distrusted = distrusted(paths, shown.condition),
             conditionTested = listOf(chosen, reported).all { it in aggregated && conditionTested(it) },
             distrustTested = distrustTested,
+            distrustCleared = distrustCleared,
             rootKnown = isConfirmed(reported) && !shown.dates.unread,
         )
     }
@@ -637,6 +641,7 @@ private class Questions(
     fun last() {
         if (question == null) return
         if (tester.result().reported == 0) first()
+        if (rules.dates == null) return
         for ((index, path) in others.entries.sortedBy { it.key }) {
             if (left > 0 && !tester.anyHeld && tester.datedInDate(index)) ask(index, path)
         }
@@ -744,8 +749,8 @@ private fun besideNotStrict(
 
 /**
  * [layered] with the status `NOT_DER` when the platform's own path, which step 4 [setAside] as not strict DER, ends at a
- * root past its date and no confirmed path answered the dates (spec §4.2 "Which path counts"); null otherwise. Any other path
- * is then the server's to add, one the platform refuses included.
+ * root past its date and no confirmed path is clean or past its own (spec §4.2 "Certificates that are not strict DER"); null
+ * otherwise. Any other path is then the server's to add, one the platform refuses or a list holds included.
  */
 private fun besideSetAside(
     layered: Layered,
@@ -754,10 +759,9 @@ private fun besideSetAside(
 ): Layered? {
     val before = layered.result
     if (rules.dates == null || setAside == null) return null
-    if (before.distrustTested || Rule.DISTRUST in before.rules) return null
-    val path = FoundPath(listOf(setAside.leaf, setAside.root), TerminalKind.ANCHOR) { setAside.placed }
+    if (before.distrustCleared || Rule.DISTRUST in before.rules) return null
     val tester = PathTester(PathRules(emptyMap(), dates = rules.dates))
-    tester.add(path)
+    tester.add(FoundPath(setAside.certs, TerminalKind.ANCHOR, placed = setAside.placed))
     if (!tester.datedInDate(0)) return null
     val hits = together(before.hits, tester.result().hits)
     return pathless(Layered(layered.decision, before.copy(hits = hits)), PathStatus.NOT_DER, setAside.clause)
@@ -809,6 +813,7 @@ private fun pathless(
         decision.scts,
         decision.findings,
         decision.parses,
+        rootError = decision.rootError,
     )
 
 /**
@@ -867,5 +872,6 @@ private fun rewalked(
         mtc = mtc,
         // The first path stays the platform's or the caller's when it is reported, and may lack its root as before.
         placed = path.placed,
+        rootError = decision.rootError,
     )
 }

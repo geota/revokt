@@ -50,9 +50,10 @@ import okio.ByteString.Companion.toByteString
  * fallback validated any other. After a re-walk a path aggregated must be in date too.
  * [confirms] asks the platform about [reportedPath] (spec §4.1 "On Android"), and is null when the platform or the
  * caller verified that path, or the platform names no path. [placed] says whether the last certificate of
- * [reportedPath] is the root it ends at ([placedAsRoot]), which a condition (§4.1) and the distrust dates (§4.2) ask: a path of the walker's
+ * [reportedPath] is the root it ends at ([NamedPath.placed]), which a condition (§4.1) and the distrust dates (§4.2) ask: a path of the walker's
  * or the fallback's always ends at an anchor of the index.
  * [setAside] is a path the platform named that was not used, since it is not strict DER, for the distrust dates.
+ * [rootError] is what the verifier threw when either was asked for its root, null until then ([NamedPath.error]).
  * [mtc]: [reportedPath] is an [mtcPath] that the platform or the caller verified, whose keys and serial are here though
  * step 7 does not ask CRLite.
  */
@@ -73,23 +74,18 @@ internal class PathDecision(
     val confirms: (() -> Boolean)? = null,
     val placed: () -> Boolean = { true },
     val setAside: SetAside? = null,
-)
+    val rootError: () -> Finding.VerifierError? = { null },
+) {
+    /** [findings], and [rootError] as it stands now, unless the walk met the same failure. */
+    fun allFindings(): List<Finding> = findings + listOfNotNull(rootError()?.takeIf { it !in findings })
+}
 
-/** A path step 4's platform verified that is not strict DER, by its failing [clause]: only its [leaf] and its [root] are held. */
+/** A path step 4's platform verified that is not strict DER, by its failing [clause]: its [certs] and [PathDecision.placed]. */
 internal class SetAside(
     val clause: DerClause,
-    val leaf: PathMatchCertificate,
-    root: () -> ParsedCertificate?,
-    placed: (ParsedCertificate?) -> Boolean,
-) {
-    private val last by lazy(LazyThreadSafetyMode.NONE, root)
-
-    /** The last certificate; null when it cannot be read. */
-    val root: PathMatchCertificate? by lazy(LazyThreadSafetyMode.NONE) { last?.let(MatchKeys::of) }
-
-    /** [PathDecision.placed] of it. */
-    val placed: Boolean by lazy(LazyThreadSafetyMode.NONE) { placed(last) }
-}
+    val certs: List<PathMatchCertificate?>,
+    val placed: () -> Boolean,
+)
 
 /**
  * The inputs of [decide] besides the chain and the anchor snapshot.
@@ -375,6 +371,9 @@ private class Decider(
     /** The step-4 path of [notDerPath], when that is the one. */
     private var setAside: SetAside? = null
 
+    /** The path step 4's platform named, used or set aside. */
+    private var named: NamedPath? = null
+
     /** The leaf's failing keyability clause, once step 3 found it outside the profile (B139): it is walked, never queried. */
     private var unkeyable: KeyabilityClause? = null
 
@@ -448,10 +447,10 @@ private class Decider(
         host: String,
         leaf: Cert,
     ): PathDecision? {
-        val path =
+        val ders =
             when (val first = platformCall(chain.bytes(0)) { paths.verified(host, null) }) {
                 is PlatformCall.Verified -> {
-                    first
+                    first.ders
                 }
 
                 PlatformCall.Unavailable -> {
@@ -460,30 +459,20 @@ private class Decider(
                 }
 
                 PlatformCall.Failed -> {
-                    platformCall(chain.bytes(0)) { paths.verified(null, null) } as? PlatformCall.Verified
-                        ?: return null
+                    val second = platformCall(chain.bytes(0)) { paths.verified(null, null) }
+                    (second as? PlatformCall.Verified)?.ders ?: return null
                 }
             }
-        val ders = path.ders
-        var last = parses[0]
-        val certs =
-            ders.mapIndexed { i, der ->
-                // The step-4 call checked the leaf's exact bytes, which step 3 parsed and checked.
-                if (i == 0) return@mapIndexed leaf
-                val parsed = CertificateParser.parse(der)
-                derViolation(parsed, der)?.let {
-                    notDerPath = it
-                    val root = { (CertificateParser.parse(ders.last()) as? CertificateParse.Parsed)?.certificate }
-                    setAside = SetAside(it, leaf, root) { last -> placedAsRoot(last, index, context.verifier) }
-                    return null
-                }
-                last = (parsed as? CertificateParse.Parsed)?.certificate
-                last?.let(MatchKeys::of)
-            }
-        val placed =
-            lazy(LazyThreadSafetyMode.NONE) {
-                placedAsRoot(last, index, context.verifier)
-            }
+        // The step-4 call checked the leaf's exact bytes, which step 3 parsed and checked.
+        val issuers = ders.drop(1).map(CertificateParser::parse)
+        val read = issuers.map { (it as? CertificateParse.Parsed)?.certificate }
+        val certs = listOf(leaf) + read.map { it?.let(MatchKeys::of) }
+        val path = NamedPath(listOf(parses[0]) + read, index, context.verifier).also { named = it }
+        issuers.withIndex().firstNotNullOfOrNull { (i, r) -> derViolation(r, ders[i + 1]) }?.let {
+            notDerPath = it
+            setAside = SetAside(it, certs) { path.placed }
+            return null
+        }
         val key = if (ders.size == 1) leaf.spkiHash else certs[1]?.spkiHash
         return result(
             Draft(PathStatus.FOUND).apply {
@@ -491,7 +480,7 @@ private class Decider(
                 pathsFound = 1
                 reportedPath = certs
                 mtc = mtcPath(certs)
-                this.placed = { placed.value }
+                placed = { path.placed }
                 // On a PLATFORM chain the re-walk is step 5's walk, over the presented certificates read only then.
                 rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, question, afterPreload = false)
             },
@@ -926,6 +915,7 @@ private class Decider(
             confirms = question?.takeIf { draft.ders.isNotEmpty() }?.let { { it.accepts(draft.ders) } },
             placed = draft.placed,
             setAside = setAside,
+            rootError = { named?.error },
         )
     }
 

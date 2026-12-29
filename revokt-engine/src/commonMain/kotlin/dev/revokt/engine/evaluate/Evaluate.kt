@@ -191,7 +191,7 @@ internal class Evaluated(
         val rule = verdictRule(rules.map { FiredRule(it, policy.outcome(it)) }, emptySet())
         val hits = if (own) emptyList() else a.layer.hits
         val ct = if (own) emptyList() else a.ct?.findings.orEmpty()
-        val findings = listOf(path) + decision.findings + answers + hits + ct + error
+        val findings = listOf(path) + decision.allFindings() + answers + hits + ct + error
         val epoch = a.input.snapshot.generationEpoch
         return if (rule != null) {
             Verdict.Rejected
@@ -528,7 +528,7 @@ private fun exempt(
  * `Rejected` exactly when there is one; `crlite` is the first `REVOKED` finding in `issuerSpkiSha256s` order, else the
  * one for the first key, else null.
  *
- * `findings` lists the path, the decision's findings, the `Crlite` findings in key order, the L1/L2 layer's `PathHit`s
+ * `findings` lists the path, the decision's findings with what asking for the root added ([PathDecision.rootError]), the `Crlite` findings in key order, the L1/L2 layer's `PathHit`s
  * in their order (onecrl.md §4 "Hits"), its `DistrustedCertificate`s in theirs (§4.1), the CT layer's (§5.7), the data states in `Dataset`
  * order, the engine errors (the engine's, the boundary's, the exemptions', each in the order they occurred) and one
  * `Exempted` per exempted rule, in `Rule.PRECEDENCE` order.
@@ -548,7 +548,7 @@ private fun verdict(
     val findings =
         buildList {
             add(path)
-            acc.decision?.let { addAll(it.findings) }
+            acc.decision?.let { addAll(it.allFindings()) }
             addAll(acc.crlite)
             addAll(acc.layer.hits)
             addAll(acc.layer.distrusted)

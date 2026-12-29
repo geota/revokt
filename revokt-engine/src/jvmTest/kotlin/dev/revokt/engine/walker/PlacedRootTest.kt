@@ -20,7 +20,7 @@ class PlacedRootTest {
     private var asked = 0
 
     private fun placed(
-        der: ByteArray,
+        vararg path: ByteArray,
         verify: () -> VerifyResult = { VerifyResult.INVALID },
     ): Boolean {
         asked = 0
@@ -35,8 +35,9 @@ class PlacedRootTest {
 
                 override fun unsupportedOids(): Set<String> = emptySet()
             }
-        val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed
-        return placedAsRoot(parsed?.certificate, index, verifier)
+        val certs = path.map { (CertificateParser.parse(it) as? CertificateParse.Parsed)?.certificate }
+        val named = NamedPath(certs, index, verifier)
+        return named.placed.also { assertEquals(it, named.placed, "worked out once") }
     }
 
     @Test
@@ -62,5 +63,23 @@ class PlacedRootTest {
         assertEquals(false, placed(cw.ca("I", root).der) { VerifyResult.VERIFIED })
         assertEquals(0, asked, "an issuer of another name is not verified")
         assertEquals(false, placed(ByteArray(3)) { VerifyResult.VERIFIED }, "unreadable")
+    }
+
+    @Test
+    fun `such a root ends a path only when every link of it verifies, once each at most`() {
+        val own = cw.root("This host's own")
+        val under = cw.ca("J", own)
+        val path = arrayOf(cw.leaf(under).der, under.der, own.der)
+        assertEquals(true, placed(*path) { VerifyResult.VERIFIED })
+        assertEquals(path.size, asked, "the root's own signature and two links")
+        for (bad in path.indices) {
+            for (answer in listOf(VerifyResult.INVALID, VerifyResult.UNSUPPORTED)) {
+                assertEquals(false, placed(*path) { if (asked == bad) answer else VerifyResult.VERIFIED }, "$bad $answer")
+                assertEquals(bad + 1, asked, "nothing is verified after a failure")
+            }
+        }
+        assertEquals(false, placed(path[0], ByteArray(3), path[2]) { VerifyResult.VERIFIED }, "one it cannot read")
+        assertEquals(true, placed(path[0], ByteArray(3), root.der), "an anchor ends any path the platform names")
+        assertEquals(0, asked)
     }
 }

@@ -3,26 +3,52 @@
 
 package dev.revokt.engine.walker
 
+import dev.revokt.Finding
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.verify.verifyClassified
 
 /**
- * Whether [certificate], the last certificate of a path that the platform or the caller named, is the root the path ends at (spec
- * §4.2): one of [index]'s anchors by name and key, or a certificate that its own key signed, as a root that only
- * this host's configuration trusts is. Any other may be an issuer whose own issuer was left out of the path, and that one
- * may be a dated root, or one a condition distrusts (§4.1), and so may one that could not be read, null here. A verifier that throws has verified nothing.
+ * A path that the platform or the caller named, leaf first: its [certs], null where one could not be read. [placed] is worked
+ * out when a condition (spec §4.1), the distrust dates (§4.2) or a compiled exemption (§4.3) first asks, and once.
  */
-internal fun placedAsRoot(
-    certificate: ParsedCertificate?,
-    index: CandidateIndex,
-    verifier: SignatureVerifier,
-): Boolean {
-    val cert = index.cert(certificate ?: return false)
-    if (index.holdsRoot(cert)) return true
-    if (!cert.selfIssued()) return false
-    return verifier.verifyClassified(cert.tbsSigAlg, cert.spki, cert.tbs, cert.sig).result == VerifyResult.VERIFIED
+internal class NamedPath(
+    private val certs: List<ParsedCertificate?>,
+    private val index: CandidateIndex,
+    private val verifier: SignatureVerifier,
+) {
+    /** What the verifier threw while [placed] was worked out; null before anybody asked. */
+    var error: Finding.VerifierError? = null
+        private set
+
+    /**
+     * Whether the last certificate is the root the path ends at (spec §4.2 "A full test"): one of [index]'s anchors by name
+     * and key, with nothing verified, or, as a root that only this host's configuration trusts is, a certificate that its
+     * own key signed at the end of a path whose every link verifies. A trust manager that returns the list the server sent
+     * has such links only as far as the server's chain goes. Any other last certificate may be an issuer whose own issuer
+     * was left out, and that one may be a dated root, or one a condition distrusts. It costs at most one verification for
+     * each certificate, and ends at the first that fails; a verifier that throws has verified nothing.
+     */
+    val placed: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+        val last = certs.last()?.let(index::cert)
+        last != null && (index.holdsRoot(last) || (last.selfIssued() && signed(last, last) && linked()))
+    }
+
+    private fun linked(): Boolean =
+        certs.map { it?.let(index::cert) }.zipWithNext().all { (child, issuer) ->
+            child != null && issuer != null && signed(child, issuer)
+        }
+
+    /** Whether [issuer]'s key signed [child]. */
+    private fun signed(
+        child: Cert,
+        issuer: Cert,
+    ): Boolean {
+        val classified = verifier.verifyClassified(child.tbsSigAlg, issuer.spki, child.tbs, child.sig)
+        classified.error?.let { error = Finding.VerifierError.of(child.tbsSigOid, it) }
+        return classified.result == VerifyResult.VERIFIED
+    }
 }
 
 /** Whether subject and issuer are one name, by their bytes or, as the walker chains names (spec §6), in canonical form. */
