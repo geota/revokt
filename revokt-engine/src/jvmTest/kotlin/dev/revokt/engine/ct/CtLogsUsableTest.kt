@@ -5,6 +5,8 @@ package dev.revokt.engine.ct
 
 import dev.revokt.Dataset
 import dev.revokt.Freshness
+import dev.revokt.RevoktPolicy
+import dev.revokt.engine.evaluate.dataStates
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import kotlin.test.Test
@@ -19,12 +21,15 @@ internal class CtLogsUsableTest {
     private val polled = 1_800_000_000_000
     private val limit = 70L * 24 * 60 * 60 * 1_000
 
-    private fun generation(ctLogs: CtLogList?): DatasetGeneration =
+    private fun generation(
+        ctLogs: CtLogList?,
+        polledAt: Long = polled,
+    ): DatasetGeneration =
         DatasetGeneration(
             generationId = "1",
             freshness = Freshness.LAST_VERIFIED_POLL,
             fromSeed = false,
-            sourceTimestampMillis = polled,
+            sourceTimestampMillis = polledAt,
             seedFormat = null,
             pending = false,
             staleGateOpen = true,
@@ -47,6 +52,22 @@ internal class CtLogsUsableTest {
     fun `fixture (ct4) a clock behind the last verified poll gives age 0`() {
         assertSame(list, snapshot.usableCtLogs(polled - 1))
         assertSame(list, snapshot.usableCtLogs(Long.MIN_VALUE))
+    }
+
+    @Test
+    fun `fixture (ct4) an age past what a Long holds is no young one`() {
+        for ((polledAt, now, usable) in listOf(
+            Triple(Long.MIN_VALUE, polled, false),
+            Triple(Long.MIN_VALUE, Long.MAX_VALUE, false),
+            Triple(-1L, Long.MAX_VALUE, false),
+            Triple(Long.MAX_VALUE, Long.MIN_VALUE, true),
+            Triple(Long.MIN_VALUE, Long.MIN_VALUE, true),
+        )) {
+            val held = GenerationSnapshot(1, mapOf(Dataset.CT_LOGS to generation(list, polledAt)))
+            assertEquals(usable, held.usableCtLogs(now) != null, "$polledAt $now")
+            val age = dataStates(held, RevoktPolicy.DEFAULT.form, now).getValue(Dataset.CT_LOGS).ageMillis
+            assertEquals(usable, age == 0L, "$polledAt $now: $age")
+        }
     }
 
     @Test

@@ -2979,7 +2979,6 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     failure names the licence.
   - Predicate version 2 replaces version 1 before any denylist was released.
   - The dates alone are no revocation source, so `NO_REVOCATION_SOURCE` still warns.
-<<<<<<< HEAD
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **embedded SCTs are ignored when the parse skipped bytes of the leaf's TBS (B220).** The design does
   not name this case. A log or a CA may have read the skipped bytes otherwise, so what was signed is not known, and guessing could only make an SCT
   fail or pass by accident. Firefox refuses such a certificate; certificate-transparency-go drops some of the bytes and refuses others. An SCT
@@ -2994,10 +2993,6 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **certificate-transparency-go is the independent reader (B224).** The Go producer oracle already pins v1.3.2, so an `sct` mode there adds
   no dependency. Its answers are recorded, as the producer's are, so `check` needs no Go. A new replay input with an SCT list needs a new recording. The
   vector for an SCT from the TLS extension is its test data (Apache-2.0), since no committed handshake holds one.
-
-||||||| parent of fdd0d1af (feat(engine): sync and hold Mozilla's Certificate Transparency log list)
-
-=======
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **the design's four open points take its recommended answers (B210).** docs/design/certificate-transparency.md §13:
   the three CT rules reject in `STRICT` from their first release; an old or missing list rejects there too; the list is not in the seed; `CT`
   can be exempted. The log list's part builds only the third: `CT_LOGS` has no seed. The other three bind the part that adds the rules.
@@ -3011,5 +3006,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   logs with `admissible` or `crlite_enrolled` false are dropped, so no reader can forget the test. An SCT from one reads as from an unknown log.
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **the store segment is `ct-logs` (B214).** Segments were the enum name in lower case; `_` now
   becomes `-`, as in the collection's name. No older dataset's name has a `_`, so no stored path moves.
-
->>>>>>> fdd0d1af (feat(engine): sync and hold Mozilla's Certificate Transparency log list)
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **a handshake never waits for the log list (B215).** Core §5.1 said the wait is for
+  the *required* datasets, but the code waits for every one, and the first sync's OneCRL and intermediates are worth it: the preload can answer
+  `NO_ISSUER`. So only `CT_LOGS` is left out, and §5.1 now says what the code does.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **a list with no poll time ages from the load at the latest (B216).** B169 falls back
+  to the signed `<ts>`, which may be ahead of the clock and would stretch the 70 days. The bound is for `CT_LOGS` alone.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **two findings of the review are left as they are (B217).** Mozilla's signature over
+  another list at the same `<ts>` reads as unchanged, for every dataset, and only the signer can cause it. A P-256 key off the curve, or odd
+  parameters of an unsupported key, load, and such a log can verify nothing.

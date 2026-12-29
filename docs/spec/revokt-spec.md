@@ -1395,7 +1395,7 @@ only; refresh is disabled. **Fetches run no revokt trust manager** (§4 `HttpFet
 `checkClientTrusted` and `getAcceptedIssuers` delegate to the platform unchanged.
 
 **Readiness.** One internal future per `Revokt`, `dataReady`, is completed normally once the generation snapshot that
-leaves no required dataset `pending` (§8 "Data rules are per dataset") is published, never before, so a handshake it
+leaves no dataset but [M3] `CT_LOGS` `pending` (§8 "Data rules are per dataset") is published, never before, so a handshake it
 wakes reads that snapshot at flow step 2; by the loader at `dataDeadline` (the flip to `STARTED` plus `awaitData`, on the
 monotonic `TimeSource`, without `orTimeout`, which is API 31+) if it is still pending, and by `close()`; it is never
 completed exceptionally (`ReadinessTest`). Waiting overloads wait on it only under `needsData` (flow step 0), each for

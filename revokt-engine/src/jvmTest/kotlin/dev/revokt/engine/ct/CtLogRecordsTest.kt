@@ -95,6 +95,16 @@ internal class CtLogRecordsTest {
     }
 
     @Test
+    fun `fixture (ct2) a record with no string id refuses the changeset, a tombstone's too`() {
+        for (id in listOf(null, "null", "7")) {
+            val fields = members(key) + ("deleted" to "true") + listOfNotNull(id?.let { "id" to it })
+            val record = fields.entries.joinToString(",", "{", "}") { (k, v) -> "\"$k\":$v" }
+            rejected("id", record)
+            rejected("id", json("b", members(spki())), record)
+        }
+    }
+
+    @Test
     fun `fixture (ct2) no record refuses the changeset`() {
         rejected("no records")
     }

@@ -91,8 +91,7 @@ internal class GenerationSnapshot(
     fun usableCtLogs(nowMillis: Long): CtLogList? {
         val generation = datasets[Dataset.CT_LOGS] ?: return null
         val polled = generation.sourceTimestampMillis ?: return null
-        val usable = nowMillis < polled || nowMillis - polled < CtLogList.UNUSABLE_AT_MILLIS
-        return generation.ctLogs.takeIf { usable }
+        return generation.ctLogs.takeIf { ageMillis(polled, nowMillis) < CtLogList.UNUSABLE_AT_MILLIS }
     }
 
     /**
@@ -160,4 +159,14 @@ internal data class DatasetGeneration(
     /** The generation's signed `<ts>` (spec §7.1), never a `LAST_VERIFIED_POLL` dataset's poll time. */
     val signedTimestamp: Long?
         get() = if (freshness == Freshness.LAST_VERIFIED_POLL) signedTimestampMillis else sourceTimestampMillis
+}
+
+/** How long before [nowMillis] [sinceMillis] is: 0 when it is ahead, `Long.MAX_VALUE` when a `Long` does not hold it. */
+internal fun ageMillis(
+    sinceMillis: Long,
+    nowMillis: Long,
+): Long {
+    if (nowMillis <= sinceMillis) return 0
+    val age = nowMillis - sinceMillis
+    return if (age < 0) Long.MAX_VALUE else age
 }

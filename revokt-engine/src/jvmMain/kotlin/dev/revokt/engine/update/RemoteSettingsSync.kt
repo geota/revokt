@@ -91,12 +91,14 @@ internal class RemoteSettingsSync(
      * `UNCHANGED` otherwise, with the last response's status; `dataset` names the dataset they come from, null for
      * `INSTALLED`, `UNCHANGED` and a whole-sync `SKIPPED`. Each dataset's `CAP_NEAR_LIMIT` warnings follow the poll's.
      * A dataset whose store read is unresolved is re-read first, over [seedRead], the seed read this sync's re-reads
-     * share.
+     * share. [beforeCtLogs] runs once every dataset but `CT_LOGS` has ended, before the list is fetched: no handshake
+     * waits for it (spec §5.1 "Readiness"). It does not throw.
      */
     fun syncOnce(
         nowMillis: Long,
+        beforeCtLogs: () -> Unit = {},
         seedRead: () -> SeedRead? = { null },
-    ): SyncRun = SyncPass(nowMillis, seedRead).run()
+    ): SyncRun = SyncPass(nowMillis, beforeCtLogs, seedRead).run()
 
     /**
      * The start task's store step for every dataset but `CRLITE`, whose chain is the runtime's: each one's [DatasetSync.recover]
@@ -167,11 +169,17 @@ internal class RemoteSettingsSync(
 
     private inner class SyncPass(
         private val now: Long,
+        private val beforeCtLogs: () -> Unit,
         /** The seed read a dataset's re-read shares with the runtime's `CRLITE` re-read this sync (B172), when one runs. */
         private val seedRead: () -> SeedRead?,
     ) {
         private var storeFailures = 0
         private val warnings = ArrayList<RevoktWarning>()
+
+        /** Runs [beforeCtLogs] when [d], about to be synced, is the log list. */
+        private fun beginning(d: DatasetSync) {
+            if (d.dataset == Dataset.CT_LOGS) beforeCtLogs()
+        }
 
         /**
          * The sync. A throw that escapes a step here (the poll, a listing's read, a logger's fatal error) ends every
@@ -195,6 +203,7 @@ internal class RemoteSettingsSync(
                 val shared = SourceSync(ChangesetVerifier(client, verifier, now))
                 for (d in datasets) {
                     val updater = loaded[d] ?: continue
+                    beginning(d)
                     val expected =
                         when (val polled = checkNotNull(listing)) {
                             is ClientResult.Ok -> d.client.expected(polled)

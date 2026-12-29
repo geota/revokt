@@ -256,11 +256,12 @@ internal object Generations {
         seedFormat: Int? = null,
         channel: CrliteChannel? = CrliteChannel.COMPAT,
         dataset: Dataset = Dataset.CRLITE,
+        freshness: Freshness = Freshness.RECORD_LAST_MODIFIED,
     ): GenerationFile =
         GenerationFile(
             dataset = dataset,
             channel = channel,
-            freshness = Freshness.RECORD_LAST_MODIFIED,
+            freshness = freshness,
             seedFormat = seedFormat,
             signature = signature.toByteString(),
             signerLeafSha256 = ByteArray(32) { 7 }.toByteString(),

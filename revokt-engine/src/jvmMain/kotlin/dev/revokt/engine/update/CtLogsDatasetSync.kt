@@ -13,6 +13,7 @@ import dev.revokt.engine.ct.CtLogRecords
 import dev.revokt.engine.fetch.ChangesetVerification
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.json.JsonObject
+import dev.revokt.engine.seed.SeedRead
 import dev.revokt.engine.store.GenerationFile
 import dev.revokt.engine.store.StorageBackend
 import dev.revokt.engine.store.StoreLayout
@@ -43,13 +44,30 @@ internal class CtLogsDatasetSync(
 
     override val freshness: Freshness get() = Freshness.LAST_VERIFIED_POLL
 
+    /** The clock at this dataset's last store step or sync: what a generation read by it is loaded at. */
+    private var loadedAtMillis = Long.MIN_VALUE
+
+    /** A signed `<ts>` ahead of the clock would keep the list usable past 70 days, so the load's time bounds it. */
+    override val latestFallbackMillis: Long get() = loadedAtMillis
+
+    override fun recover(
+        nowMillis: Long,
+        read: SeedRead?,
+    ): Int {
+        loadedAtMillis = nowMillis
+        return super.recover(nowMillis, read)
+    }
+
     override fun ctLogs(stored: StoredGeneration): CtLogList? = logs(stored.file.records)
 
     override fun attempt(
         now: Long,
         loaded: LoadedUpdater,
         shared: SourceSync,
-    ): Attempt = CtLogsAttempt(now, loaded, shared)
+    ): Attempt {
+        loadedAtMillis = now
+        return CtLogsAttempt(now, loaded, shared)
+    }
 
     private inner class CtLogsAttempt(
         now: Long,

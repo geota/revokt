@@ -178,7 +178,7 @@ internal abstract class DatasetSync(
      * The start task's store step for a dataset other than `CRLITE` ([DatasetChain.recover]), with [read] the seed read
      * the logical load shares; its store failures.
      */
-    fun recover(
+    open fun recover(
         nowMillis: Long,
         read: SeedRead? = null,
     ): Int = chain.recover(nowMillis, read)
@@ -245,6 +245,7 @@ internal abstract class DatasetSync(
             preload,
             fetchingSource = true,
             ctLogs = ctLogs,
+            latestFallbackMillis = latestFallbackMillis,
         )
     }
 
@@ -260,6 +261,12 @@ internal abstract class DatasetSync(
      * 4), the handler's callback; null for any other dataset. An `INTERMEDIATES` generation without one does not load.
      */
     protected open fun preload(stored: StoredGeneration): PreloadSet? = null
+
+    /**
+     * The latest time a `LAST_VERIFIED_POLL` generation without a poll time of its own ages from: its signed `<ts>`,
+     * which may be ahead of the clock, is no later than this. No bound by default (B169).
+     */
+    protected open val latestFallbackMillis: Long get() = Long.MAX_VALUE
 
     /**
      * A `CT_LOGS` generation's list over [stored] (ct-logs.md), the handler's callback; null for any other dataset. A
@@ -909,7 +916,8 @@ internal class StoreReadThrew(
  * id, its signed `<ts>`, and for a `LAST_VERIFIED_POLL` file the time of its last verified poll as its age
  * (`datasetVerifiedPollAtMillis` of [updater], only for the pointer's `live`, and only while the source [sourceId]'s
  * `lastVerifiedLastModified` is its signed `<ts>` and that source's `lastVerifiedAtMillis` is the poll time; else the
- * signed `<ts>`, B169; with no fetching source, [sourceId] null, always the signed `<ts>`), with [evidence],
+ * signed `<ts>`, B169, or [latestFallbackMillis] when that is earlier; with no fetching source, [sourceId] null, always
+ * the signed `<ts>`), with [evidence],
  * [preload] and [ctLogs]. A seed's part is published `fromSeed`, with its stored `seedFormat`, and its §8 `STALE` gate
  * open with no [fetchingSource], else once `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`.
  */
@@ -923,6 +931,7 @@ internal fun recordsGeneration(
     preload: PreloadSet?,
     fetchingSource: Boolean,
     ctLogs: CtLogList? = null,
+    latestFallbackMillis: Long = Long.MAX_VALUE,
 ): DatasetGeneration {
     val file = stored.file
     val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
@@ -937,7 +946,7 @@ internal fun recordsGeneration(
         updater?.datasetVerifiedPollAtMillis?.takeIf {
             live && entry?.lastVerifiedLastModified == file.lastModified && entry.lastVerifiedAtMillis == it
         }
-    val age = if (polled) polledAt ?: file.lastModified else file.lastModified
+    val age = if (polled) polledAt ?: minOf(file.lastModified, latestFallbackMillis) else file.lastModified
     return DatasetGeneration(
         generationId = stored.generationId,
         freshness = file.freshness,

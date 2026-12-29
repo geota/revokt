@@ -55,9 +55,10 @@ class CtLogRecordsFuzzTest {
                     it["admissible"] == JsonBoolean.TRUE && it["crlite_enrolled"] == JsonBoolean.TRUE
                 }
             check(records.isNotEmpty() && list.logs.size == counting) { "${list.logs.size} logs of $counting" }
+            val keys = records.mapTo(HashSet()) { (it["key"] as JsonString).value }
             for ((id, log) in list.logs) {
                 check(log.spki.sha256() == id) { "a log under another id" }
-                check(records.any { (it["key"] as JsonString).value == b64(log.spki.toByteArray()) }) { "a new key" }
+                check(b64(log.spki.toByteArray()) in keys) { "a new key" }
                 if (log.p256) checkP256(log.spki.toByteArray())
             }
         }

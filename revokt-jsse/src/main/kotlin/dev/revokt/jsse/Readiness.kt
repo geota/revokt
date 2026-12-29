@@ -24,7 +24,7 @@ import kotlin.time.TimeSource
  * instance's monotonic time source, with `awaitData` [awaitDataMillis]; its waits count on [counters].
  *
  * - `dataReady`, which flow step 0 waits on: completed normally, in `STARTED`, by the first publish after a generation
- *   snapshot that leaves no dataset `pending` was published ([published]; never before, so a handshake it
+ *   snapshot that leaves no dataset but `CT_LOGS` `pending` was published ([published]; never before, so a handshake it
  *   wakes reads that snapshot), by the loader at `dataDeadline` ([flipped]), and by `close()` ([closed]); never
  *   exceptionally, and never handed to a caller.
  * - [ready], behind `readyFuture()`: completed once the published state is first `ready`, or exceptionally with
@@ -65,7 +65,7 @@ internal class Readiness(
 
     /**
      * At each publish: `dataReady` completed once [dataSettled] (in `STARTED`, the published snapshot leaves no dataset
-     * `pending`, whatever the policy, so a later policy whose `needsData` is true still finds it incomplete while data is
+     * but `CT_LOGS` `pending`, whatever the policy, so a later policy whose `needsData` is true still finds it incomplete while data is
      * pending), and [ready] once the published state is [isReady].
      */
     fun published(

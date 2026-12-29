@@ -366,15 +366,20 @@ tests; **live checks** are informational.
   installed, `ct-logs` requested last and stored as its generation file alone under `ct-logs/all/`; a later `_since`
   changeset adds, changes and removes logs (`CtLogsSyncTest`); **(ct2)** a record with a field missing or mistyped
   (`tiled` alone may be absent), a `logID` that is not the hash of its `key`, a `logID` twice, no record, or a `key` that
-  is cut, has bytes after it, is no strict DER, or names P-256 in any form but the 91-byte one → refused; a P-384, an
+  is cut, has bytes after it, is no strict DER, or names P-256 in any form but the 91-byte one, or a record with no
+  string `id` → refused; a P-384, an
   ML-DSA and an unnamed algorithm's key → loaded, not checkable; a log with `admissible` or `crlite_enrolled` false →
   not in the list (`CtLogRecordsTest`); **(ct3)** a refused changeset, or a `cert-revocations` or `onecrl` changeset
   served for `ct-logs` → `FAILED` with `SCHEMA_REJECTED` for `CT_LOGS` alone, the live list, watermark and cursor
   unchanged and the source's other datasets installed; a changeset older than the watermark → `ROLLBACK_REFUSED`; a
-  source that does not list the collection → `CHANGESET_MALFORMED` for `CT_LOGS` alone; a stored generation that breaks a
+  source that does not list the collection → `CHANGESET_MALFORMED` for `CT_LOGS` alone; a tombstone with no string `id`
+  in a whole collection → `SCHEMA_REJECTED`; CRLite is polled again after the list alone fails when it is after OneCRL
+  alone fails, at 15, 45 and 105 min; a stored generation that breaks a
   rule → does not load (`CtLogsSyncTest`); **(ct4)** a list 1 ms under 70 days old → usable, at exactly 70 days → not, a
   clock behind the poll → age 0 (`CtLogsUsableTest`); a verified `UNCHANGED` restarts the age, a poll that fails for the
-  list alone does not, and a restart keeps it (`CtLogsSyncTest`).
+  list alone does not, and a restart keeps it; with no poll time, a signed `<ts>` ahead of the clock → aged from the load
+  (`CtLogsSyncTest`); the list's fetch held, on a new store and on one from before it → a handshake does not wait
+  (`CtLogsReadinessTest`).
 - **Verifier**: OID harvest; key-OID gaps; PSS: each of the three encodings (SHA-256, SHA-384, SHA-512) →
   `VERIFIED` for a real signature and `INVALID` with one bit flipped, under the JDK and under Conscrypt 2.7.0 and 2.8.0
   (`JcaPssProvidersTest`), where `id-RSASSA-PSS` is not in `unsupportedOids()`, and where a salt-20 and an MGF1-on-SHA-1

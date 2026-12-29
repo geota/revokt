@@ -499,7 +499,8 @@ public class CrliteRuntime internal constructor(
      * `sync()` calls that joined it (spec §4 `sync`), and a fatal error for the binding to rethrow once it has
      * rescheduled and delivered the result ([StartTaskEnd]). [afterStoreStep] runs once the store step has installed or
      * served what it could, before the first sync: the binding publishes `RevoktState` there, so `ready` does not wait
-     * for the network; a throw from it is logged. The first sync is gated (spec §5.1 "The due-time gate"): when
+     * for the network, and again in the first sync before the CT log list is fetched, which no handshake waits for
+     * ([CrliteRuntime.awaitsData]); a throw from it is logged. The first sync is gated (spec §5.1 "The due-time gate"): when
      * [skipUntilMillis] would skip it, [skipFirst] decides, the binding answering false when an explicit `sync()` has
      * joined it, which lifts the gate; a skip runs no sync and the loader syncs next at `s + POLL_INTERVAL` plus the
      * jitter.
@@ -567,7 +568,7 @@ public class CrliteRuntime internal constructor(
                     skipped = true
                     next = skipUntil
                 } else if (!cancelledByClose) {
-                    val step = syncStep(now)
+                    val step = syncStep(now) { logger.guarded("the first sync's publish threw", afterStoreStep) }
                     first = step.result
                     next = step.nextAtMillis
                     fatal = step.fatal
@@ -637,7 +638,7 @@ public class CrliteRuntime internal constructor(
      *    runs only once it resolves, and otherwise fetches nothing, writes nothing, ends `FAILED` with `STORE_FAILED`
      *    and is retried after the failure backoff of its consecutive re-reads ([PollSchedule.unresolvedRetryAtMillis]:
      *    15 min, doubled up to 6 h).
-     * 3. [RemoteSettingsSync.syncOnce]; its result is logged: `INSTALLED` at `INFO`, each warning at `WARN`; `FAILED` is logged
+     * 3. [RemoteSettingsSync.syncOnce], with [beforeCtLogs]; its result is logged: `INSTALLED` at `INFO`, each warning at `WARN`; `FAILED` is logged
      *    by the sync.
      * 4. The seed's `STALE` gate (§8): once `updater.json` records an attempt since the seed's install, the seed
      *    generation is published again with the gate open and `generationEpoch++`.
@@ -646,15 +647,26 @@ public class CrliteRuntime internal constructor(
      * before the throw, else `FAILED` with `INTERNAL_ERROR` and the throwable as its cause. The result, and the
      * `updater.json` the sync wrote, are kept for [state].
      */
-    public fun syncStep(nowMillis: Long): SyncStep =
+    public fun syncStep(
+        nowMillis: Long,
+        beforeCtLogs: () -> Unit = {},
+    ): SyncStep =
         // The Remote Settings step or the seed re-check, then the CRLSet source's, merged in that order (B168).
-        withCrlSet(crlSetSync, updater != null || loader != null, ::syncsCancelled, { runSyncStep(nowMillis) }) {
+        withCrlSet(
+            crlSetSync,
+            updater != null || loader != null,
+            ::syncsCancelled,
+            { runSyncStep(nowMillis, beforeCtLogs) },
+        ) {
             crlSetStep(it, nowMillis, random, logger, counters)
         }.also { lastSync = it.result }
 
     /** [syncStep]'s body without the CRLSet source; [syncStep] keeps its result for `RevoktState.lastSync`. */
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable.
-    private fun runSyncStep(nowMillis: Long): SyncStep {
+    private fun runSyncStep(
+        nowMillis: Long,
+        beforeCtLogs: () -> Unit,
+    ): SyncStep {
         val sync =
             updater ?: return loader?.let { seedSync(it, nowMillis) }
                 ?: SyncStep(stepResult(SyncOutcome.UNCHANGED, null, nowMillis, null, sourceId), null, null)
@@ -668,7 +680,7 @@ public class CrliteRuntime internal constructor(
                     return SyncStep(held, it, null)
                 }
             }
-            val run = sync.syncOnce(nowMillis) { read.value }
+            val run = sync.syncOnce(nowMillis, beforeCtLogs) { read.value }
             result = run.result
             run.updater?.let { updaterRecord = it }
             gate.noteSuccess(nowMillis, run.updater)
@@ -1046,15 +1058,7 @@ public class CrliteRuntime internal constructor(
      * task's last step, and `close()`'s once the loader has stopped, so a start task that never ran leaves nothing
      * pending (spec §5.1 `close()`). Nothing pending publishes nothing.
      */
-    public fun clearPending() {
-        val current = snapshot.snapshot
-        val waiting = current.datasets.filterValues { it.pending }
-        if (waiting.isEmpty()) return
-        val cleared = waiting.mapValues { (_, g) -> g.copy(pending = false) }
-        snapshot.publish(
-            GenerationSnapshot(current.generationEpoch + 1, current.datasets + cleared),
-        )
-    }
+    public fun clearPending(): Unit = snapshot.clearPending()
 
     /**
      * The S diagnostics of spec §4 on `RevoktState.diagnostics`, in §4's order, each under the published policy, so a
@@ -1119,14 +1123,6 @@ public class CrliteRuntime internal constructor(
             .diagnostics(if (started) configuration + diagnostics(form) else emptyList())
             .build()
     }
-
-    /**
-     * Whether the published generation snapshot leaves any dataset `pending` (spec §5.1 "Readiness", §8), whatever the
-     * policy: while it does, the binding's internal readiness future stays incomplete.
-     */
-    public fun anyPending(): Boolean =
-        snapshot.snapshot.datasets.values
-            .any { it.pending }
 
     /** The published snapshot's `generationEpoch`, which every publish advances (spec §8 "Resumed sessions"). */
     public fun generationEpoch(): Long = snapshot.snapshot.generationEpoch

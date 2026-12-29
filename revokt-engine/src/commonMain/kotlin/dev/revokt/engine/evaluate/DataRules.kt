@@ -8,6 +8,7 @@ import dev.revokt.Finding
 import dev.revokt.Rule
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.ageMillis
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.policy.StalenessTable
 
@@ -81,7 +82,7 @@ internal fun dataStates(
             val generation = if (dataset == Dataset.INTERMEDIATES) intermediates else snapshot.datasets[dataset]
             if (!required && generation == null) continue
             val timestamp = generation?.sourceTimestampMillis
-            val age = if (timestamp == null || nowMillis == null) null else (nowMillis - timestamp).coerceAtLeast(0)
+            val age = if (timestamp == null || nowMillis == null) null else ageMillis(timestamp, nowMillis)
             val staleness = policy.staleness(dataset)
             val facts = DatasetFacts(dataset, generation, required, age, staleness)
             put(

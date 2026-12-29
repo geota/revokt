@@ -55,6 +55,10 @@ internal class CtLogsSyncTest : MultiDatasetFixture() {
     private val empty = DatasetGeneration(null, null, false, null, null, false, false)
 
     init {
+        initial()
+    }
+
+    private fun initial() {
         snapshot.publish(
             GenerationSnapshot(
                 0,
@@ -323,29 +327,105 @@ internal class CtLogsSyncTest : MultiDatasetFixture() {
         assertEquals("$ts", served.generationId)
         assertEquals(ts + hour, served.sourceTimestampMillis)
         assertEquals(list().logs.keys, assertNotNull(served.ctLogs).logs.keys)
-        // A lost updater.json ages it from its signed <ts>, never younger.
+        // A lost updater.json ages it from its signed <ts>.
         storage.delete("ct-logs/all/updater.json")
         assertEquals(ts, restart(ts + 2 * day).sourceTimestampMillis)
     }
 
     @Test
+    fun `fixture (ct4) with no poll time a signed time ahead of the clock counts from the load`() {
+        val now = ts - day
+        sync(now = now).assert(SyncOutcome.INSTALLED)
+        assertEquals(now, served().sourceTimestampMillis)
+        assertEquals(now, restart(now + hour).sourceTimestampMillis, "the poll's own time")
+        storage.delete("ct-logs/all/updater.json")
+        val served = restart(now + hour)
+        assertEquals(listOf(now + hour, ts), listOf(served.sourceTimestampMillis, served.signedTimestampMillis))
+        assertEquals(ts, restart(ts + hour).sourceTimestampMillis, "never later than the signed time either")
+    }
+
+    @Test
     fun `fixture (ct3) a stored generation that breaks a rule does not load`() {
-        val bad =
-            listOf(
-                CtLogFixtures.json("a", CtLogFixtures.members(keyA) - "key", ts),
-                log("a", keyA, change = mapOf("logID" to "\"AA==\"")),
-            )
-        for (record in bad) {
+        fun stored(record: String): DatasetGeneration {
             val file =
                 Generations.sync(
                     listOf(json(record)),
                     channel = null,
                     dataset = Dataset.CT_LOGS,
+                    freshness = Freshness.LAST_VERIFIED_POLL,
                 )
-            val name = layout.putGeneration(GenerationFileJson.write(file))
-            layout.point(Pointer(name, null))
-            assertNull(restart(ts + day).generationId, record)
+            layout.point(Pointer(layout.putGeneration(GenerationFileJson.write(file)), null))
+            return restart(ts + day)
         }
+        assertEquals(1, assertNotNull(stored(log("a", keyA)).ctLogs).logs.size, "the valid counterpart loads")
+        val bad =
+            listOf(
+                CtLogFixtures.json("a", CtLogFixtures.members(keyA) - "key", ts),
+                log("a", keyA, change = mapOf("logID" to "\"AA==\"")),
+            )
+        for (record in bad) assertNull(stored(record).generationId, record)
+    }
+
+    @Test
+    fun `fixture (ct3) a tombstone with no string id in a whole collection is SCHEMA_REJECTED`() {
+        // Left out of the signed payload (§7.1), it stops the merge: the collection verifies and reaches the schema.
+        sync().assert(SyncOutcome.INSTALLED)
+        val before = state()
+        val later = ts + hour
+        val fields = CtLogFixtures.members(keyB) + ("deleted" to "true") + ("last_modified" to "$later")
+        val tombstone = fields.entries.joinToString(",", "{", "}") { (k, v) -> "\"$k\":$v" }
+        ctLogs.ts = later
+        ctLogs.records = listOf(log("a", keyA), tombstone)
+        val run = sync(now = ts + 2 * hour)
+        assertEquals(
+            listOf(SyncOutcome.FAILED, SyncFailure.SCHEMA_REJECTED, Dataset.CT_LOGS, emptySet<Dataset>()),
+            run.result.summary(),
+        )
+        assertEquals(before, state())
+    }
+
+    /**
+     * The minutes after the first sync at which CRLite's changeset is requested, over one sync a minute for two hours,
+     * while [failing] makes one dataset fail; the source counts as failing from the third failure.
+     */
+    private fun crlitePolls(
+        dataset: Dataset,
+        failing: () -> Unit,
+    ): List<Int> {
+        storage.names().forEach(storage::delete)
+        initial()
+        failing()
+        val t0 = ts + hour
+        val polls = ArrayList<Int>()
+        for (minute in 0..120) {
+            val now = t0 + minute * 60_000L
+            val server = serving()
+            val run = sync(server, now)
+            if (server.fetcher.requests.any { "/cert-revocations/" in it.url }) {
+                polls += minute
+                assertEquals(listOf(SyncOutcome.FAILED, dataset), listOf(run.result.outcome, run.result.dataset))
+            }
+            val sourceFails = UpdaterTransitions.signedSourceFailing(record(store), source.sourceId, now, day)
+            assertEquals(polls.size >= 3, sourceFails, "$dataset at $minute min")
+        }
+        assertEquals("$ts", generation(Dataset.CRLITE).generationId?.substringBefore('/'))
+        return polls
+    }
+
+    @Test
+    fun `fixture (ct3) CRLite is polled again after the list alone fails when it is after OneCRL alone fails`() {
+        val good = ctLogs.records
+        val list =
+            crlitePolls(Dataset.CT_LOGS) {
+                ctLogs.records = listOf(CtLogFixtures.json("a", CtLogFixtures.members(keyA) - "operator", ts))
+            }
+        val oneCrlAlone =
+            crlitePolls(Dataset.ONECRL) {
+                ctLogs.records = good
+                oneCrl.records = listOf("""{"id":"o1","last_modified":$ts,"reject":true}""")
+            }
+        assertEquals(listOf(0, 15, 45, 105), list)
+        assertEquals(oneCrlAlone, list)
     }
 
     @Test

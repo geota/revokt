@@ -15,7 +15,7 @@ import okio.ByteString.Companion.decodeHex
 
 /**
  * The `ct-logs` collection's records (ct-logs.md "Records"), read whole or not at all: one record that breaks a rule, a
- * `logID` that appears twice, or no record rejects the set (`SCHEMA_REJECTED`). Fields read: `key`, `logID`, `operator`,
+ * `logID` that appears twice, or no record rejects the set (`SCHEMA_REJECTED`). Fields read: `id`, `key`, `logID`, `operator`,
  * `admissible`, `crlite_enrolled` and `tiled`, of which only `tiled` may be absent (`false`: Mozilla's schema does not
  * require it).
  */
@@ -53,6 +53,8 @@ internal object CtLogRecords {
         val logs = LinkedHashMap<ByteString, CtLog>()
         for ((i, record) in records.withIndex()) {
             try {
+                // As in OneCRL: only a record left out of the signed payload, a tombstone, can have none (§7.1).
+                string(record, "id")
                 val spki = base64(record, "key")
                 val id = base64(record, "logID")
                 val p256 = p256(spki)
