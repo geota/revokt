@@ -162,6 +162,9 @@ public object RevoktCel {
      * The answer for a key that is not RSA must not depend on `cert.rsaBits`: write `cert.key == "RSA" &&` before the
      * comparison.
      *
+     * On a shared (coalesced) HTTP/2 connection the host is the one of the first
+     * handshake, so a request to a second host is not asked about (spec §5.1 "HTTP/2 coalescing").
+     *
      * @throws IllegalArgumentException for an expression over 4 KiB, one that does not parse or type-check to bool, one
      * that uses anything else or is over 250 levels deep, a literal that is not in the form of the fact beside it, a
      * condition whose answer for a key that is not RSA depends on `cert.rsaBits`, one over 16,384 combinations, a

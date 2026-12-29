@@ -20,6 +20,9 @@ import kotlin.jvm.JvmStatic
  * path's first certificate, whether the platform ships the path's root and the hash of that root's key, and the DNS name
  * that the TLS stack or the caller gives for the handshake.
  *
+ * On a shared (coalesced) HTTP/2 connection the host is the one of the first
+ * handshake, so a request to a second host is not asked about (spec §5.1 "HTTP/2 coalescing").
+ *
  * A condition is written in CEL and compiled by `RevoktCel.compile` of the `revokt-cel` artifact, which an app needs in
  * its tests only: the app holds the text [toJson] wrote and reads it with [parse]. Two conditions are equal when their
  * tables are, whatever their expressions. Immutable.
