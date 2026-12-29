@@ -384,7 +384,7 @@ form (B171).
 evidence rules (§4; `RevoktPolicyTest`). With no path there is no anchor, so `anchorIn` never matches. When
 `Verdict.path` is not in date ("In date") it is not the platform's, so an exemption of an L1 or L2 rule sees it without its
 anchor and `anchorIn` does not match either: a server could otherwise present an expired certificate the exempt anchor
-issued beside a chain to another anchor. `Verdict.path` itself keeps the anchor, and other rules' exemptions see it, but for those of `POLICY` and the dates (core §4.1, §4.2) and [M3] of the CT rules (core §5.7). `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
+issued beside a chain to another anchor. `Verdict.path` itself keeps the anchor, and other rules' exemptions see it, but for those of `POLICY` and the dates (core §4.1, §4.2) and [M3] of the CT rules (core §5.7). For a compiled exemption the root of such a path is unknown for every rule (core §4.3). `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
 (`NSSCertDBTrustDomain.cpp:481-533`). Chrome and webpki apply their denylists to every path whatever the anchor
 (`cert_verify_proc_builtin.cc:685-697`; webpki `src/end_entity.rs:119`).
 

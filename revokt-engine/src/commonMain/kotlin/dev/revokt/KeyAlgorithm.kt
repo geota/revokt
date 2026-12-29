@@ -8,7 +8,7 @@ package dev.revokt
  * names. Read from the key itself, never from a signature algorithm. Growable.
  */
 public enum class KeyAlgorithm {
-    /** An RSA key, one restricted to RSASSA-PSS included. */
+    /** An RSA key, one restricted to RSASSA-PSS and one under another identifier that the JDK reads as RSA included. */
     RSA,
 
     /** An EC key on P-256 (secp256r1), named by its OID. */

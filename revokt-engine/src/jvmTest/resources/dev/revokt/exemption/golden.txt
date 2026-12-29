@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 revokt contributors
+# SPDX-License-Identifier: Apache-2.0
+# ExemptionGoldenTest: an exemption's JSON, then x for each case it lifts a rule in. A release adds blocks and changes none.
+
+# 0.4: facts 1
+{"exemptionFormat":1,"facts":1,"expression":"root.certSha256 == \"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" && dnsWithin(host.dns, \"corp.example\")","axes":{"host.dns":[["*.corp.example"]],"root.certSha256":[["0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"]]},"exempts":"8"}
+company-host-and-root x
+company-host-other-root -
+company-host-unplaced-root -
+company-host-platform-only -
+other-host-company-root -
+other-host-platform-only -
+address-company-root -
+no-host-company-root -
+named-host-no-root -
+
+{"exemptionFormat":1,"facts":1,"expression":"path.platformOnly && dnsWithin(host.dns, \"corp.example\")","axes":{"host.dns":[["*.corp.example"]],"path.platformOnly":[false,true]},"exempts":"4"}
+company-host-and-root -
+company-host-other-root -
+company-host-unplaced-root -
+company-host-platform-only x
+other-host-company-root -
+other-host-platform-only -
+address-company-root -
+no-host-company-root -
+named-host-no-root -
+
+{"exemptionFormat":1,"facts":1,"expression":"host.dns in [\"legacy.example\"]","axes":{"host.dns":[["legacy.example"]]},"exempts":"8"}
+company-host-and-root -
+company-host-other-root -
+company-host-unplaced-root -
+company-host-platform-only -
+other-host-company-root -
+other-host-platform-only -
+address-company-root -
+no-host-company-root -
+named-host-no-root x
+
+{"exemptionFormat":1,"facts":1,"expression":"root.certSha256 == \"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\"","axes":{"root.certSha256":[["0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"]]},"exempts":"8"}
+company-host-and-root x
+company-host-other-root -
+company-host-unplaced-root -
+company-host-platform-only -
+other-host-company-root x
+other-host-platform-only -
+address-company-root x
+no-host-company-root x
+named-host-no-root -
+
+{"exemptionFormat":1,"facts":1,"expression":"root.certSha256 == \"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\" && !dnsWithin(host.dns, \"corp.example\")","axes":{"host.dns":[["*.corp.example"]],"root.certSha256":[["0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"]]},"exempts":"2"}
+company-host-and-root -
+company-host-other-root -
+company-host-unplaced-root -
+company-host-platform-only -
+other-host-company-root x
+other-host-platform-only -
+address-company-root x
+no-host-company-root -
+named-host-no-root -

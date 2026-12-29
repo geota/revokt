@@ -1,0 +1,1 @@
+{"exemptionFormat":1,"facts":1,"expression":"root.certSha256 == \"0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a\"","axes":{"root.certSha256":[["0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"]]},"exempts":"8"}

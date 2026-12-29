@@ -14,7 +14,7 @@ there; until then a note may be stale, and the spec wins.
 | [content-addressed-store.md](content-addressed-store.md) | 0.3 | #229: content-addressed blobs, one generation file and the pointer (a design, not moved spec text) |
 | [evaluation.md](evaluation.md) | before the rest | choosing a path, incomplete tests, anchor origin, the shadow: shared by the notes below (a design) |
 | [policy.md](policy.md) | CEL, after M5 step A | #84: distrusting keys with a CEL condition (a design) |
-| [condition-facts.md](condition-facts.md) | More CEL, before 1.0 | #81, #84: key hashes, RSA length, dates and the host in conditions; exemptions in CEL (a design) |
+| [condition-facts.md](condition-facts.md) | More CEL, before 1.0 | #81, #84: key hashes, RSA length, dates and the host in conditions; exemptions in CEL (built) |
 | [distrust.md](distrust.md) | M4 | distrust dates per anchor, and telling a public anchor from a private one (a design) |
 | [merkle-tree-certificates.md](merkle-tree-certificates.md) | M5 | Merkle Tree Certificates as X.509 (a design) |
 | [certificate-transparency.md](certificate-transparency.md) | M3 | the CT policy over Mozilla's log list (built) |

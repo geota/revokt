@@ -11,11 +11,14 @@ import dev.cel.common.CelValidationException
 import dev.cel.common.ast.CelConstant
 import dev.cel.common.ast.CelExpr
 import dev.cel.common.ast.CelExpr.ExprKind.Kind
+import dev.cel.common.types.CelType
 import dev.cel.common.types.SimpleType
+import dev.cel.compiler.CelCompiler
 import dev.cel.compiler.CelCompilerFactory
 import dev.cel.runtime.CelEvaluationException
 import dev.cel.runtime.CelFunctionBinding
 import dev.cel.runtime.CelRuntimeFactory
+import dev.revokt.CompiledExemption
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
 import dev.revokt.RevoktInternalApi
@@ -27,9 +30,9 @@ import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 
 /**
- * The compiler of distrust conditions (spec §4.1): CEL in, the table a [DistrustCondition] holds out. Run it where a
- * condition is written, such as a unit test that compares the app's JSON with its expression; the app itself needs only
- * [DistrustCondition.parse].
+ * The compiler of distrust conditions (spec §4.1) and of exemptions (§4.3): CEL in, the table a [DistrustCondition] or a
+ * [CompiledExemption] holds out. Run it where one is written, such as a unit test that compares the app's JSON with its
+ * expression; the app itself needs only their `parse`.
  */
 public object RevoktCel {
     private const val MAX_BYTES = 4 * 1024
@@ -43,12 +46,13 @@ public object RevoktCel {
     private const val LIFETIME_SECONDS = "leaf.lifetimeSeconds"
     private const val ROOT_SPKI_SHA256 = "root.spkiSha256"
     private const val HOST_DNS = "host.dns"
-    private val STRINGS = setOf(KEY, SPKI_SHA256, ROOT_SPKI_SHA256, HOST_DNS)
+    private const val ROOT_CERT_SHA256 = "root.certSha256"
+    private const val PLATFORM_ONLY = "path.platformOnly"
+    private val STRINGS = setOf(KEY, SPKI_SHA256, ROOT_SPKI_SHA256, HOST_DNS, ROOT_CERT_SHA256)
     private val NUMBERS = setOf(RSA_BITS, LIFETIME_SECONDS)
 
     /** The facts that are compared with literals only. */
     private val COMPARED = STRINGS + NUMBERS + NOT_BEFORE
-    private val FACTS = COMPARED + IS_ISSUER + IS_SYSTEM
 
     private const val IN = "@in"
     private const val TIMESTAMP = "timestamp"
@@ -71,12 +75,20 @@ public object RevoktCel {
     private val TIME_FORMAT =
         DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss'Z'").withResolverStyle(ResolverStyle.STRICT)
 
+    /** What is compiled, as messages name it, with the types of its [facts]. */
+    private class Language(
+        val noun: String,
+        val facts: Map<String, CelType>,
+    ) {
+        val compiler = compiler(facts)
+    }
+
     /**
      * The parser changes an expression's meaning nowhere before [requireLanguage] reads its tree: no macro is set, so
      * each reads as a call; repeated unary operators stay, where by default `--` disappears; and a quoted name is an
      * error. What it still rewrites is spelling: string escapes, parentheses, comments and the grouping of `&&` and `||`.
      */
-    private val COMPILER =
+    private fun compiler(facts: Map<String, CelType>): CelCompiler =
         CelCompilerFactory
             .standardCelCompilerBuilder()
             .setOptions(
@@ -85,15 +97,7 @@ public object RevoktCel {
                     .retainRepeatedUnaryOperators(true)
                     .enableQuotedIdentifierSyntax(false)
                     .build(),
-            ).addVar(KEY, SimpleType.STRING)
-            .addVar(SPKI_SHA256, SimpleType.STRING)
-            .addVar(IS_ISSUER, SimpleType.BOOL)
-            .addVar(IS_SYSTEM, SimpleType.BOOL)
-            .addVar(RSA_BITS, SimpleType.INT)
-            .addVar(NOT_BEFORE, SimpleType.TIMESTAMP)
-            .addVar(LIFETIME_SECONDS, SimpleType.INT)
-            .addVar(ROOT_SPKI_SHA256, SimpleType.STRING)
-            .addVar(HOST_DNS, SimpleType.STRING)
+            ).apply { facts.forEach { (name, type) -> addVar(name, type) } }
             .addFunctionDeclarations(
                 CelFunctionDecl.newFunctionDeclaration(
                     DNS_WITHIN,
@@ -106,6 +110,32 @@ public object RevoktCel {
                 ),
             ).setResultType(SimpleType.BOOL)
             .build()
+
+    private val CONDITION =
+        Language(
+            "a condition",
+            linkedMapOf(
+                KEY to SimpleType.STRING,
+                SPKI_SHA256 to SimpleType.STRING,
+                RSA_BITS to SimpleType.INT,
+                LIFETIME_SECONDS to SimpleType.INT,
+                NOT_BEFORE to SimpleType.TIMESTAMP,
+                ROOT_SPKI_SHA256 to SimpleType.STRING,
+                HOST_DNS to SimpleType.STRING,
+                IS_ISSUER to SimpleType.BOOL,
+                IS_SYSTEM to SimpleType.BOOL,
+            ),
+        )
+
+    private val EXEMPTION =
+        Language(
+            "an exemption",
+            linkedMapOf(
+                HOST_DNS to SimpleType.STRING,
+                ROOT_CERT_SHA256 to SimpleType.STRING,
+                PLATFORM_ONLY to SimpleType.BOOL,
+            ),
+        )
 
     /** The host of a group is a name, or the text of a suffix that the table lists, which is within what its names are within. */
     private val RUNTIME =
@@ -130,7 +160,10 @@ public object RevoktCel {
      * literals and `timestamp("2026-12-31T23:59:59Z")`. `dnsWithin(host.dns, "example.com")` is true for `example.com` and
      * every name below it, and takes at most 250 characters. All but the two bools can only be compared with a literal, or looked up in a list of literals.
      * The answer for a key that is not RSA must not depend on `cert.rsaBits`: write `cert.key == "RSA" &&` before the
-     * comparison.
+     * comparison. A `//` comment ends at a line feed and at nothing else.
+     *
+     * On a shared (coalesced) HTTP/2 connection the host is the one of the first
+     * handshake, so a request to a second host is not asked about (spec §5.1 "HTTP/2 coalescing").
      *
      * @throws IllegalArgumentException for an expression over 4 KiB, one that does not parse or type-check to bool, one
      * that uses anything else or is over 250 levels deep, a literal that is not in the form of the fact beside it, a
@@ -140,19 +173,48 @@ public object RevoktCel {
      */
     @JvmStatic
     @OptIn(RevoktInternalApi::class)
-    public fun compile(expression: String): DistrustCondition {
+    public fun compile(expression: String): DistrustCondition =
+        compile(CONDITION, expression) { literals, answer ->
+            DistrustCondition.compiled(expression, literals) { values ->
+                answer(values + (NOT_BEFORE to Instant.ofEpochSecond(values.getValue(NOT_BEFORE) as Long)))
+            }
+        }
+
+    /**
+     * Compiles [expression], which is true where a rule that fired is to be lifted. It can use `host.dns` and
+     * `dnsWithin(host.dns, "corp.example")`, as in [compile], `root.certSha256` (the SHA-256 of the root's certificate, as 64
+     * lowercase hex digits; never lift a rule by another root, with `!=` or `!`, since a copy of a root has another hash) and `path.platformOnly` (whether only the platform could complete the path), with `&&`, `||`, `!`, `==`,
+     * `!=`, `in`, `? :`, parentheses, and list, string and bool literals. The two strings can only be compared with a literal,
+     * or looked up in a list of literals. It must name a host or a root: `path.platformOnly && dnsWithin(host.dns, "corp.example")` does, and
+     * `path.platformOnly` alone does not.
+     *
+     * @throws IllegalArgumentException for an expression over 4 KiB, one that does not parse or type-check to bool, one
+     * that uses anything else or is over 250 levels deep, a literal that is not in the form of the fact beside it, an
+     * exemption over 16,384 combinations, one that lifts nothing or lifts a rule for a host and a root that are both not
+     * named, and one whose [CompiledExemption.toJson] would be over 16 KiB.
+     */
+    @JvmStatic
+    @OptIn(RevoktInternalApi::class)
+    public fun compileExemption(expression: String): CompiledExemption =
+        compile(EXEMPTION, expression) { literals, answer ->
+            CompiledExemption.compiled(expression, literals, answer)
+        }
+
+    /** What [table] makes of the literals of [expression], by the fact beside them, and its answers for the facts' values. */
+    private fun <T> compile(
+        language: Language,
+        expression: String,
+        table: (Map<String, Set<Any>>, (Map<String, Any>) -> Boolean) -> T,
+    ): T {
         // A UTF-16 unit is at least one byte, so a longer text is refused before it is encoded.
         require(expression.length <= MAX_BYTES && expression.encodeToByteArray().size <= MAX_BYTES) {
             "the expression is over 4 KiB"
         }
         val literals = HashMap<String, MutableSet<Any>>()
-        val ast = check(expression, literals)
+        val ast = check(language, expression, literals)
         try {
             val program = RUNTIME.createProgram(ast)
-            return DistrustCondition.compiled(expression, literals) { values ->
-                val notBefore = Instant.ofEpochSecond(values.getValue(NOT_BEFORE) as Long)
-                program.eval(values + (NOT_BEFORE to notBefore)) as Boolean
-            }
+            return table(literals) { values -> program.eval(values) as Boolean }
         } catch (e: CelEvaluationException) {
             // No test reaches this, and no expression should: every operator of the language has a value for all
             // operands that type-check, and each evaluation is given every fact. It guards against a CEL release
@@ -163,14 +225,15 @@ public object RevoktCel {
 
     /** The checked tree of [expression], whose literals go into [found] by the fact beside them, a bool fact with none. */
     private fun check(
+        language: Language,
         expression: String,
         found: MutableMap<String, MutableSet<Any>>,
     ): CelAbstractSyntaxTree {
         try {
-            val parsed = COMPILER.parse(expression).ast
-            val nodes = requireLanguage(parsed.expr, found)
-            val checked = COMPILER.check(parsed).ast
-            requireUniformLists(checked, nodes)
+            val parsed = language.compiler.parse(expression).ast
+            val nodes = requireLanguage(language, parsed.expr, found)
+            val checked = language.compiler.check(parsed).ast
+            requireUniformLists(language, checked, nodes)
             return checked
         } catch (e: CelValidationException) {
             throw IllegalArgumentException("the expression does not compile: ${e.message}", e)
@@ -183,6 +246,7 @@ public object RevoktCel {
      * not count repeated unary operators.
      */
     private fun requireLanguage(
+        language: Language,
         root: CelExpr,
         found: MutableMap<String, MutableSet<Any>>,
     ): List<CelExpr> {
@@ -193,7 +257,7 @@ public object RevoktCel {
             requireDepth(++depth)
             level =
                 level.flatMap { expr ->
-                    val compared = literals(expr)
+                    val compared = literals(language, expr)
                     if (compared != null) {
                         val (fact, values) = compared
                         // The operands, read here and not as nodes of their own, count as levels too.
@@ -206,8 +270,8 @@ public object RevoktCel {
                         }
                         emptyList()
                     } else {
-                        val used = foreign(expr)
-                        require(used == null) { "a condition cannot use $used" }
+                        val used = foreign(language, expr)
+                        require(used == null) { "${language.noun} cannot use $used" }
                         nodes += expr
                         factOf(expr)?.let { found.getOrPut(it) { HashSet() } }
                         operands(expr)
@@ -225,13 +289,21 @@ public object RevoktCel {
      * The fact that [expr] compares with literals, looks up in a list of them or, for the host, asks [DNS_WITHIN] about,
      * and those literals; null for any other. Refuses an order of anything but a number or a time.
      */
-    private fun literals(expr: CelExpr): Pair<String, List<CelExpr>>? {
+    private fun literals(
+        language: Language,
+        expr: CelExpr,
+    ): Pair<String, List<CelExpr>>? {
         val call = expr.takeIf { it.kind == Kind.CALL }?.call()
         val args = call?.args().orEmpty()
-        val fact = args.firstNotNullOfOrNull { arg -> factOf(arg)?.takeIf { it in COMPARED } }
+        val fact = args.firstNotNullOfOrNull { arg -> factOf(arg)?.takeIf { it in COMPARED && it in language.facts } }
         val ordered = call?.function() in ORDER
         require(!ordered || (fact != null && fact !in STRINGS)) {
-            "a condition can use <, <=, > and >= only between ${NUMBERS + NOT_BEFORE} and a literal"
+            val ordering = (NUMBERS + NOT_BEFORE).filter { it in language.facts }
+            if (ordering.isEmpty()) {
+                "${language.noun} cannot use <, <=, > or >="
+            } else {
+                "${language.noun} can use <, <=, > and >= only between $ordering and a literal"
+            }
         }
         val values =
             when (call?.function()) {
@@ -326,7 +398,10 @@ public object RevoktCel {
         }
 
     /** What [expr] itself uses that the language does not have, or null; its [operands] are nodes of their own. */
-    private fun foreign(expr: CelExpr): String? =
+    private fun foreign(
+        language: Language,
+        expr: CelExpr,
+    ): String? =
         when (expr.kind) {
             Kind.CONSTANT -> {
                 "a ${expr.constant().kind} literal that is not compared with a fact"
@@ -334,7 +409,7 @@ public object RevoktCel {
             }
 
             Kind.SELECT -> {
-                foreignSelection(expr)
+                foreignSelection(language, expr)
             }
 
             Kind.IDENT -> {
@@ -358,10 +433,13 @@ public object RevoktCel {
             }
         }
 
-    private fun foreignSelection(expr: CelExpr): String? =
+    private fun foreignSelection(
+        language: Language,
+        expr: CelExpr,
+    ): String? =
         when (val name = factOf(expr)) {
             null -> "a selection from an expression"
-            !in FACTS -> "$name, which is not one of $FACTS"
+            !in language.facts -> "$name, which is not one of ${language.facts.keys}"
             in COMPARED -> "$name but directly beside a literal, or in a list of them"
             else -> null
         }
@@ -376,12 +454,13 @@ public object RevoktCel {
 
     /** CEL gives a list of mixed types the element type dyn, which any comparison type-checks against. */
     private fun requireUniformLists(
+        language: Language,
         checked: CelAbstractSyntaxTree,
         nodes: List<CelExpr>,
     ) {
         for (list in nodes.filter { it.kind == Kind.LIST }) {
             val types = operands(list).map { checked.getTypeOrThrow(it.id()) }.toSet()
-            require(types.size <= 1) { "a condition cannot use a list of mixed types" }
+            require(types.size <= 1) { "${language.noun} cannot use a list of mixed types" }
         }
     }
 }

@@ -95,6 +95,9 @@ flowchart LR
 | **Chrome's CRLSets** | certificates and keys that Chrome blocks | opt-in: `crlSet(…)` |
 | **Your own conditions** | a kind of key you no longer trust, P-256 for example, or one CA's key | opt-in: [the guide](docs/guide/distrusting-keys.md) |
 
+Your company's own servers can be let through a strict policy with an exemption:
+[the guide](docs/guide/exemptions.md).
+
 A Merkle Tree Certificate directly under its CA is recognised on a path the platform verified, but nobody publishes revocation data
 for those that revokt could use yet. That alone (`MTC_UNCHECKED`) is allowed in `DEFAULT` and rejected in `STRICT`.
 
@@ -357,7 +360,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ✅ | Certificate Transparency policy | M3 |
 | ✅ | Distrusting a kind of key, such as P-256, or one CA by the hash of its key, with a CEL condition; the app needs no CEL library | CEL |
 | ✅ | Conditions on the root's key, the RSA length, the start and lifetime of the server's certificate, and the host | more CEL |
-| 🚧 | Exemptions in CEL | more CEL |
+| ✅ | Exemptions in CEL, which an app loads as text | more CEL |
 | ✅ | Per-anchor distrust dates | M4 |
 | 🚧 | Merkle Tree Certificates: recognised (step A); their revocation is not checked yet | M5 |
 
@@ -376,7 +379,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | `revokt-android`, `revokt-android-work` | Android | Platform trust, storage, lifecycle and WorkManager sync | 0.3 |
 | `revokt-testing` | JVM | `FakeRevokt`, fixtures and the chain generator | 0.3 |
 | `revokt-bc` | JVM | Optional: a BouncyCastle `SignatureVerifier` for ML-DSA, SLH-DSA, the composite OIDs and the brainpool curves | 0.3 |
-| `revokt-cel` | JVM | Optional, for an app's tests: compiles a CEL expression to a `DistrustCondition` | 0.4 |
+| `revokt-cel` | JVM | Optional, for an app's tests: compiles a CEL expression to a `DistrustCondition` or a `CompiledExemption` | 0.4 |
 
 ## Platform support
 
@@ -435,6 +438,7 @@ reads committed results. [`docs/dev/local.md`](docs/dev/local.md) covers the loc
   [`docs/design/`](docs/design) holds non-normative notes for later milestones, and
   [`docs/decisions/`](docs/decisions) the decision log and the divergences from the reference implementations.
 - [Distrusting a kind of key, or one CA](docs/guide/distrusting-keys.md): a guide for app developers, with examples to paste.
+- [Letting your company's servers through](docs/guide/exemptions.md): exemptions from a strict policy, written as text.
 - [Requiring Certificate Transparency](docs/guide/certificate-transparency.md): what is checked, and how to turn it on step by step.
 - [`ROADMAP.md`](ROADMAP.md): the milestones in plain language, with progress.
 - [`docs/adr/`](docs/adr): the architecture decisions behind the spec and the process.

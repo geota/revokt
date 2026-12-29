@@ -865,5 +865,7 @@ private fun rewalked(
         decision.unpathed,
         inDate = path.inDate && tester.anyInDate(),
         mtc = mtc,
+        // The first path stays the platform's or the caller's when it is reported, and may lack its root as before.
+        placed = path.placed,
     )
 }

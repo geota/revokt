@@ -3,6 +3,7 @@
 package dev.revokt.consumer.android;
 
 import android.app.Application;
+import dev.revokt.CompiledExemption;
 import dev.revokt.DistrustCondition;
 import dev.revokt.SeedSource;
 import dev.revokt.android.AndroidHttpFetcher;
@@ -38,6 +39,13 @@ public final class ConsumerApplication extends Application implements Revokt.Pro
                     + "\"expression\":\"cert.isIssuer && !(cert.key in [\\\"RSA\\\", \\\"EC_P384\\\", \\\"ML_DSA\\\"])\","
                     + "\"axes\":{\"cert.key\":[[\"RSA\",\"EC_P384\",\"ML_DSA\"]],\"cert.isIssuer\":[false,true]},"
                     + "\"distrusts\":\"1\"}";
+
+    /** An exemption as an app holds it (spec §4.3), from the same test. */
+    static final String EXEMPTION_JSON =
+            "{\"exemptionFormat\":1,\"facts\":1,"
+                    + "\"expression\":\"path.platformOnly && dnsWithin(host.dns, \\\"corp.example\\\")\","
+                    + "\"axes\":{\"host.dns\":[[\"*.corp.example\"]],\"path.platformOnly\":[false,true]},"
+                    + "\"exempts\":\"4\"}";
 
     private Revokt revokt;
 
@@ -76,8 +84,9 @@ public final class ConsumerApplication extends Application implements Revokt.Pro
         new KtorHttpFetcher(ktor);
         RevoktKtorOkHttp.revokt(new HttpClientConfig<OkHttpConfig>(), revokt, null);
 
-        // revokt-engine reads a compiled condition with no CEL in the app.
+        // revokt-engine reads a compiled condition and a compiled exemption with no CEL in the app.
         DistrustCondition.parse(CONDITION_JSON);
+        CompiledExemption.parse(EXEMPTION_JSON);
     }
 
     @Override

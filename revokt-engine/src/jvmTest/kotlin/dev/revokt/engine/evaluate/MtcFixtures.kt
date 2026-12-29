@@ -39,7 +39,7 @@ internal val MTC_CA: ByteArray = TestDer.extension(MTC_CA_EXTENSION, TestDer.seq
 internal val IN_DATE: ByteArray = validity("250101000000Z", "350101000000Z")
 internal val OUT_OF_DATE: ByteArray = validity("250101000000Z", "270101000000Z")
 
-private fun validity(
+internal fun validity(
     from: String,
     to: String,
 ): ByteArray = TestDer.seq(TestDer.tlv(0x17, from.encodeToByteArray()), TestDer.tlv(0x17, to.encodeToByteArray()))

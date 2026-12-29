@@ -1170,8 +1170,8 @@ tests; **live checks** are informational.
     every Android artifact (`revokt-jsse`, `revokt-android`, `revokt-android-work`, `revokt-okhttp`, `revokt-ktor-core`,
     `revokt-ktor-android`, `revokt-ktor-okhttp`) passes `checkAarMetadata`, dexes each one (`verifyDex` finds a class of
     each in the debug APK, and none of CEL's), links them through R8 in the minified release build, and passes lint with
-    `NewApi` fatal; its unit test `DistrustConditionJsonTest` compiles a condition with the published `revokt-cel` and
-    compares it with the JSON the app's sources hold (§4.1).
+    `NewApi` fatal; its unit test `DistrustConditionJsonTest` compiles a condition and an exemption with the published `revokt-cel` and
+    compares them with the JSON the app's sources hold (§4.1, §4.3).
   - `AwaitDataBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `AWAIT_DATA_<CHANNEL>`
     measured including the `start()` anchor build.
 - **M2: intermediate preloading** ([intermediates.md](intermediates.md); 0.4 gates, beside walker fixtures (at) to
@@ -1278,7 +1278,7 @@ tests; **live checks** are informational.
     lifetime one second below, at and above a bound; a root by its key, under another certificate of that key too; a root that is not placed, and one above a
     preload certificate → tried as every key, `restedOnUnknown`; a leaf distrusted under one root's key and not under another's → the other path is taken; a leaf time that
     cannot be read, and a lifetime below zero → tried as every value; RSA lengths by position, and a modulus that cannot be read → a hit.
-  - `RsaBitsTest`: 2,047, 2,048 and 2,049 bits under each of the three RSA identifiers; each malformed key → no length. `RsaBitsFuzzTest`: never throws, and
+  - `RsaBitsTest`: 2,047, 2,048 and 2,049 bits under each of the four RSA identifiers; each malformed key → no length. `RsaBitsFuzzTest`: never throws, and
     a length read is `BigInteger`'s.
   - `HostNameTest`: each row of §4.1's host table, at each limit; for generated names, `==` and `dnsWithin` in a table equal `hostIn` and `hostSuffixIn`; both beside each other for each row.
     `HostNameFuzzTest`: never throws, an address read is one for the JDK, and every address the JDK writes is read.
@@ -1327,11 +1327,20 @@ tests; **live checks** are informational.
     a first read that failed too; a private CA after such a read → rejected until exempt.
   - `GuideExamplesTest` [JDK trust manager, TLS], over the blocks of `docs/guide/distrusting-keys.md` as the page holds them: each JSON
     parses, writes itself again and names the CEL beside it; a blocked CA → refused under a renewed certificate with the same key bytes too;
-    a root blocked for new certificates, a short RSA key, a leaf valid for over 200 days, another root for one host and a private root outside its domain → refused as the page says, and their neighbours accepted;
+    a root blocked for new certificates, a short RSA key (under `pkcs-1` too), a leaf valid for over 200 days, another root for one host and a private root outside its domain → refused as the page says, and their neighbours accepted;
     the page's hash of an RSA key as usual, without its NULL parameters and under `2.5.8.1.1` → each blocks its own encoding alone; a file that is not one
     certificate → the page's Kotlin throws; each server of the page's table → as its row says; the condition in the
     shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
     `GuideConditionsTest`, in `revokt-cel`: the CEL of each block compiles to the JSON beside it.
+  - **Compiled exemptions** (§4.3). `CompiledExemptionTest`: each expression equals its helper, for generated hosts and roots; the rows of the host table and a root that is
+    not known, where it lifts less; for generated tables, an unknown value lifts only where every value does; none lifts with both unknown; what names nothing → refused;
+    a condition's text, a text cut anywhere and any text `toJson()` does not write → refused. `CompiledExemptionFuzzTest`: over any text the same. `ExemptionGoldenTest`: the
+    JSON each release wrote. `RevoktCelExemptionTest`: the table equals direct CEL evaluation for generated expressions, and the refusals.
+  - `CompiledExemptionStageTest`: each exemptable rule lifted by root and by host, on a path of its own, and each other rule left; a throw; the cases that hide the root, beside `anchorIn`;
+    a platform path whose last certificate is not known to be the root, after a re-walk too → `anchorIn` lifts and the compiled exemption does not; the shadow policy, on a path of its own too; the place of the root worked out only when one asks;
+    a path out of date → the root unknown for every rule; an expired cross-certificate of the exempt root before another root's chain → nothing lifted; an old intermediate beside the renewed one.
+  - `ExemptionGuideTest` [JDK trust manager], over `docs/guide/exemptions.md`: each JSON parses and names the CEL beside it; a private CA under `STRICT`, and a chain only the platform
+    completes → accepted for the company's hosts alone; over TLS, a public server with an expired certificate of the company's root → refused; watched first → nothing changes and the listener reports it.
   - `CtGuideExamplesTest` [TLS], over `docs/guide/certificate-transparency.md`: each Kotlin block equals the source the test runs, and no two share a name; each row of its table, under `DEFAULT`, the guide's policy and
     `STRICT` → these rules do as it says; a leaf revokt cannot read, one outside the profile with no path, and a clock that throws → accepted without `PARSE_FAILED` and `ENGINE_ERROR`, refused with them; the caller's
     example under `DEFAULT`, with no source and while the first list is pending → allowed without `MET`; each arm of the joined exemption → exempts alone.
@@ -1459,7 +1468,7 @@ re-hash included (`StoreJsonFuzzTest`, `GenerationFileFuzzTest`, `StoreVersionFu
 the path walker (below); [M2] CRX3 with its protobuf header (`Crx3FuzzTest`), the CRX zip and manifest
 (`CrlSetArchiveFuzzTest`), `crl-set` (`CrlSetFuzzTest`; `-max_len` `MAX_CRX_BYTES + 1` for the three), OneCRL records,
 the denylist JSON, preload DER; the distrust condition's key readers and compiled form (§4.1, `KeyAlgorithmFuzzTest`,
-`RsaBitsFuzzTest`, `HostNameFuzzTest`, `DistrustConditionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
+`RsaBitsFuzzTest`, `HostNameFuzzTest`, `DistrustConditionFuzzTest`) and the compiled exemption's (§4.3, `CompiledExemptionFuzzTest`); [M4] the distrust-date JSON (`DistrustFuzzTest`), and the job's reads of NSS's `certdata.txt`
 (`CertDataFuzzTest`) and of its history file (`DistrustHistoryFuzzTest`); [M3] the strict SCT list and
 precertificate TBS (§5.6, `SctReaderFuzzTest`, `PrecertTbsFuzzTest`), and the CT log
 list's records (`CtLogRecordsFuzzTest`). **Harness**: Jazzer `@FuzzTest` methods with a static `fuzzerTestOneInput` wrapper;

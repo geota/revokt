@@ -35,11 +35,12 @@ internal object KeyAlgorithmReader {
             oid(0x2b, 0x81, 0x04, 0x00, 0x23) to KeyAlgorithm.EC_P521,
         )
 
-    /** Every other key: `rsaEncryption`, `id-RSASSA-PSS` and X.509's `rsa`; RFC 8410; ML-DSA and SLH-DSA (`2.16.840.1.101.3.4.3`). */
+    /** Every other key: `rsaEncryption`, `id-RSASSA-PSS`, and `pkcs-1` and X.509's `rsa`, which the JDK takes for RSA; RFC 8410; ML-DSA and SLH-DSA (`2.16.840.1.101.3.4.3`). */
     private val KEYS: Map<ByteString, KeyAlgorithm> =
         mapOf(
             oid(0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01) to KeyAlgorithm.RSA,
             oid(0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a) to KeyAlgorithm.RSA,
+            oid(0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01) to KeyAlgorithm.RSA,
             oid(0x55, 0x08, 0x01, 0x01) to KeyAlgorithm.RSA,
             oid(0x2b, 0x65, 0x70) to KeyAlgorithm.ED25519,
             oid(0x2b, 0x65, 0x71) to KeyAlgorithm.ED448,
