@@ -50,7 +50,7 @@ internal class CtEvidence(
 
         /**
          * The SCTs of [leaf] on [path], leaf first, whose second certificate is the issuer, and those of [tlsScts], the TLS
-         * extension's list as received, null when there is none. Throws when [judge] holds another leaf's answers.
+         * extension's list as received: empty when none was sent, null when it was not observed. Throws when [judge] holds another leaf's answers.
          */
         fun of(
             leaf: ParsedCertificate,

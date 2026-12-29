@@ -16,8 +16,8 @@ import dev.revokt.engine.preload.PreloadIndex
  * candidates are the index's preload, its generation is the snapshot's `preloadGenerationId`, and decision step 8 splits
  * `NOT_ENROLLED` by its keys, so one read of this reference gives the evaluation one set.
  *
- * [origins] are the roots the platform ships (spec §4.1 "Where a root comes from"), read when a condition first asks or the
- * build was told that one will.
+ * [origins] are the roots the platform ships (spec §4.1 "Where a root comes from"): read by the build where a policy has a
+ * condition or a source provides `CT_LOGS`, else when something first asks.
  */
 @RevoktInternalApi
 public class IndexedSnapshot internal constructor(

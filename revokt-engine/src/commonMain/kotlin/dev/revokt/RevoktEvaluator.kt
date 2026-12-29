@@ -36,9 +36,9 @@ import dev.revokt.engine.walker.verifiedAnchorSnapshotId
  * - **`presented`** is decided over that index ([decide]: steps 2, 3, 5 and 6 with [walk]'s verifier, probe, shared
  *   cross-call memo and PKIX fallback, null under `pkixFallback(false)`), `anchorSnapshotId` being the snapshot's id.
  * - **`verifiedPath`** is trusted without re-verification ([decideVerified]): no walk, `source = PLATFORM`, and the
- *   path is both the reported path and the exemptions' chain. Only a one-certificate path consults the snapshot (step
- *   2's anchor-by-bytes test), so `anchorSnapshotId` is its id there, and
- *   where the policy has a condition, which asks for the root's origin, and 0 for a longer path without one. When a request carries
+ *   path is both the reported path and the exemptions' chain. A one-certificate path consults the snapshot (step
+ *   2's anchor-by-bytes test), and a longer one does where something asks about its root: a condition, the distrust
+ *   dates or a source of `CT_LOGS`. `anchorSnapshotId` is the snapshot's id there, and 0 otherwise. When a request carries
  *   both, the verified path wins and the walk is skipped, as on the trust-manager flow where a platform-verified chain
  *   (step 4) makes the walk unnecessary; `EvaluationRequest` has already checked that it starts with the presented
  *   leaf (the maintainer's decision on #195).

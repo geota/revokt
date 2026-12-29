@@ -14,7 +14,8 @@ import dev.revokt.engine.parse.PlatformRead
  * on trusting a root the platform has since dropped, as the JDK's does after an upgrade in place, and such a root must not
  * be taken for one the user added. So one that an earlier read named is `UNKNOWN` once a read does not. When a snapshot was
  * built without a read, or a read failed or was not complete, no later one can tell the two apart: then no root is `ADDED`
- * for the rest of the instance's life. A build reads them when a policy [asks].
+ * for the rest of the instance's life. A build reads them when something [asks]: a policy's condition, or a source of
+ * `CT_LOGS` (spec §5.7, row 3).
  */
 @RevoktInternalApi
 public class ShippedRoots(
@@ -25,7 +26,7 @@ public class ShippedRoots(
     private val seen = HashSet<RootIdentity>()
     private var missed = false
 
-    /** The origins beside [index]'s anchors, for one build: read at once when a policy asks, else when a condition does. */
+    /** The origins beside [index]'s anchors, for one build: read at once when it [asks], else on first use. */
     internal fun beside(index: CandidateIndex): Lazy<AnchorOrigins> {
         if (asks()) return lazyOf(read(index))
         synchronized(lock) { missed = true }

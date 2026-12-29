@@ -24,8 +24,8 @@ public enum class CtStatus {
     SCT_NOT_JUDGED,
 
     /**
-     * Those embedded in the certificate do not meet it, and the caller could not see those of the TLS extension, as an
-     * `X509TrustManager` never can: [Rule.CT_UNVERIFIED].
+     * Those embedded in the certificate do not meet it, and the caller did not say which came in the TLS extension, as
+     * revokt's trust managers never do: [Rule.CT_UNVERIFIED].
      */
     TLS_SCTS_NOT_OBSERVED,
 }

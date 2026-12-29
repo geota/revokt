@@ -66,7 +66,7 @@ public interface PlatformTrust {
 
     /**
      * The roots this platform ships as trusted, whatever the delegate trusts, or null when it does not say (the default),
-     * read whenever an anchor snapshot is built. A policy's [DistrustCondition] reads the answer, for `root.isSystem`: on
+     * read when an anchor snapshot is built for a policy with a condition or with a source of the log list. A policy's [DistrustCondition] reads the answer, for `root.isSystem`: on
      * null, and when this throws, it is evaluated both ways (spec §4.1 "Where a root comes from"). So does the Certificate
      * Transparency check, which excuses a root the user or the app added: on null, and when this throws, it excuses none
      * (§5.7).

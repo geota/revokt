@@ -49,8 +49,8 @@ public class EvaluationRequest private constructor(
         require(verifiedPath == null || verifiedPath.size <= RevoktLimits.MAX_DEPTH + 1) {
             "verifiedPath holds more than ${RevoktLimits.MAX_DEPTH + 1} certificates, the longest path a walk builds"
         }
-        require(tlsScts == null || tlsScts.size <= MAX_TLS_SCTS_BYTES) {
-            "tlsScts holds more than $MAX_TLS_SCTS_BYTES bytes, the most a TLS extension's SCT list can"
+        require(!builder.tlsSctsTooLong) {
+            "tlsScts holds more than $MAX_TLS_SCTS_BYTES bytes, the most an SCT list and its length can"
         }
         require(presented == null || verifiedPath == null || presented[0] == verifiedPath[0]) {
             "verifiedPath does not start with the presented leaf"
@@ -104,6 +104,10 @@ public class EvaluationRequest private constructor(
         internal var tlsScts: ByteString? = null
             private set
 
+        /** Whether the last [tlsScts] was over the bound: [build] throws for it, and it is not copied. */
+        internal var tlsSctsTooLong: Boolean = false
+            private set
+
         /** The presented chain, leaf first, as sent; walked (decision steps 2 to 6). Copied. */
         public fun presented(chain: List<ByteArray>): Builder = apply { presented = chain.map { it.toByteString() } }
 
@@ -121,13 +125,20 @@ public class EvaluationRequest private constructor(
 
         /**
          * The SCT list of the TLS extension `signed_certificate_timestamp`, as the client received it for the leaf (spec
-         * §5.6, §5.7). An empty array says that the client asked for the extension in a full handshake and the server
-         * sent none. Null, the default, says that the caller did not see it: the client did not ask, the session was
-         * resumed, or its TLS stack does not show it, as no `X509TrustManager` can. Certificate Transparency then
-         * answers `CT_UNVERIFIED` where it would answer `CT`. Bytes that are no SCT list count as observed and are
-         * ignored. Copied.
+         * §5.6, §5.7): the extension's content, which begins with the list's own two-byte length, without the
+         * extension's type and length before it and without a DER wrapper.
+         *
+         * An empty array says that the client asked for the extension in a full handshake and the server sent none.
+         * Null, the default, says that the caller did not see it: the client did not ask, the session was resumed, or its
+         * TLS stack does not show it. Certificate Transparency then answers `CT_UNVERIFIED` where it would answer `CT`, so
+         * never turn a null into an empty array (`?: ByteArray(0)`): that accuses a server of what nobody looked at.
+         * Bytes that are no SCT list count as observed and are ignored. Copied.
          */
-        public fun tlsScts(list: ByteArray?): Builder = apply { tlsScts = list?.toByteString() }
+        public fun tlsScts(list: ByteArray?): Builder =
+            apply {
+                tlsSctsTooLong = list != null && list.size > MAX_TLS_SCTS_BYTES
+                tlsScts = if (tlsSctsTooLong) null else list?.toByteString()
+            }
 
         public fun build(): EvaluationRequest = EvaluationRequest(this)
     }
