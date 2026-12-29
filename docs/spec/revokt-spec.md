@@ -886,7 +886,7 @@ path is *confirmed* when the platform named it or verified it for this host; whe
      still reported, and then the paths in date past their root's date, in the order found.
 3. **The verdict on the dates.** When a confirmed path was held in full and its root is not past its date, no other path is a hit in its
    place. When there is none, the first confirmed path past its date becomes `Verdict.path` and `DISTRUST` fires, beside every rule that
-   fired for the path it replaces. `DISTRUST_UNCHECKED` fires unless `Verdict.path`, or a clean path, is confirmed and was held in full.
+   fired for the path it replaces. `POLICY_UNCHECKED` then fires unless both paths were tested in full. `DISTRUST_UNCHECKED` fires unless `Verdict.path`, or a clean path, is confirmed and was held in full.
 4. **With no aggregated path in date** `DISTRUST` fires when `Verdict.path` ends at a root past its date, and also when any path found in
    date does, refused or not, as an L1 or L2 rule does there; `DISTRUST_UNCHECKED` fires too. Otherwise an expired certificate would
    hide a dated root where the platform verifies nothing revokt asks (the CT gap).

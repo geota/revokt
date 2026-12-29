@@ -252,7 +252,7 @@ internal class PathTester(
             rules = fired + paths[chosen].ownRules + shown.ownRules + dateRules(inDate.isEmpty(), distrustTested),
             failure = failure,
             distrusted = distrusted(paths, shown.condition),
-            conditionTested = chosen in aggregated && conditionTested(chosen),
+            conditionTested = listOf(chosen, reported).all { it in aggregated && conditionTested(it) },
             distrustTested = distrustTested,
             rootKnown = isConfirmed(reported) && !shown.dates.unread,
         )

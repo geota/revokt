@@ -25,9 +25,11 @@ import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.keyHash
+import dev.revokt.testing.CertId
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.FixtureOids
 import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.KeyId
 import dev.revokt.testing.SymKey
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
@@ -106,6 +108,15 @@ internal class ConditionWorld {
         key: SymKey = w.key(),
     ): FixtureCert = w.cert(cn, w.name(cn), issuer.subject, key, issuer.key)
 
+    private val links = HashSet<Pair<CertId, KeyId>>()
+
+    /** A root whose key's algorithm cannot be read, which signed the certificates given to [unreadSigned]. */
+    fun unreadRoot(cn: String): FixtureCert = w.name(cn).let { w.endEntity(cn, it, it, UNREAD_SPKI) }
+
+    /** [child] is signed by the key of an [unreadRoot]. */
+    fun unreadSigned(child: FixtureCert): FixtureCert =
+        child.also { links += CertId.of(it.tbs) to KeyId.of(UNREAD_SPKI) }
+
     /** Another certificate of [ca], its name and key, under [issuer]. */
     fun cross(
         ca: FixtureCert,
@@ -139,7 +150,7 @@ internal class ConditionWorld {
             "",
             presented.map { it.der },
             anchors.map { it.der },
-            w.ok,
+            w.ok + links,
             ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND),
             preload = preload.map { it.der },
         )
@@ -178,6 +189,13 @@ internal class ConditionWorld {
     }
 
     private companion object {
+        /** An RSA key under an OID that ends inside an arc. */
+        val UNREAD_SPKI: ByteArray =
+            TestDer.seq(
+                TestDer.seq(TestDer.tlv(0x06, TestDer.bytes(0x2a, 0x86))),
+                TestDer.tlv(0x03, TestDer.bytes(0x00, 0x01)),
+            )
+
         val P256_SPKI: ByteArray =
             KeyPairGenerator
                 .getInstance("EC")
