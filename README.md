@@ -20,19 +20,17 @@ revokt, a Kotlin TLS revocation library, is not affiliated with Revokt (revokt.c
 [![REUSE compliant](https://img.shields.io/badge/REUSE-compliant-green.svg)](https://reuse.software)
 ![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)
 
-revokt is designed to read Mozilla's signed
+revokt reads Mozilla's signed
 [CRLite](https://blog.mozilla.org/security/2020/01/09/crlite-part-1-all-web-pki-revocations-compressed/) filters and
-answer "is this certificate revoked?" on every TLS handshake. It will run after the platform verifier, make no
-per-connection network lookups, and install into OkHttp or any Ktor engine with one line each. Later milestones grow
-it into a Web PKI client-policy library: OneCRL, Chrome CRLSets, Certificate Transparency, distrust and Merkle Tree
-Certificates.
+checks each server certificate in a full TLS handshake against them. It runs after the platform verifier, looks
+revocation up in local data, and installs into OkHttp or Ktor (OkHttp, Java, Android, and CIO on the JVM) with one line each. It also applies OneCRL,
+Chrome's CRLSets, Mozilla's distrust dates and your own rules about which keys to trust. Certificate Transparency is
+next.
 
 > [!WARNING]
 > **revokt is not production ready.** Nothing is published to Maven Central, and the API below may change in any 0.x
-> release; binary compatibility is promised from 1.0. Milestones 0.1, the engine's foundations, and 0.2, the first
-> working `Revokt` facade, are built; neither is released yet. 0.3 is in progress: the durable store, the OkHttp, Ktor
-> and Android bindings and WorkManager sync are in, and the Baseline Profile and the benchmarks are not. See the
-> [roadmap](ROADMAP.md) for progress.
+> release; binary compatibility is promised from 1.0. The [features](#features) below marked ✅ are built, and none of them
+> is released. See the [roadmap](ROADMAP.md) for progress.
 
 ## Why
 
@@ -47,9 +45,9 @@ As of October 2026, a JVM or Android client has no maintained way to consume bro
 The eMudhra compromise of October 2026, where 8 intermediate keys were recoverable from public certificates, showed
 why the gap matters. revokt fills it natively, with no JNI, no `.so` and no second TLS stack.
 
-## How it will work
+## How it works
 
-This is the design the [spec](docs/spec/revokt-spec.md) sets out; the [progress](#progress) section says what exists.
+The [spec](docs/spec/revokt-spec.md) has the exact rules.
 
 ```mermaid
 flowchart LR
@@ -63,9 +61,10 @@ flowchart LR
 ```
 
 1. **The platform decides acceptance first, and revokt only adds rejections.** In the default policy revokt never
-   rejects because of its own failures, with three stated exceptions: a chain stuffed beyond any honest chain's size,
+   rejects because of its own failures, with these stated exceptions: a chain stuffed beyond any honest chain's size,
    missing data you configured revokt to have, and a certificate that is not strict DER (`NOT_DER`), which webpki and
-   Firefox reject too; an operator can set that rule to allow.
+   Firefox reject too; an operator can set that rule to allow. If you add a condition on keys, a chain it could not be
+   asked about in full is rejected as well.
 2. **Revocation data is local.** Mozilla publishes compact filters of the revocations by CRLite-enrolled CAs, in two
    channels:
    - `DEFAULT`, about 6 MB, holds every revocation reason;
@@ -73,15 +72,30 @@ flowchart LR
      and privilege withdrawn.
 
    revokt verifies their content signatures, keeps them on disk and updates them in the background. A check costs no
-   network round trip and tells no one which site you visit.
+   network round trip and tells no one which site you visit. (On the JVM, the JDK can fetch a missing issuer certificate if you
+   have turned its AIA fetching on.)
 3. **Every outcome is a named rule**, such as `REVOKED`, `NO_DATA` or `NOT_ENROLLED`, and a policy maps each rule to
    allow or reject. Two presets ship:
    - `DEFAULT` rejects what the data proves revoked, and little else.
-   - `STRICT` also rejects most of what revokt cannot check. Certificates newer than the filter's coverage are allowed
-     in both, since no preset can check them.
+   - `STRICT` also rejects most of what revokt cannot check. That a certificate is newer than the filter's coverage is no
+     reason to reject in either, since no preset can check it.
 
    An `OBSERVE` mode runs a policy without enforcing it, so you can measure what `STRICT` would reject before turning
    it on.
+
+### More than CRLite
+
+| Check | What it stops | How an app gets it |
+|---|---|---|
+| **OneCRL** | certificates on Mozilla's revocation list, mostly CAs' | with Mozilla's feed, or a seed that holds it |
+| **Mozilla's intermediates** | nothing by itself: they help revokt find the path when a server leaves one out | with Mozilla's feed |
+| **Denylist** | keys that Chromium and rustls refuse outright | the `revokt-denylist` jar |
+| **Distrust dates** | certificates issued after the date Mozilla set for their root, such as Entrust's | the same jar |
+| **Chrome's CRLSets** | certificates and keys that Chrome blocks | opt-in: `crlSet(…)` |
+| **Your own conditions** | a kind of key you no longer trust, P-256 for example | opt-in: [the guide](docs/guide/distrusting-keys.md) |
+
+A Merkle Tree Certificate directly under its CA is recognised on a path the platform verified, but nobody publishes revocation data
+for those that revokt could use yet. That alone (`MTC_UNCHECKED`) is allowed in `DEFAULT` and rejected in `STRICT`.
 
 ## Quickstart
 
@@ -334,7 +348,9 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ✅ | Benchmarks, the cross-engine suite against upki | 0.3 |
 | ⏳ | Baseline Profile | 0.3 |
 | ✅ | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets (opt-in) | M2 (0.4 → 1.0) |
-| ⏳ | Certificate Transparency policy | M3 |
+| 🚧 | Certificate Transparency policy | M3 |
+| ✅ | Distrusting a kind of key, such as P-256, with a CEL condition; the app needs no CEL library | CEL |
+| 🚧 | Conditions on one key, RSA length, dates and the host; exemptions in CEL | more CEL |
 | ✅ | Per-anchor distrust dates | M4 |
 | 🚧 | Merkle Tree Certificates: recognised (step A); their revocation is not checked yet | M5 |
 
@@ -366,7 +382,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 
 ## Progress
 
-0.1 and 0.2 are built, and most of 0.3 is in; nothing is released yet. 0.1's parser's bar is a
+Everything marked ✅ above is built; nothing is released yet. The parser's bar is a
 **differential oracle** (spec §9.2): every certificate is parsed by revokt and by independent implementations, and a
 disagreement that could change a revocation answer fails the build unless it is recorded with a written
 justification.
