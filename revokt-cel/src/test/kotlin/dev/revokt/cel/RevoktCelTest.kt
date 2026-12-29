@@ -59,7 +59,9 @@ class RevoktCelTest {
                     near(BITS).flatMap { bits ->
                         near(TIMES).flatMap { from ->
                             near(LIVES).flatMap { life ->
-                                listOf(A, null).map { Input(key, issuer, system, null, bits, from, life, it) }
+                                HASH_PAIRS.map { (hash, root) ->
+                                    Input(key, issuer, system, hash, bits, from, life, root)
+                                }
                             }
                         }
                     }
@@ -336,6 +338,7 @@ class RevoktCelTest {
             CelCompilerFactory
                 .standardCelCompilerBuilder()
                 .addVar("cert.key", SimpleType.STRING)
+                .addVar("cert.spkiSha256", SimpleType.STRING)
                 .addVar("cert.isIssuer", SimpleType.BOOL)
                 .addVar("root.isSystem", SimpleType.BOOL)
                 .addVar("cert.rsaBits", SimpleType.INT)
@@ -642,11 +645,12 @@ class RevoktCelTest {
 
         /** A leaf over the facts that [RevoktCelTest.valued] gives values. */
         private fun valued(): Generated =
-            when (random.nextInt(9)) {
+            when (random.nextInt(10)) {
                 0 -> Generated("cert.isIssuer") { it.isIssuer }
                 1 -> Generated("root.isSystem") { it.isSystem }
                 2 -> comparison("cert.key", listOf("RSA", "ED448")) { it.key }
                 3 -> comparison("root.spkiSha256", listOf(A)) { it.root }
+                9 -> comparison("cert.spkiSha256", listOf(A)) { it.hash }
                 4 -> number("leaf.lifetimeSeconds", LIVES, Long::toString) { it.lifetime }
                 5, 6 -> number("leaf.notBefore", TIMES, { "timestamp(\"${Instant.ofEpochSecond(it)}\")" }) { it.from }
                 else -> length()
@@ -712,6 +716,7 @@ class RevoktCelTest {
         val B = "b1".repeat(32)
         val C = "2c".repeat(32)
         val HASHES = listOf(B, A, C)
+        val HASH_PAIRS = listOf(A to A, A to null, null to A, null to null)
         val BITS = listOf(2_048L, 3_072L)
         val TIMES = listOf(1_798_761_600L, 1_830_297_600L)
         val LIVES = listOf(17_280_000L)

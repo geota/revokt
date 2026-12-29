@@ -148,7 +148,7 @@ internal class ConditionWorld {
 
     fun <T> expired(block: () -> T): T = w.withValidity(validity("250101000000Z", "270101000000Z"), block)
 
-    /** What [block] makes is valid from [from] to [to], each as a UTCTime. */
+    /** What [block] makes is valid from [from] to [to], each as a UTCTime, or a GeneralizedTime with four digits of year. */
     fun <T> valid(
         from: String,
         to: String,
@@ -158,7 +158,10 @@ internal class ConditionWorld {
     private fun validity(
         from: String,
         to: String,
-    ): ByteArray = TestDer.seq(TestDer.tlv(0x17, TestDer.ascii(from)), TestDer.tlv(0x17, TestDer.ascii(to)))
+    ): ByteArray = TestDer.seq(time(from), time(to))
+
+    private fun time(text: String): ByteArray =
+        TestDer.tlv(if (text.length == UTC_TIME) 0x17 else 0x18, TestDer.ascii(text))
 
     fun fixture(
         presented: List<FixtureCert>,
@@ -209,6 +212,9 @@ internal class ConditionWorld {
     }
 
     private companion object {
+        /** The characters of a UTCTime with seconds. */
+        const val UTC_TIME = 13
+
         /** An RSA key under an OID that ends inside an arc. */
         val UNREAD_SPKI: ByteArray =
             TestDer.seq(

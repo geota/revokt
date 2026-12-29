@@ -342,7 +342,11 @@ open class EvidenceFixtures {
                 // keyCertSign and cRLSign
                 Der.extension("2.5.29.15", Der.tlv(0x03, byteArrayOf(1, 6)), critical = true),
             ) + extra
-        return Ca(name, keys, certificate(name, keys, issuedBy, issuer?.keys ?: keys, extensions, signing, days))
+        return Ca(
+            name,
+            keys,
+            certificate(name, keys, issuedBy, issuer?.keys ?: keys, extensions, signing, validity(days)),
+        )
     }
 
     internal fun leaf(
@@ -350,6 +354,7 @@ open class EvidenceFixtures {
         vararg extra: ByteArray,
         keys: KeyPair = leafKeys,
         days: LongRange = CURRENT,
+        endsEarlier: Long = 0,
     ): X509Certificate {
         val names = Der.seq(Der.tlv(0x82, "localhost".encodeToByteArray()), Der.tlv(0x87, byteArrayOf(127, 0, 0, 1)))
         val extensions =
@@ -358,7 +363,24 @@ open class EvidenceFixtures {
                 Der.extension("2.5.29.37", Der.seq(Der.oid("1.3.6.1.5.5.7.3.1"))),
                 Der.extension("2.5.29.17", names),
             ) + extra
-        return certificate("localhost", keys, Der.name(issuer.name), issuer.keys, extensions, days = days)
+        return certificate(
+            "localhost",
+            keys,
+            Der.name(issuer.name),
+            issuer.keys,
+            extensions,
+            validity = validity(days, endsEarlier),
+        )
+    }
+
+    /** Valid for [days] from now, but for [endsEarlier] seconds at the end. */
+    private fun validity(
+        days: LongRange,
+        endsEarlier: Long = 0,
+    ): ByteArray {
+        val now = System.currentTimeMillis()
+        val end = now + days.last * DAY_MILLIS - endsEarlier * 1_000
+        return Der.seq(Der.time(now + days.first * DAY_MILLIS), Der.time(end))
     }
 
     internal fun certificate(
@@ -368,18 +390,17 @@ open class EvidenceFixtures {
         signer: KeyPair,
         extensions: List<ByteArray>,
         signing: Signing? = null,
-        days: LongRange = CURRENT,
+        validity: ByteArray = validity(CURRENT),
     ): X509Certificate {
         val with = signing ?: if (signer.public.algorithm == "EC") Signing.ECDSA else Signing.RSA
         val algorithm = with.algorithm
-        val now = System.currentTimeMillis()
         val tbs =
             Der.seq(
                 Der.tlv(0xa0, Der.tlv(0x02, byteArrayOf(2))),
                 Der.tlv(0x02, BigInteger.valueOf(serial++).toByteArray()),
                 algorithm,
                 issuer,
-                Der.seq(Der.time(now + days.first * DAY_MILLIS), Der.time(now + days.last * DAY_MILLIS)),
+                validity,
                 Der.name(subject),
                 keys.public.encoded,
                 Der.tlv(0xa3, Der.seq(*extensions.toTypedArray())),

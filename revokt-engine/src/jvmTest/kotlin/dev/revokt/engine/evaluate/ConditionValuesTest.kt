@@ -36,7 +36,7 @@ class ConditionValuesTest {
     private val i = cw.ca("I", a)
     private val iB = cw.cross(i, b)
 
-    /** A leaf of [i] from 2027-01-01T00:00:00Z for a day. */
+    /** A leaf of [i] from 2027-01-01T00:00:00Z for a year. */
     private val leaf = cw.valid("270101000000Z", "280101000000Z") { cw.leaf(i) }
 
     private fun evaluated(
@@ -123,6 +123,23 @@ class ConditionValuesTest {
         rejected(evaluated(longLived(seconds), month, i))
         accepted(evaluated(longLived(seconds + 1), month, i))
         assertEquals(seconds * 1_000, of(month).let { checkNotNull(it.notAfter) - checkNotNull(it.notBefore) })
+    }
+
+    @Test
+    fun `a leaf that is its own root has its key, and times that cross into GeneralizedTime`() {
+        val last = 2_524_607_999L // 2049-12-31T23:59:59Z
+        val own = cw.valid("491231235959Z", "20500101000000Z") { cw.root("Own") }
+        val other = cw.root("Other")
+
+        fun hits(condition: DistrustCondition): List<Boolean> {
+            val path = FoundPath(listOf(of(own)), TerminalKind.ANCHOR)
+            return ask(condition, cw.origins(listOf(own, other)), path).hits.values.toList()
+        }
+        assertEquals(listOf(false), hits(longLived(1)))
+        assertEquals(emptyList(), hits(longLived(2)))
+        assertEquals(listOf(false), hits(Conditions.dated(own, last)))
+        assertEquals(emptyList(), hits(Conditions.dated(own, last + 1)))
+        assertEquals(emptyList(), hits(Conditions.dated(other, last)))
     }
 
     @Test

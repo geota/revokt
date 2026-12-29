@@ -166,14 +166,15 @@ class GuideExamplesTest : GuideFixtures() {
         fun server(
             under: Ca,
             days: LongRange,
-        ) = listOf(leaf(under, keys = rsaLeafKeys, days = days), under.certificate)
+            endsEarlier: Long = 0,
+        ) = listOf(leaf(under, keys = rsaLeafKeys, days = days, endsEarlier = endsEarlier), under.certificate)
         assertRefuses(
             Guide.json("long-lived"),
             // 200 days from the start to the end are one second over the limit, which counts both.
             refused = listOf(server(public, -1L..199L)),
             works =
                 listOf(
-                    server(public, -1L..198L),
+                    server(public, -1L..199L, endsEarlier = 1),
                     server(private, -1L..397L),
                     server(public, from("2026-03-15", -2)),
                     clean,
