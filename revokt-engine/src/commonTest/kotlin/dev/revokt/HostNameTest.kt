@@ -141,7 +141,7 @@ class HostNameTest {
             .source(ChainSource.RECONSTRUCTED)
             .build()
 
-    private fun Exemption.matches(host: String): Boolean =
+    private fun Exemption.matches(host: String?): Boolean =
         isExempt(
             ExemptionContext
                 .Builder()
@@ -177,24 +177,72 @@ class HostNameTest {
         assertTrue(both > 100, "$both")
     }
 
-    @Test
-    fun `host an address is no name to a condition, and one that cannot be read is any`() {
+    /** `host.dns == "corp.example"`, `dnsWithin(host.dns, "corp.example")` and the opposite of that, for [host]. */
+    private fun conditionAnswers(host: String?): List<Answer> {
         val (equal, within) = conditions("corp.example")
         val outside = HostTables.compiled("*.corp.example") { !HostTables.within(it, "corp.example") }
+        return listOf(equal, within, outside).map { it.answer(host) }
+    }
+
+    /** What `hostIn` and `hostSuffixIn` say of [host] when [entry] is what they list. */
+    private fun exempts(
+        host: String?,
+        entry: String,
+    ): List<Boolean> =
+        listOf(Exemption.hostIn(listOf(entry)), Exemption.hostSuffixIn(listOf(entry))).map {
+            it.matches(host)
+        }
+
+    @Test
+    fun `host each row of the table, for a condition and for an exemption beside it`() {
+        // A name: both by the name.
+        assertEquals(listOf(Answer.ALL, Answer.ALL, Answer.NONE), conditionAnswers("corp.example"))
+        assertEquals(listOf(true, true), exempts("corp.example", "corp.example"))
+        assertEquals(listOf(Answer.NONE, Answer.ALL, Answer.NONE), conditionAnswers("a.corp.example"))
+        assertEquals(listOf(false, true), exempts("a.corp.example", "corp.example"))
+        assertEquals(listOf(Answer.NONE, Answer.NONE, Answer.ALL), conditionAnswers("evilcorp.example"))
+        assertEquals(listOf(false, false), exempts("evilcorp.example", "corp.example"))
+        // An address: no name to a condition, and to an exemption the text it lists.
         for (host in addresses) {
-            assertEquals(
-                listOf(Answer.NONE, Answer.NONE, Answer.ALL),
-                listOf(equal, within, outside).map { it.answer(host) },
-                host,
-            )
+            assertEquals(listOf(Answer.NONE, Answer.NONE, Answer.ALL), conditionAnswers(host), host)
+            assertEquals(listOf(true, true), exempts(host, host), host)
+            assertEquals(listOf(false, false), exempts(host, "corp.example"), host)
         }
-        // An entry an exemption would match, were the host a name.
-        for (host in neither -
-            listOf(
-                "API.example.com",
-                "api.example.com.",
-            ) + "corp.example:443" + "a b.corp.example") {
-            assertEquals(List(3) { Answer.SOME }, listOf(equal, within, outside).map { it.answer(host) }, "$host")
+        // No host: any to a condition, and none to an exemption.
+        for (host in listOf(null, "", ".")) {
+            assertEquals(List(3) { Answer.SOME }, conditionAnswers(host), "$host")
+            assertEquals(listOf(false, false), exempts(host, "corp.example"), "$host")
         }
+        // Any other text: any to a condition, and to an exemption the text it lists.
+        for (host in listOf(
+            "corp.example:443",
+            "1.2.3",
+            "a b.example",
+            "a..example",
+            "[a.example]",
+            "::1%",
+            longest + "b",
+        )) {
+            assertEquals(List(3) { Answer.SOME }, conditionAnswers(host), host)
+            assertEquals(listOf(true, true), exempts(host, host), host)
+            assertEquals(listOf(false, false), exempts(host, "corp.example"), host)
+        }
+        for (host in listOf("a b.corp.example", "b\u00fccher.corp.example")) {
+            assertEquals(List(3) { Answer.SOME }, conditionAnswers(host), host)
+            assertEquals(listOf(false, true), exempts(host, "corp.example"), host)
+        }
+        for (host in neither - listOf("API.example.com", "api.example.com.")) {
+            assertEquals(List(3) { Answer.SOME }, conditionAnswers(host), "$host")
+        }
+    }
+
+    @Test
+    fun `host an oversized text is unknown, whatever it would be when read`() {
+        val many = "a.".repeat(100_000)
+        for (host in listOf(many + "a", "0:".repeat(100_000), "[" + "::".repeat(100_000) + "]", many + "%en0")) {
+            assertEquals(null, HostName.read(host))
+        }
+        assertEquals("", HostName.read("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255"))
+        assertEquals("", HostName.read("fe80::1%" + "a".repeat(1_000)))
     }
 }

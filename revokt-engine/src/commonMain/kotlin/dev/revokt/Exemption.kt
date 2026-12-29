@@ -40,8 +40,9 @@ public fun interface Exemption {
          * lowercased, one trailing dot stripped), the form `context.host` already has. [hosts] is copied when the
          * exemption is made, and an entry that is not ASCII (a U-label: pass the A-label), is empty after
          * normalisation, starts with a dot or holds a `*` (use [hostSuffixIn] for a wildcard) throws
-         * `IllegalArgumentException` then. A null `context.host` never
-         * matches. On an HTTP/2-coalesced connection the host is the one OkHttp handshook for (§5.1).
+         * `IllegalArgumentException` then. A null `context.host` never matches. Any other is compared as text, an IP address
+         * and a text that is no DNS name too, for which a [DistrustCondition] on the host tries every host (§4.1 "The
+         * host"). On an HTTP/2-coalesced connection the host is the one OkHttp handshook for (§5.1).
          */
         @JvmStatic
         public fun hostIn(hosts: Collection<String>): Exemption {

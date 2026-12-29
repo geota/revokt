@@ -707,10 +707,13 @@ certificate valid for N seconds has a `leaf.lifetimeSeconds` of N - 1.
 | none, or anything else, such as `api.example.com:443`, `1.2.3` or a name that is not ASCII | unknown |
 
 - A condition and an exemption read one host' and match suffixes alike: for a name of the first row, `host.dns == "a.example"` is
-  `hostIn(["a.example"])` and `dnsWithin(host.dns, "corp.example")` is `hostSuffixIn(["corp.example"])`. They differ in three ways. A host
-  of the third row never matches an exemption, and is any name for a condition: each is the strict side. An exemption can name an IP
-  address, and a condition cannot. `hostIn` and `hostSuffixIn` normalise their entries, and a condition refuses a name that is not in the form
-  of the first row.
+  `hostIn(["a.example"])` and `dnsWithin(host.dns, "corp.example")` is `hostSuffixIn(["corp.example"])`. They differ in three ways (`HostNameTest`).
+  No host never matches an exemption, and is any host for a condition: each is the strict side. Text that is no DNS name, an IP address too, is
+  compared by the helpers as it was listed, where a condition knows that an address is no name and takes any other text for any host. And
+  the helpers normalise their entries, where a condition refuses a name that is not in the form of the first row.
+- The name in `dnsWithin` has at most 250 characters. Below it 1,482 labels of one or two characters still fit, and below a shorter one at least
+  56,354, so a text of 16 KiB cannot list all the names within a suffix, and no table has an answer for a name that cannot exist. A longer name is
+  refused, by `parse` too: `==` says the same but for a few names.
 - A handshake that names no host has an unknown one: the 2-argument `checkServerTrusted`, which Ktor's CIO engine calls, a socket that is not an
   `SSLSocket`, an `SSLEngine` made without a peer host, and `Revokt.evaluate` or an `EvaluationRequest` without `host`. There a condition on the
   host distrusts what it would distrust for any host, and `restedOnUnknown` says so. So under CIO `host.dns == "api.example.com" && …` holds for every server.

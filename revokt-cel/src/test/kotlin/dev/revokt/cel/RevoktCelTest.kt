@@ -3,8 +3,12 @@
 
 package dev.revokt.cel
 
+import dev.cel.common.CelFunctionDecl
+import dev.cel.common.CelOverloadDecl
 import dev.cel.common.types.SimpleType
 import dev.cel.compiler.CelCompilerFactory
+import dev.cel.runtime.CelFunctionBinding
+import dev.cel.runtime.CelRuntime
 import dev.cel.runtime.CelRuntimeFactory
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
@@ -14,6 +18,39 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+
+/** cel-java itself, over every fact, with a `dnsWithin` in other words than [RevoktCel]'s. */
+private object Cel {
+    private val COMPILER =
+        CelCompilerFactory
+            .standardCelCompilerBuilder()
+            .addVar("cert.key", SimpleType.STRING)
+            .addVar("cert.spkiSha256", SimpleType.STRING)
+            .addVar("cert.isIssuer", SimpleType.BOOL)
+            .addVar("root.isSystem", SimpleType.BOOL)
+            .addVar("cert.rsaBits", SimpleType.INT)
+            .addVar("leaf.notBefore", SimpleType.TIMESTAMP)
+            .addVar("leaf.lifetimeSeconds", SimpleType.INT)
+            .addVar("root.spkiSha256", SimpleType.STRING)
+            .addVar("host.dns", SimpleType.STRING)
+            .addFunctionDeclarations(
+                CelFunctionDecl.newFunctionDeclaration(
+                    "dnsWithin",
+                    CelOverloadDecl.newGlobalOverload("within", SimpleType.BOOL, SimpleType.STRING, SimpleType.STRING),
+                ),
+            ).build()
+    private val WITHIN =
+        CelFunctionBinding.from("within", String::class.java, String::class.java) { host, suffix ->
+            ".$host".endsWith(".$suffix")
+        }
+    private val RUNTIME =
+        CelRuntimeFactory
+            .plannerRuntimeBuilder()
+            .addFunctionBindings(CelFunctionBinding.fromOverloads("dnsWithin", WITHIN))
+            .build()
+
+    fun program(expression: String): CelRuntime.Program = RUNTIME.createProgram(COMPILER.compile(expression).ast)
+}
 
 /** Spec §4.1 "The language": what [RevoktCel.compile] accepts, refuses and writes. */
 class RevoktCelTest {
@@ -334,14 +371,33 @@ class RevoktCelTest {
     }
 
     @Test
+    fun `cel refuses a suffix over 250 characters, and says to compare the name`() {
+        fun name(length: Int) = "${"a".repeat(63)}.".repeat(3) + "b".repeat(length - 192)
+        val longest = RevoktCel.compile("dnsWithin(host.dns, '${name(250)}')").toJson()
+        assertTrue(longest.endsWith(""""axes":{"host.dns":[["*.${name(250)}"]]},"distrusts":"8"}"""), longest)
+        for (length in 251..253) {
+            val e =
+                assertFailsWith<IllegalArgumentException>("$length") {
+                    RevoktCel.compile("dnsWithin(host.dns, '${name(length)}')")
+                }
+            assertTrue("250" in e.message.orEmpty() && "==" in e.message.orEmpty(), e.message)
+            RevoktCel.compile("host.dns == '${name(length)}'")
+        }
+        assertFailsWith<IllegalArgumentException> { RevoktCel.compile("host.dns == '${name(254)}'") }
+    }
+
+    @Test
     fun `cel table equals direct evaluation for generated expressions over the host`() {
+        val tables = HashMap<List<Boolean>, String>()
         var compiled = 0
         var nested = 0
         for (seed in 0 until 1_200) {
             val generated = Generator(Random(seed), hosted = true).bool(4)
             val what = "seed $seed: ${generated.text}"
-            // cel-java itself has no such function: the test's own, by the spec's words.
-            val expected = hosted.associateWith(generated.value)
+            val program = Cel.program(generated.text)
+            val expected = hosted.associateWith { program.eval(it.facts) as Boolean }
+            // The generator's own reading of the expression, so that CEL is not the only witness.
+            for ((input, answer) in expected) assertEquals(generated.value(input), answer, "$what on ${input.facts}")
             val condition =
                 try {
                     RevoktCel.compile(generated.text)
@@ -350,12 +406,16 @@ class RevoktCelTest {
                 }
             assertEquals(expected.values.toSet().size == 2, condition != null, what)
             if (condition == null) continue
-            val table = Table(condition.toJson())
+            val json = condition.toJson()
+            val table = Table(json)
             for ((input, answer) in expected) assertEquals(answer, table.answer(input), "$what on ${input.facts}")
-            assertEquals(condition, DistrustCondition.parse(condition.toJson()), what)
+            // Equal answers, equal table: the first expression with these answers wrote the same.
+            val written = json.substring(json.lastIndexOf("\"axes\":"))
+            assertEquals(tables.getOrPut(expected.values.toList()) { written }, written, what)
+            assertEquals(condition, DistrustCondition.parse(json), what)
             compiled++
             if (Regex("\\*\\.corp.*\\*\\.a\\.corp|\\*\\.a\\.corp.*\\*\\.corp") in
-                condition.toJson().substringAfterLast("axes")
+                written
             ) {
                 nested++
             }
@@ -472,25 +532,12 @@ class RevoktCelTest {
 
     @Test
     fun `cel table equals direct evaluation for generated expressions over every fact`() {
-        val compiler =
-            CelCompilerFactory
-                .standardCelCompilerBuilder()
-                .addVar("cert.key", SimpleType.STRING)
-                .addVar("cert.spkiSha256", SimpleType.STRING)
-                .addVar("cert.isIssuer", SimpleType.BOOL)
-                .addVar("root.isSystem", SimpleType.BOOL)
-                .addVar("cert.rsaBits", SimpleType.INT)
-                .addVar("leaf.notBefore", SimpleType.TIMESTAMP)
-                .addVar("leaf.lifetimeSeconds", SimpleType.INT)
-                .addVar("root.spkiSha256", SimpleType.STRING)
-                .build()
-        val runtime = CelRuntimeFactory.plannerRuntimeBuilder().build()
         var compiled = 0
         var unguarded = 0
         for (seed in 0 until 400) {
             val generated = Generator(Random(seed), valued = true).bool(4)
             val what = "seed $seed: ${generated.text}"
-            val program = runtime.createProgram(compiler.compile(generated.text).ast)
+            val program = Cel.program(generated.text)
             val direct = valued.associateWith { program.eval(it.facts) as Boolean }
             for ((input, answer) in direct) assertEquals(generated.value(input), answer, "$what on ${input.facts}")
             val others = direct.entries.filter { it.key.key != "RSA" }.groupBy { it.key.facts - "cert.rsaBits" }
@@ -684,22 +731,13 @@ class RevoktCelTest {
 
     @Test
     fun `cel table equals direct evaluation on every input for generated expressions`() {
-        val compiler =
-            CelCompilerFactory
-                .standardCelCompilerBuilder()
-                .addVar("cert.key", SimpleType.STRING)
-                .addVar("cert.spkiSha256", SimpleType.STRING)
-                .addVar("cert.isIssuer", SimpleType.BOOL)
-                .addVar("root.isSystem", SimpleType.BOOL)
-                .build()
-        val runtime = CelRuntimeFactory.plannerRuntimeBuilder().build()
         val curves = KeyAlgorithm.entries.map { it.name }.filter { it.startsWith("EC_") }
         val tables = HashMap<List<Boolean>, String>()
         var compiled = 0
         for (seed in 0 until 1_000) {
             val generated = Generator(Random(seed)).bool(4)
             val what = "seed $seed: ${generated.text}"
-            val program = runtime.createProgram(compiler.compile(generated.text).ast)
+            val program = Cel.program(generated.text)
             val direct = inputs.associateWith { program.eval(it.facts) as Boolean }
             // The generator's own reading of the expression, so that CEL is not the only witness.
             for ((input, answer) in direct) assertEquals(generated.value(input), answer, "$what on ${input.facts}")

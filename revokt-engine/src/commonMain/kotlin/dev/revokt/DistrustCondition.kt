@@ -23,8 +23,8 @@ import kotlin.jvm.JvmStatic
 /**
  * Which certificates on a path are distrusted (spec §4.1 "Distrust conditions"), as a table over what a condition can ask:
  * the algorithm, the hash and the RSA length of a certificate's key, whether the certificate is an issuer, the dates of the
- * path's first certificate, whether the platform ships the path's root and the hash of that root's key, and the DNS name of
- * the host the client asked for.
+ * path's first certificate, whether the platform ships the path's root and the hash of that root's key, and the DNS name
+ * that the TLS stack or the caller gives for the handshake.
  *
  * A condition is written in CEL and compiled by `RevoktCel.compile` of the `revokt-cel` artifact, which an app needs in
  * its tests only: the app holds the text [toJson] wrote and reads it with [parse]. Two conditions are equal when their

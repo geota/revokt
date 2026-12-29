@@ -38,7 +38,11 @@ internal enum class Fact(
     ROOT_SPKI_SHA256("root.spkiSha256", ::hash),
 
     /** `*.corp.example` is every name within `corp.example`, that one included. */
-    HOST_DNS("host.dns", { entry -> entry.takeIf { HostName.isName(it.removePrefix(WITHIN)) } }),
+    HOST_DNS("host.dns", { entry ->
+        entry.takeIf {
+            if (it.startsWith(WITHIN)) HostName.isSuffix(it.removePrefix(WITHIN)) else HostName.isName(it)
+        }
+    }),
     ;
 
     val isBool: Boolean get() = rank == null && last == null
@@ -106,6 +110,21 @@ internal data class Axis(
         }
 
     companion object {
+        private fun requireHost(
+            fact: Fact,
+            entry: String,
+        ) {
+            val name = entry.removePrefix(WITHIN)
+            require(HostName.isName(name)) {
+                "${fact.id} cannot be compared with \"$name\", which is not a DNS name: lowercase ASCII labels, " +
+                    "with no trailing dot, no port and no address"
+            }
+            require(name == entry || HostName.isSuffix(name)) {
+                "dnsWithin takes at most ${HostName.MAX_SUFFIX} characters, since next to no name fits below a " +
+                    "longer one: write ${fact.id} == \"$name\""
+            }
+        }
+
         /**
          * The axis of [fact] that tells apart all that an expression with these [literals] beside the fact can. Each algorithm
          * has a group once one is named, since `UNKNOWN`, which no group lists, can be the one. A bool has its two.
@@ -120,12 +139,7 @@ internal data class Axis(
                 }
 
                 fact.rank != null -> {
-                    for (name in literals) {
-                        require(fact != Fact.HOST_DNS || fact.rank(name as String) != null) {
-                            "${fact.id} cannot be compared with \"$name\", which is not a DNS name: lowercase ASCII " +
-                                "labels, with no trailing dot, no port and no address"
-                        }
-                    }
+                    if (fact == Fact.HOST_DNS) literals.forEach { requireHost(fact, it as String) }
                     Axis(fact, literals.map { it as String }.sorted().map(::listOf))
                 }
 

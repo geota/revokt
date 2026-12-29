@@ -22,7 +22,7 @@ class HostNameFuzzTest {
     }
 
     @Test
-    fun `generated texts near an address are read as the JDK does`() {
+    fun `every generated text that is read as an address is one for the JDK`() {
         val random = Random(20_261_229)
         val parts =
             listOf(

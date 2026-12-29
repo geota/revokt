@@ -57,6 +57,9 @@ internal object HostTables {
             matches(it.getValue("host.dns") as String)
         }
 
+    /** A DNS name of [length] characters, from 194 to 253. */
+    fun name(length: Int): String = "${"a".repeat(63)}.".repeat(3) + "b".repeat(length - 192)
+
     /** `dnsWithin`. */
     fun within(
         host: String,

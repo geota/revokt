@@ -713,6 +713,28 @@ class DistrustConditionTest {
     }
 
     @Test
+    fun `condition a suffix has at most 250 characters, so that more names are below it than a text can list`() {
+        val longest = HostTables.name(250)
+        assertEquals(Answer.ALL, HostTables.compiled("*.$longest") { it == "*.$longest" }.at("ab.$longest"))
+        DistrustCondition.parse(json("""{"host.dns":[["*.$longest"]]}"""))
+        for (length in 251..253) {
+            val name = HostTables.name(length)
+            val e =
+                assertFailsWith<IllegalArgumentException>("$length") {
+                    HostTables.compiled("*.$name") { HostTables.within(it, name) }
+                }
+            assertTrue("250" in e.message.orEmpty() && "==" in e.message.orEmpty(), e.message)
+            assertFailsWith<IllegalArgumentException>("$length") {
+                DistrustCondition.parse(json("""{"host.dns":[["*.$name"]]}"""))
+            }
+            // As a name it is one.
+            assertEquals(Answer.ALL, HostTables.compiled(name) { it == name }.at(name))
+            DistrustCondition.parse(json("""{"host.dns":[["$name"]]}"""))
+        }
+        assertFailsWith<IllegalArgumentException> { HostTables.compiled(HostTables.name(254)) { it != "" } }
+    }
+
+    @Test
     fun `condition a leaf is distrusted under every root for one host and not for another`() {
         val pinned =
             DistrustCondition.compiled("x", mapOf("host.dns" to setOf("a.example"), "root.spkiSha256" to setOf(A))) {

@@ -125,10 +125,10 @@ public object RevoktCel {
      * `cert.key` (a [KeyAlgorithm] name), `cert.spkiSha256` (the SHA-256 of the certificate's `SubjectPublicKeyInfo`, as 64
      * lowercase hex digits), `cert.rsaBits` (the length of an RSA key), `cert.isIssuer`, `leaf.notBefore` and
      * `leaf.lifetimeSeconds` (when the first certificate starts to be valid, and its `notAfter` minus that),
-     * `root.spkiSha256`, `root.isSystem` and `host.dns` (the DNS name the client asked for, in lowercase), with `&&`,
+     * `root.spkiSha256`, `root.isSystem` and `host.dns` (the DNS name the TLS stack or the caller gives for the handshake, in lowercase), with `&&`,
      * `||`, `!`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `? :`, parentheses, and list, string, whole-number and bool
      * literals and `timestamp("2026-12-31T23:59:59Z")`. `dnsWithin(host.dns, "example.com")` is true for `example.com` and
-     * every name below it. All but the two bools can only be compared with a literal, or looked up in a list of literals.
+     * every name below it, and takes at most 250 characters. All but the two bools can only be compared with a literal, or looked up in a list of literals.
      * The answer for a key that is not RSA must not depend on `cert.rsaBits`: write `cert.key == "RSA" &&` before the
      * comparison.
      *

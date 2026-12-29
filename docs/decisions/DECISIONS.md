@@ -3102,5 +3102,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `getHostAddress` adds a zone. As unknown hosts, a condition on some other host would refuse them.
 - 2026-12-29 (agent, CEL host; for the maintainer to confirm): **a host whose last label is a number is no DNS name, `0x` and hex digits included (B272).** Resolvers read `1.2.3` or `0x7f000001` as an address, as browsers do (WHATWG URL, "ends in a number"). revokt does not guess which: the host is unknown,
   and a literal like it is refused.
-- 2026-12-29 (agent, CEL host; for the maintainer to confirm): **a condition and an exemption share host' and the matching of suffixes, and differ in three things (B273).** An unknown host takes the strict side of each: a condition tries every host, an exemption never matches. Only
-  an exemption can name an address, since `host.dns` is a name and `facts` has no address. And a condition's literal must already be in the form of host', where `hostIn` normalises its entries: a compiled condition is text that people compare.
+- 2026-12-29 (agent, CEL host; for the maintainer to confirm): **a condition and an exemption share host' and the matching of suffixes, and differ in three things (B273).** No host is any host for a condition and never matches an exemption, the strict side of
+  each. For text that is no name and no address a condition tries every host, while `hostIn` and `hostSuffixIn` compare the text as it was listed; they do so for an address too, which a condition cannot name. The helpers are shipped and stay as they are. And a condition's
+  literal must already be in the form of host', where the helpers normalise their entries: a compiled condition is text that people compare.
+- 2026-12-29 (team lead, CEL host; for the maintainer to confirm): **the name in `dnsWithin` has at most 250 characters (B274).** No name fits below one of 252, so `dnsWithin` and `==` would be two tables for one meaning, and an unknown host could be refused for a name that cannot
+  exist. At 250 there are 1,482 first labels below it, more than 16 KiB can list; at 251 there are 38, which it could.

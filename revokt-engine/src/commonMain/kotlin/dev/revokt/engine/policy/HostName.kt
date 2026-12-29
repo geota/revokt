@@ -8,9 +8,18 @@ import dev.revokt.engine.walker.SubjectNames
 /** What a condition takes the host for (spec §4.1 "The host"). */
 internal object HostName {
     private const val MAX_NAME = 253
+
+    /**
+     * The longest suffix. 1,482 labels of one or two characters still fit below it, and far more below a shorter one, so no
+     * condition can list every name below a suffix (spec §4.1 "The host").
+     */
+    const val MAX_SUFFIX: Int = 250
     private const val MAX_LABEL = 63
     private const val MAX_HEX = 4
     private const val V6_GROUPS = 8
+
+    /** The longest text of an IPv6 address: six groups, and an IPv4 address. */
+    private const val MAX_ADDRESS = 45
 
     /**
      * The DNS name in [host], which is host': "" for an IP address, which is known to have none, and null where it cannot
@@ -26,11 +35,19 @@ internal object HostName {
 
     /** Whether [text] is a DNS name as host' writes one. No name's last label is a number: resolvers read an address there. */
     fun isName(text: String): Boolean {
+        if (text.length > MAX_NAME) return false
         val labels = text.split('.')
-        return text.length <= MAX_NAME &&
-            labels.all { it.length in 1..MAX_LABEL && it.all { c -> c in 'a'..'z' || c in '0'..'9' || c in "-_" } } &&
+        return labels.all {
+            it.length in 1..MAX_LABEL &&
+                it.all { c ->
+                    c in 'a'..'z' || c in '0'..'9' || c in "-_"
+                }
+        } &&
             !isNumber(labels.last())
     }
+
+    /** Whether [text] is a DNS name that a condition can take every name within. */
+    fun isSuffix(text: String): Boolean = text.length <= MAX_SUFFIX && isName(text)
 
     /** [host], then what follows each of its dots: every name it is within, the longest first. */
     fun suffixes(host: String): Sequence<String> =
@@ -43,8 +60,14 @@ internal object HostName {
 
     /** Four decimal numbers, or RFC 4291's text of an IPv6 address, which the JDK can give in brackets and with a zone. */
     private fun isAddress(text: String): Boolean {
-        val bare = if (text.startsWith('[') && text.endsWith(']')) text.substring(1, text.length - 1) else text
-        return isIpv4(text) || (isIpv6(bare.substringBefore('%')) && isZone(bare.substringAfter('%', "0")))
+        val bracketed = text.startsWith('[') && text.endsWith(']') && text.length > 1
+        val from = if (bracketed) 1 else 0
+        val to = if (bracketed) text.length - 1 else text.length
+        val zone = text.indexOf('%')
+        val end = if (zone < 0) to else zone
+        // Any longer text is none, and is not split.
+        if (end - from > MAX_ADDRESS) return false
+        return isIpv4(text) || (isIpv6(text.substring(from, end)) && (zone < 0 || isZone(text.substring(zone + 1, to))))
     }
 
     private fun isZone(text: String): Boolean =
