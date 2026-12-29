@@ -83,6 +83,7 @@ internal class RevoktEvaluator(
                 source = request.chainSource,
                 preload = indexed.preload,
                 origins = indexed.shipped,
+                tlsScts = request.tlsScts,
             )
         return run(Route.EVALUATOR, input, indexed, verified = verified != null, nowMillis = request.nowMillis).verdict
     }

@@ -39,7 +39,7 @@ public enum class Rule(
     /**
      * The SCTs of the connection, those of the TLS extension included, do not meet the Certificate Transparency policy,
      * and would not if every one revokt could not judge were good (L4, spec §5.7); exemptable by `exempt()`. An `X509TrustManager` is not shown the SCTs of the TLS extension, so there it is
-     * [CT_UNVERIFIED].
+     * [CT_UNVERIFIED]; a caller that sees them gives them to `EvaluationRequest.Builder.tlsScts`.
      */
     CT(RuleClass.EVIDENCE, Layer.CT, true),
 

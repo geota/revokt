@@ -123,7 +123,7 @@ internal class PlainDelegate(
 /**
  * A consumer-written delegate over [root] whose `getAcceptedIssuers()` is [anchors] ((h)'s custom-delegate rows), and
  * whose 3-arg and 5-arg `checkServerTrusted` are [root]'s through `X509TrustManagerExtensions`, the 5-arg one only
- * counted ([fiveArgCalls]): AOSP's `RootTrustManager` declares it, and revokt never calls it before M3 (android.md).
+ * counted ([fiveArgCalls]): AOSP's `RootTrustManager` declares it, and revokt never calls it (android.md).
  */
 internal class ScriptedDelegate(
     private val root: X509TrustManager,
