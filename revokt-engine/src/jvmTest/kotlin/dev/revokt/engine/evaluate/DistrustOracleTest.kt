@@ -16,6 +16,7 @@ import dev.revokt.engine.evaluate.DistrustPlatformTest.Companion.LOOSE
 import dev.revokt.engine.walker.PlatformPaths
 import dev.revokt.engine.walker.StepFour
 import dev.revokt.engine.walker.bytesHash
+import dev.revokt.testing.FixtureCert
 import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Timeout
 import java.security.cert.CertificateException
@@ -27,7 +28,8 @@ import kotlin.test.assertTrue
 /**
  * Spec §4.2 "Which path counts", stated a second time ([Oracle]) and compared with the evaluator over every combination of
  * one to three paths of one leaf: each in date or not, past its root's date or not, listed by OneCRL or not, accepted by the
- * platform or not, in every order; under no condition and under one that hits no path, the first or the second. The platform names the first path, with its root or without, or fails, or has no host.
+ * platform or not, in every order; under no condition and under one that hits no path, the first or the second, or whose hit is
+ * that the key of one of those two roots cannot be read. The platform names the first path, with its root or without, or fails, or has no host.
  */
 @Timeout(180)
 class DistrustOracleTest : NoPathFixtures() {
@@ -49,7 +51,7 @@ class DistrustOracleTest : NoPathFixtures() {
         val asked: List<Int>,
     )
 
-    /** The rule, step by step as §4.2 numbers it. [distrusted] is the path the condition hits, [NO_PATH] for none. */
+    /** The rule, step by step as §4.2 numbers it. [distrusted] is the path whose root the condition hits, [NO_PATH] for none. */
     private class Oracle(
         private val ways: List<Way>,
         private val named: Boolean,
@@ -64,13 +66,16 @@ class DistrustOracleTest : NoPathFixtures() {
         /** The condition hits [i]'s root, which is on the path only when the platform named it. */
         private fun policy(i: Int) = i == distrusted && ways[i].placed
 
+        /** The condition is on issuers, and those above the last certificate of [i] are missing. */
+        private fun open(i: Int) = condition && !ways[i].placed
+
         private fun dated(i: Int) = dates && ways[i].dated && ways[i].placed
 
         private fun full(i: Int) = ways[i].inDate && ways[i].placed
 
         private fun hit(i: Int) = ways[i].listed || dated(i) || policy(i)
 
-        private fun clean(i: Int) = ways[i].inDate && !hit(i) && (!dates || ways[i].placed)
+        private fun clean(i: Int) = ways[i].inDate && !hit(i) && !open(i) && (!dates || ways[i].placed)
 
         private fun ask(i: Int) {
             asked += i
@@ -101,7 +106,8 @@ class DistrustOracleTest : NoPathFixtures() {
 
         private fun plain(found: List<Int>): Int {
             val live = aggregated(found).filter { ways[it].inDate }
-            return live.firstOrNull { !hit(it) }
+            return live.firstOrNull { !hit(it) && !open(it) }
+                ?: live.firstOrNull { !hit(it) }
                 ?: live.firstOrNull()
                 ?: aggregated(found).firstOrNull(::hit)
                 ?: found.firstOrNull { ways[it].listed }
@@ -110,7 +116,7 @@ class DistrustOracleTest : NoPathFixtures() {
 
         /** 2, after the re-walk: the first path if it is still reported, then those past their date. */
         private fun lastQuestions(found: List<Int>) {
-            val firstOpen = 0 !in confirmed && 0 !in asked && ways[0].inDate
+            val firstOpen = 0 !in confirmed && 0 !in asked && ways[0].inDate && (dates || !open(0))
             if (asks && firstOpen && plain(found) == 0) ask(0)
             for (i in found.drop(1).filter { dates && full(it) && dated(it) }) {
                 if (asked.size < 2 && confirmed.none(::full)) ask(i)
@@ -147,10 +153,10 @@ class DistrustOracleTest : NoPathFixtures() {
             val plain = plain(found)
             val held = found.filter { dates && it in confirmed && full(it) }
             val reported = held.firstOrNull().takeIf { held.all(::dated) } ?: plain
-            val tested = plain in confirmed && ways[plain].inDate
+            val tested = listOf(plain, reported).all { it in confirmed && ways[it].inDate && !open(it) }
             val rules =
                 setOfNotNull(
-                    Rule.ONECRL.takeIf { lists(found, plain) },
+                    Rule.ONECRL.takeIf { lists(found, plain) || ways[reported].listed },
                     Rule.DISTRUST.takeIf { distrusts(found, plain, reported) },
                     Rule.POLICY.takeIf { policy(plain) || policy(reported) },
                     Rule.DISTRUST_UNCHECKED.takeIf { dates && reported !in held && held.none(::clean) },
@@ -168,12 +174,13 @@ class DistrustOracleTest : NoPathFixtures() {
     private fun expected(
         ways: List<Way>,
         mode: Mode,
-        distrusted: Int?,
+        asked: Asked?,
         dates: Boolean = true,
     ): Outcome {
         val strict = ways.indices.filter { ways[it].strict }
         val named = mode == Mode.NAMED
-        val at = distrusted?.let { strict.indexOf(it) }
+        // A key that cannot be read can be the distrusted one.
+        val at = asked?.let { strict.indexOf(maxOf(it.distrusted, it.unread)) }
         val oracle = Oracle(strict.map { ways[it] }, named && ways[0].strict, at, dates)
         val plain = oracle.outcome()
         // With no path in date every presented certificate is tested by L1 and L2 (onecrl.md §4 "In date").
@@ -202,20 +209,38 @@ class DistrustOracleTest : NoPathFixtures() {
     private fun hides(paths: List<Pair<Boolean, Set<Rule>>>) =
         paths.any { it.second.isNotEmpty() } && paths.none { (inDate, adds) -> inDate && adds.isEmpty() }
 
-    /** The certificates of three paths, and the policy whose condition distrusts the root at [distrusted] of them. */
+    /** A condition that distrusts the root of path [distrusted] and cannot read the key of that of [unread], [NO_PATH] for none. */
+    private data class Asked(
+        val distrusted: Int = NO_PATH,
+        val unread: Int = NO_PATH,
+    )
+
+    /** The certificates of three paths, and the policy whose condition is [asked] about them. */
     private inner class Chains(
-        private val distrusted: Int?,
+        private val asked: Asked?,
     ) {
         private val cw = ConditionWorld()
-        private val roots = List(PATHS) { if (it == distrusted) cw.root("R$it", cw.p256()) else cw.root("R$it") }
+        private val roots =
+            List(PATHS) {
+                when (it) {
+                    asked?.distrusted -> cw.root("R$it", cw.p256())
+                    asked?.unread -> cw.unreadRoot("R$it")
+                    else -> cw.root("R$it")
+                }
+            }
         private val unrelated = cw.root("Unrelated")
         private val ca = cw.ca("I", roots[0])
         private val end = cw.leaf(ca)
-        private val live = roots.map { cw.cross(ca, it) }
-        private val old = roots.map { cw.expired { cw.cross(ca, it) } }
+        private val live = roots.mapIndexed(::under)
+        private val old = cw.expired { roots.mapIndexed(::under) }
         private val loose = listOf(live, old).map { all -> all.map { cw.w.withOuterAlgorithm(it, LOOSE) } }
         val policy =
-            if (distrusted == null) RevoktPolicy.DEFAULT else RevoktPolicy.DEFAULT.distrusting(Conditions.P256_ISSUERS)
+            if (asked == null) RevoktPolicy.DEFAULT else RevoktPolicy.DEFAULT.distrusting(Conditions.P256_ISSUERS)
+
+        private fun under(
+            i: Int,
+            root: FixtureCert,
+        ) = cw.cross(ca, root).also { if (i == asked?.unread) cw.unreadSigned(it) }
 
         private fun certificate(
             ways: List<Way>,
@@ -237,14 +262,14 @@ class DistrustOracleTest : NoPathFixtures() {
             val byHash = certs.withIndex().associate { (i, c) -> c.bytesHash to i }
             val anchors = roots.filterIndexed { i, _ -> i >= ways.size || ways[i].placed }
             val f = cw.fixture(listOf(end) + certs, anchors)
-            val asked = ArrayList<Int>()
+            val questions = ArrayList<Int>()
             val first = listOfNotNull(end, certs[0], roots[0].takeIf { ways[0].placed }).map { it.der }
             val paths =
                 PlatformPaths { _, path ->
                     when {
                         path != null -> {
                             val i = byHash.getValue(path[1].toByteString().sha256())
-                            asked += i
+                            questions += i
                             path.takeIf { ways[i].accepted }
                         }
 
@@ -282,7 +307,7 @@ class DistrustOracleTest : NoPathFixtures() {
                 ) { decideOver(f, stepFour = StepFour(host, paths))(it) }
             val e = run.evaluate(keepAnswers = true)
             val verdict: Verdict = if (shadow) assertNotNull(e.shadow(policy.form)) else e.verdict
-            if (verdict.path.status == PathStatus.NOT_DER) return Outcome(NO_PATH, verdict.rules, asked)
+            if (verdict.path.status == PathStatus.NOT_DER) return Outcome(NO_PATH, verdict.rules, questions)
             val reported =
                 e
                     .detail()
@@ -293,11 +318,17 @@ class DistrustOracleTest : NoPathFixtures() {
             // The shadow's own path shows in its anchor alone; a path named without its root ends at the CA.
             val ends = roots.withIndex().associate { (i, r) -> r.bytesHash to i } + byHash
             val shown = if (anchor == null) reported else ends[anchor]
-            return Outcome(assertNotNull(shown), verdict.rules, asked)
+            return Outcome(assertNotNull(shown), verdict.rules, questions)
         }
     }
 
-    private val conditions = listOf(null, NO_PATH, 0, 1).associateWith { Chains(it) }
+    private val conditions =
+        (
+            listOf(null, Asked()) +
+                listOf(0, 1).flatMap {
+                    listOf(Asked(it), Asked(unread = it))
+                }
+        ).associateWith(::Chains)
 
     /** Every combination of strict ones, or with [loose] those of which some, not all, are not strict DER. */
     private fun each(
@@ -328,7 +359,7 @@ class DistrustOracleTest : NoPathFixtures() {
 
     @Test
     fun `every combination of up to three paths gives what the rule says, enforced and in the shadow`() {
-        assertEquals(41_496, compare(loose = false))
+        assertEquals(62_244, compare(loose = false))
     }
 
     @Test
@@ -340,12 +371,12 @@ class DistrustOracleTest : NoPathFixtures() {
     private fun compare(loose: Boolean): Int {
         var compared = 0
         each(loose) { ways, mode ->
-            for ((distrusted, chains) in conditions) {
-                val at = "$mode distrusted=$distrusted $ways"
-                val expected = expected(ways, mode, distrusted)
+            for ((asked, chains) in conditions) {
+                val at = "$mode $asked $ways"
+                val expected = expected(ways, mode, asked)
                 assertEquals(expected, chains.evaluated(ways, mode, dates = true, shadow = false), at)
                 assertTrue(expected.asked.size <= 2, at)
-                if (distrusted != null) {
+                if (asked != null) {
                     val shadow = chains.evaluated(ways, mode, dates = true, shadow = true)
                     assertEquals(expected.rules, shadow.rules, "shadow $at")
                     assertEquals(expected.reported, shadow.reported, "shadow $at")

@@ -24,33 +24,50 @@ import dev.revokt.engine.walker.RootIdentity
 import dev.revokt.engine.walker.WalkerCerts
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.bytesHash
+import dev.revokt.engine.walker.keyHash
+import dev.revokt.testing.CertId
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.FixtureOids
 import dev.revokt.testing.FixtureWorld
+import dev.revokt.testing.KeyId
 import dev.revokt.testing.SymKey
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 
 /** The two conditions of docs/design/policy.md §2 and others, as compiled, with the chains to ask them about. */
 internal object Conditions {
-    private fun compiled(
+    private const val ISSUER = ""","cert.isIssuer":[false,true]"""
+    private const val SYSTEM = ""","root.isSystem":[false,true]"""
+
+    /** A condition on P-256 keys and what [axes] adds. */
+    private fun p256(
         expression: String,
-        vararg positions: String,
+        axes: String,
+        distrusts: String,
     ): DistrustCondition =
         DistrustCondition.parse(
-            """{"conditionFormat":1,"facts":1,"expression":"$expression","distrusts":{"EC_P256":[""" +
-                positions.joinToString { "\"$it\"" } + "]}}",
+            """{"conditionFormat":1,"facts":1,"expression":"$expression",""" +
+                """"axes":{"cert.key":[["EC_P256"]]$axes},"distrusts":"$distrusts"}""",
         )
 
-    val P256_ISSUERS = compiled("p256-issuers", "ISSUER_SYSTEM")
-    val P256_ANYWHERE =
-        compiled("p256-anywhere", "LEAF_SYSTEM", "LEAF_ADDED", "ISSUER_SYSTEM", "ISSUER_ADDED")
+    val P256_ISSUERS = p256("p256-issuers", ISSUER + SYSTEM, "10")
+    val P256_ANYWHERE = p256("p256-anywhere", "", "8")
 
     /** `!cert.isIssuer && cert.key == "EC_P256"`. */
-    val P256_LEAF = compiled("p256-leaf", "LEAF_SYSTEM", "LEAF_ADDED")
+    val P256_LEAF = p256("p256-leaf", ISSUER, "8")
 
     /** `!cert.isIssuer && root.isSystem && cert.key == "EC_P256"`. */
-    val P256_LEAF_SYSTEM = compiled("p256-leaf-system", "LEAF_SYSTEM")
+    val P256_LEAF_SYSTEM = p256("p256-leaf-system", ISSUER + SYSTEM, "40")
+
+    /** `cert.spkiSha256 in [...]`, over the keys of [blocked]. */
+    fun blocking(vararg blocked: FixtureCert): DistrustCondition =
+        DistrustCondition.parse(
+            """{"conditionFormat":1,"facts":1,"expression":"blocked",""" +
+                """"axes":{"cert.spkiSha256":[[${blocked.map {
+                    it.keyHash.hex()
+                }.sorted().joinToString { "\"$it\"" }}]]},""" +
+                """"distrusts":"8"}""",
+        )
 }
 
 /** This policy with [condition]. */
@@ -64,13 +81,16 @@ internal fun distrusted(
     c: FixtureCert,
     isIssuer: Boolean,
     onReportedPath: Boolean = true,
+    key: KeyAlgorithm? = KeyAlgorithm.EC_P256,
+    restedOnUnknown: Boolean = false,
 ): Finding.DistrustedCertificate =
     Finding.DistrustedCertificate
         .Builder()
         .certSha256(c.bytesHash.toByteArray())
-        .key(KeyAlgorithm.EC_P256)
+        .key(key)
         .isIssuer(isIssuer)
         .onReportedPath(onReportedPath)
+        .restedOnUnknown(restedOnUnknown)
         .build()
 
 /** A world of certificates and one evaluation over them. Anchors named in [added] are not the platform's. */
@@ -90,6 +110,15 @@ internal class ConditionWorld {
         issuer: FixtureCert,
         key: SymKey = w.key(),
     ): FixtureCert = w.cert(cn, w.name(cn), issuer.subject, key, issuer.key)
+
+    private val links = HashSet<Pair<CertId, KeyId>>()
+
+    /** A root whose key's algorithm cannot be read, which signed the certificates given to [unreadSigned]. */
+    fun unreadRoot(cn: String): FixtureCert = w.name(cn).let { w.endEntity(cn, it, it, UNREAD_SPKI) }
+
+    /** [child] is signed by the key of an [unreadRoot]. */
+    fun unreadSigned(child: FixtureCert): FixtureCert =
+        child.also { links += CertId.of(it.tbs) to KeyId.of(UNREAD_SPKI) }
 
     /** Another certificate of [ca], its name and key, under [issuer]. */
     fun cross(
@@ -124,7 +153,7 @@ internal class ConditionWorld {
             "",
             presented.map { it.der },
             anchors.map { it.der },
-            w.ok,
+            w.ok + links,
             ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND),
             preload = preload.map { it.der },
         )
@@ -163,6 +192,13 @@ internal class ConditionWorld {
     }
 
     private companion object {
+        /** An RSA key under an OID that ends inside an arc. */
+        val UNREAD_SPKI: ByteArray =
+            TestDer.seq(
+                TestDer.seq(TestDer.tlv(0x06, TestDer.bytes(0x2a, 0x86))),
+                TestDer.tlv(0x03, TestDer.bytes(0x00, 0x01)),
+            )
+
         val P256_SPKI: ByteArray =
             KeyPairGenerator
                 .getInstance("EC")

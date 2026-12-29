@@ -54,7 +54,7 @@ class ConditionRouteTest {
     private val condition =
         DistrustCondition.parse(
             """{"conditionFormat":1,"facts":1,"expression":"P-256 issuers",""" +
-                """"distrusts":{"EC_P256":["ISSUER_SYSTEM","ISSUER_ADDED"]}}""",
+                """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true]},"distrusts":"4"}""",
         )
 
     private fun delegate(accepts: Boolean) =

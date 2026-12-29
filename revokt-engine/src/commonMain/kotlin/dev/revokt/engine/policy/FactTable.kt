@@ -1,0 +1,258 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+package dev.revokt.engine.policy
+
+import dev.revokt.KeyAlgorithm
+import dev.revokt.engine.json.JsonArray
+import dev.revokt.engine.json.JsonBoolean
+import dev.revokt.engine.json.JsonObject
+import dev.revokt.engine.json.JsonString
+import dev.revokt.engine.json.JsonValue
+
+/**
+ * The facts a table can depend on, in the order of its axes (spec §4.1 "The facts"). For one whose values are names
+ * [rank] gives the place of a name a group can list, by which names and groups are sorted, and null for any other text;
+ * a bool has no [rank].
+ */
+internal enum class Fact(
+    val id: String,
+    val rank: ((String) -> String?)? = null,
+) {
+    /** `UNKNOWN` is no name a group can list: its group is the rest. */
+    KEY("cert.key", { name ->
+        KeyAlgorithm.entries
+            .find { it.name == name && it != KeyAlgorithm.UNKNOWN }
+            ?.let { ('a' + it.ordinal).toString() }
+    }),
+    IS_ISSUER("cert.isIssuer"),
+    IS_SYSTEM("root.isSystem"),
+    SPKI_SHA256("cert.spkiSha256", { hash ->
+        hash.takeIf { it.length == 64 && it.all { c -> c in "0123456789abcdef" } }
+    }),
+}
+
+/**
+ * One fact the answers of a table depend on, with the [groups] of values that share theirs. The values no group lists are
+ * one more, the last. A bool has no [groups]: false is its first and true its second.
+ */
+internal data class Axis(
+    val fact: Fact,
+    val groups: List<List<String>>? = null,
+) {
+    private val byName: Map<String, Int> =
+        groups.orEmpty().flatMapIndexed { group, names -> names.map { it to group } }.toMap()
+
+    /** How many groups there are, the rest included. */
+    val size: Int = if (groups == null) 2 else groups.size + 1
+
+    /** Every group. */
+    val all: IntRange get() = 0 until size
+
+    fun groupOf(name: String): Int = byName[name] ?: (size - 1)
+
+    fun groupOf(value: Boolean): Int = if (value) 1 else 0
+}
+
+/** Which of the combinations that were read answer true. */
+internal enum class Answer { NONE, SOME, ALL }
+
+/**
+ * The answers of an expression over facts (spec §4.1 "The compiled form"): one for each combination of the groups of
+ * [axes], the last axis changing fastest. Two tables with equal answers for every value are equal once each is
+ * [smallest].
+ */
+internal class FactTable(
+    val axes: List<Axis>,
+    private val answers: BooleanArray,
+) {
+    init {
+        require(answers.size.toLong() == combinations(axes)) { "the table's length does not fit its axes" }
+    }
+
+    /** What the table answers over every combination of the groups [tried] gives for each axis. */
+    fun read(tried: (Axis) -> Iterable<Int>): Answer {
+        val groups = axes.map(tried)
+        var yes = false
+        var no = false
+
+        fun visit(
+            axis: Int,
+            at: Int,
+        ) {
+            if (axis == axes.size) {
+                if (answers[at]) yes = true else no = true
+                return
+            }
+            for (group in groups[axis]) {
+                if (yes && no) return
+                visit(axis + 1, at * axes[axis].size + group)
+            }
+        }
+        visit(0, 0)
+        return if (!yes) {
+            Answer.NONE
+        } else if (no) {
+            Answer.SOME
+        } else {
+            Answer.ALL
+        }
+    }
+
+    /**
+     * The one table with these answers that has no group, name or axis to spare: groups whose answers are all equal are
+     * one, a name that answers as the rest does is not listed, and a fact that changes nothing has no axis.
+     */
+    fun smallest(): FactTable {
+        val merged = axes.indices.map(::merged)
+        val kept = axes.indices.filter { merged[it].size > 1 }
+        val small =
+            kept.map { i ->
+                val axis = axes[i]
+                axis.copy(groups = axis.groups?.let { names -> merged[i].dropLast(1).map { names(axis, it) } })
+            }
+        val strides = strides()
+        val out =
+            BooleanArray(combinations(small).toInt()) { index ->
+                var rest = index
+                var at = 0
+                for (k in kept.indices.reversed()) {
+                    at += merged[kept[k]][rest % small[k].size].first() * strides[kept[k]]
+                    rest /= small[k].size
+                }
+                answers[at]
+            }
+        return FactTable(small, out)
+    }
+
+    /** The groups of axis [i] that share all their answers, together: in the order of their names, the rest last. */
+    private fun merged(i: Int): List<List<Int>> {
+        val axis = axes[i]
+        val stride = strides()[i]
+        val slices = List(axis.size) { StringBuilder(answers.size / axis.size) }
+        for ((index, answer) in answers.withIndex()) slices[index / stride % axis.size].append(if (answer) '1' else '0')
+        val (rest, listed) =
+            axis.all
+                .groupBy { slices[it].toString() }
+                .values
+                .partition { axis.size - 1 in it }
+        return (if (axis.groups == null) listed else listed.sortedBy { rank(axis, names(axis, it).first()) }) + rest
+    }
+
+    private fun names(
+        axis: Axis,
+        merged: List<Int>,
+    ): List<String> = merged.flatMap { axis.groups.orEmpty()[it] }.sortedBy { rank(axis, it) }
+
+    private fun rank(
+        axis: Axis,
+        name: String,
+    ): String = checkNotNull(axis.fact.rank?.invoke(name)) { "$name is no ${axis.fact.id}" }
+
+    /** How far apart two neighbouring groups of each axis are. */
+    private fun strides(): List<Int> = axes.indices.map { i -> axes.drop(i + 1).fold(1) { n, axis -> n * axis.size } }
+
+    /** The `axes` member of the compiled form. */
+    fun axesJson(): String =
+        axes.joinToString(",", "{", "}") { axis ->
+            val groups =
+                axis.groups?.joinToString(",", "[", "]") { names ->
+                    names.joinToString(",", "[", "]") { "\"$it\"" }
+                }
+            "\"${axis.fact.id}\":${groups ?: "[false,true]"}"
+        }
+
+    /** The answers as hex digits, the first in the highest bit of the first digit, and unused bits 0. */
+    fun answersHex(): String =
+        answers.asList().chunked(BITS).joinToString("") { bits ->
+            bits
+                .foldIndexed(0) { i, digit, bit -> if (bit) digit or (TOP_BIT shr i) else digit }
+                .toString(HEX)
+        }
+
+    override fun equals(other: Any?): Boolean =
+        other is FactTable && axes == other.axes && answers.contentEquals(other.answers)
+
+    override fun hashCode(): Int = HASH_FACTOR * axes.hashCode() + answers.contentHashCode()
+
+    companion object {
+        /** The most combinations a table has, before and after [smallest]. */
+        const val MAX_COMBINATIONS: Int = 16_384
+        private const val BITS = 4
+        private const val TOP_BIT = 8
+        private const val HEX = 16
+        private const val HASH_FACTOR = 31
+
+        /** How many combinations [axes] have. Each has far fewer groups than would overflow the product. */
+        private fun combinations(axes: List<Axis>): Long = axes.fold(1L) { n, axis -> n * axis.size }
+
+        /** @throws IllegalArgumentException for more than [MAX_COMBINATIONS], naming the facts that cost most. */
+        fun requireSize(axes: List<Axis>) {
+            val n = combinations(axes)
+            require(n <= MAX_COMBINATIONS) {
+                "$n combinations, over $MAX_COMBINATIONS: " +
+                    axes.sortedByDescending { it.size }.joinToString { "${it.fact.id} has ${it.size}" }
+            }
+        }
+
+        /**
+         * The table of the compiled form's members [axes] and [answers], the latter named [name] in messages.
+         *
+         * @throws IllegalArgumentException for anything [axesJson] and [answersHex] of a [smallest] table do not write.
+         */
+        fun parse(
+            axes: JsonValue?,
+            answers: JsonValue?,
+            name: String,
+        ): FactTable {
+            require(axes is JsonObject) { "axes is not an object" }
+            val unknown = axes.keys.filter { id -> Fact.entries.none { it.id == id } }
+            require(unknown.isEmpty()) { "axes names an unknown fact" }
+            val read = Fact.entries.filter { it.id in axes.keys }.map { axis(it, axes[it.id]) }
+            requireSize(read)
+            require(answers is JsonString) { "$name is not a string" }
+            val table = FactTable(read, bits(answers.value, combinations(read).toInt(), name))
+            require(table.smallest() == table) { "the table is not the smallest one with its answers, in order" }
+            return table
+        }
+
+        private fun axis(
+            fact: Fact,
+            value: JsonValue?,
+        ): Axis {
+            require(value is JsonArray) { "axes.${fact.id} is not an array" }
+            val rank = fact.rank
+            if (rank == null) {
+                require(value.items.map { (it as? JsonBoolean)?.value } == listOf(false, true)) {
+                    "axes.${fact.id} is not [false,true]"
+                }
+                return Axis(fact)
+            }
+            val groups =
+                value.items.map { group ->
+                    require(group is JsonArray && group.size > 0) { "axes.${fact.id} has a group that lists nothing" }
+                    group.items.map { item ->
+                        val name = (item as? JsonString)?.value
+                        require(name != null && rank(name) != null) { "axes.${fact.id} lists a value it cannot" }
+                        name
+                    }
+                }
+            val names = groups.flatten()
+            require(names.toSet().size == names.size) { "axes.${fact.id} lists a value twice" }
+            return Axis(fact, groups)
+        }
+
+        private fun bits(
+            hex: String,
+            size: Int,
+            name: String,
+        ): BooleanArray {
+            require(hex.length == (size + BITS - 1) / BITS) { "$name does not have one bit for each combination" }
+            require(hex.all { it in "0123456789abcdef" }) { "$name is not lowercase hex digits" }
+
+            fun bit(i: Int) = hex[i / BITS].digitToInt(HEX) and (TOP_BIT shr i % BITS) != 0
+            require((size until hex.length * BITS).none(::bit)) { "$name sets a bit that stands for nothing" }
+            return BooleanArray(size, ::bit)
+        }
+    }
+}

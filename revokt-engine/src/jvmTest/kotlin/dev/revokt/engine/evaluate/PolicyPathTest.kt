@@ -31,6 +31,7 @@ import dev.revokt.engine.walker.WalkerHarness
 import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.keyHash
 import dev.revokt.testing.FixtureCert
+import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -201,6 +202,33 @@ class PolicyPathTest {
     }
 
     @Test
+    fun `a blocked key is distrusted wherever it is on a path, in every certificate of it`() {
+        val a = cw.root("A")
+        val b = cw.root("B")
+        val i = cw.ca("I", a)
+        val iB = cw.cross(i, b)
+        val leaf = cw.leaf(i)
+        val presented = listOf(leaf, i, iB)
+
+        fun evaluated(vararg blocked: FixtureCert) =
+            cw.run(presented, listOf(a, b), RevoktPolicy.DEFAULT.distrusting(Conditions.blocking(*blocked))).evaluate()
+
+        fun hits(e: Evaluated) = distrusted(e.verdict).map { it.certSha256.toByteString() }
+        // The intermediate's key is in both its certificates; a root's is on one path alone.
+        val issuer = evaluated(i)
+        issuer.rejectedBy(Rule.POLICY)
+        assertEquals(listOf(i.bytesHash, iB.bytesHash), hits(issuer))
+        val end = evaluated(leaf)
+        end.rejectedBy(Rule.POLICY)
+        assertNull(end.detail().rewalkEnd, "the leaf is on every path")
+        evaluated(a, b).rejectedBy(Rule.POLICY)
+        val lifted = evaluated(a)
+        lifted.accepted(leaf, iB, b)
+        assertEquals(listOf(a.bytesHash), hits(lifted))
+        evaluated(cw.root("C")).accepted(leaf, i, a)
+    }
+
+    @Test
     fun `a leaf that is itself an anchor is asked about as a leaf`() {
         val self = cw.p256SelfIssued()
 
@@ -342,7 +370,7 @@ class PolicyPathTest {
         val iB = cw.cross(i, b)
         val leaf = cw.leaf(i)
         val origins = cw.origins(listOf(a, b))
-        val unread = FoundPath(listOf(of(leaf), Unread(of(i)), of(a)), TerminalKind.ANCHOR)
+        val unplaced = FoundPath(listOf(leaf, i, a).map(::of), TerminalKind.ANCHOR) { false }
         val clean = FoundPath(listOf(leaf, iB, b).map(::of), TerminalKind.ANCHOR)
 
         fun result(
@@ -351,26 +379,74 @@ class PolicyPathTest {
         ): PathLayerResult {
             val tester = PathTester(PathRules(listed(*lists.toTypedArray()).pathEvidence, P256_ISSUERS, origins))
             paths.forEach(tester::add)
-            if (paths.first() === unread) assertTrue(tester.worthSearching, "another path may be readable")
+            if (paths.first() === unplaced) assertTrue(tester.worthSearching, "another path may have its root")
             return tester.result()
         }
-        for ((n, r) in listOf(result(unread, clean), result(clean, unread)).withIndex()) {
+        for ((n, r) in listOf(result(unplaced, clean), result(clean, unplaced)).withIndex()) {
             assertEquals(1 - n, r.reported)
             assertTrue(r.conditionTested)
             assertEquals(emptySet(), r.rules)
         }
-        val beside = result(unread, clean, lists = listOf(iB))
+        val beside = result(unplaced, clean, lists = listOf(iB))
         assertEquals(0, beside.reported, "never pushed to a path OneCRL lists")
         assertEquals(emptySet(), beside.rules)
         assertTrue(!beside.conditionTested)
     }
 
-    private fun of(c: FixtureCert): PathMatchCertificate = MatchKeys.of(WalkerCerts.parse(c.der))
+    @Test
+    fun `a certificate whose key cannot be read is a hit wherever some key would be, and another path lifts it`() {
+        val a = cw.unreadRoot("A")
+        val b = cw.root("B")
+        val i = cw.ca("I", b)
+        val under = cw.unreadSigned(cw.cross(i, a))
+        val leaf = cw.leaf(i)
 
-    /** [cert] with a key revokt cannot read. */
-    private class Unread(
-        cert: PathMatchCertificate,
-    ) : PathMatchCertificate by cert {
-        override val algorithm = null
+        fun evaluated(
+            condition: DistrustCondition,
+            vararg presented: FixtureCert,
+        ) = cw.run(listOf(leaf) + presented, listOf(a, b), RevoktPolicy.DEFAULT.distrusting(condition)).evaluate()
+        val hit = distrusted(a, isIssuer = true, key = null, restedOnUnknown = true)
+        for (condition in listOf(P256_ISSUERS, P256_ANYWHERE)) {
+            val alone = evaluated(condition, under)
+            alone.rejectedBy(Rule.POLICY)
+            assertEquals(listOf(hit), distrusted(alone.verdict), "the finding names the certificate")
+            val lifted = evaluated(condition, under, i)
+            lifted.accepted(leaf, i, b)
+            assertEquals(listOf(false), distrusted(lifted.verdict).map { it.onReportedPath })
+        }
+        // The hash is of the bytes, so it is known where the algorithm is not.
+        evaluated(P256_LEAF, under).accepted(leaf, under, a)
+        evaluated(Conditions.blocking(b), under).accepted(leaf, under, a)
     }
+
+    @Test
+    fun `restedOnUnknown says whether the reported path's answer needed an unknown value`() {
+        val a = cw.root("A")
+        val p = cw.ca("P", a, cw.p256())
+        val leaf = cw.leaf(p)
+
+        fun rested(
+            condition: DistrustCondition,
+            origins: AnchorOrigins,
+        ) = distrusted(
+            cw
+                .run(listOf(leaf, p), listOf(a), RevoktPolicy.DEFAULT.distrusting(condition), origins = origins)
+                .evaluate()
+                .verdict,
+        ).map { it.restedOnUnknown }
+        assertEquals(listOf(false), rested(P256_ISSUERS, cw.origins(listOf(a))))
+        assertEquals(listOf(true), rested(P256_ISSUERS, AnchorOrigins.NONE))
+        assertEquals(listOf(false), rested(P256_ANYWHERE, AnchorOrigins.NONE), "whatever the root is")
+        // The same certificate on two paths: the reported one's answer, not the first's.
+        val origins = cw.origins(listOf(a))
+        val known = FoundPath(listOf(leaf, p, a).map(::of), TerminalKind.ANCHOR)
+        val open = FoundPath(listOf(leaf, p, a).map(::of), TerminalKind.ANCHOR, inDate = false) { false }
+        val tester = PathTester(PathRules(emptyMap(), P256_ISSUERS, origins))
+        listOf(open, known).forEach(tester::add)
+        val result = tester.result()
+        assertEquals(1, result.reported)
+        assertEquals(listOf(false), result.distrusted.map { it.restedOnUnknown })
+    }
+
+    private fun of(c: FixtureCert): PathMatchCertificate = MatchKeys.of(WalkerCerts.parse(c.der))
 }

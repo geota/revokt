@@ -513,7 +513,7 @@ class TestOutputsTest {
     @OptIn(RevoktInternalApi::class)
     fun `a distrusted certificate equals the one revokt builds from the same properties, and copies its hash`() {
         val sha256 = ByteArray(32) { 5 }
-        val finding = TestOutputs.distrustedCertificate(sha256, KeyAlgorithm.EC_P256, true, false)
+        val finding = TestOutputs.distrustedCertificate(sha256, KeyAlgorithm.EC_P256, true, false, true)
         val revokts =
             Finding.DistrustedCertificate
                 .Builder()
@@ -521,6 +521,7 @@ class TestOutputsTest {
                 .key(KeyAlgorithm.EC_P256)
                 .isIssuer(true)
                 .onReportedPath(false)
+                .restedOnUnknown(true)
                 .build()
         assertEquals(revokts, finding)
         assertEquals(finding, rebuild(finding))
@@ -528,10 +529,14 @@ class TestOutputsTest {
         sha256[0] = 9
         assertContentEquals(ByteArray(32) { 5 }, finding.certSha256)
         assertTrue("key=EC_P256" in finding.toString(), finding.toString())
-        assertNotEquals(
-            finding,
-            TestOutputs.distrustedCertificate(finding.certSha256, KeyAlgorithm.EC_P256, true, true),
-        )
+        for (other in listOf(
+            TestOutputs.distrustedCertificate(finding.certSha256, KeyAlgorithm.EC_P256, true, true, true),
+            TestOutputs.distrustedCertificate(finding.certSha256, KeyAlgorithm.EC_P256, true, false, false),
+            TestOutputs.distrustedCertificate(finding.certSha256, null, true, false, true),
+        )) {
+            assertNotEquals(finding, other)
+            assertEquals(other, rebuild(other))
+        }
     }
 
     @Test
@@ -774,7 +779,13 @@ class TestOutputsTest {
                 }
 
                 is Finding.DistrustedCertificate -> {
-                    TestOutputs.distrustedCertificate(f.certSha256, f.key, f.isIssuer, f.onReportedPath)
+                    TestOutputs.distrustedCertificate(
+                        f.certSha256,
+                        f.key,
+                        f.isIssuer,
+                        f.onReportedPath,
+                        f.restedOnUnknown,
+                    )
                 }
 
                 is Finding.PathHit -> {

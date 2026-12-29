@@ -99,6 +99,43 @@ class PolicyUncheckedTest {
     }
 
     @Test
+    fun `a throw once the path was tested in full leaves the condition answered`() {
+        val engine = StubEngine { throw IllegalStateException("query") }
+        val policy = RevoktPolicy.DEFAULT.distrusting(P256_ISSUERS)
+        val e = cw.run(listOf(leaf, i), listOf(root), policy, engine = engine).evaluate()
+        assertEquals(setOf(Rule.ENGINE_ERROR), assertIs<Verdict.Accepted>(e.verdict).rules)
+        // A hit stands beside the throw.
+        val p = cw.ca("P", root, cw.p256())
+        val hit = cw.run(listOf(cw.leaf(p), p), listOf(root), policy, engine = engine).evaluate().verdict
+        assertEquals(setOf(Rule.POLICY, Rule.ENGINE_ERROR), assertIs<Verdict.Rejected>(hit).rules)
+    }
+
+    @Test
+    fun `a path the dates report in place of a tested one must be tested in full too`() {
+        val other = cw.root("Other")
+        val iOther = cw.cross(i, other)
+
+        fun path(vararg certs: FixtureCert?) =
+            FoundPath(certs.map { c -> c?.let { MatchKeys.of(WalkerCerts.parse(it.der)) } }, TerminalKind.ANCHOR)
+        val rules =
+            PathRules(emptyMap(), P256_ISSUERS, cw.origins(listOf(root, other)), distrustFile(other to PAST))
+
+        fun result(replacement: FoundPath): PathLayerResult {
+            val tester = PathTester(rules)
+            // The dates need the leaf, which a condition on issuers does not.
+            tester.add(path(null, i, root))
+            tester.add(replacement)
+            return tester.result()
+        }
+        for ((complete, issuer) in listOf(true to iOther, false to null)) {
+            val r = result(path(leaf, issuer, other))
+            assertEquals(1, r.reported)
+            assertEquals(complete, r.conditionTested)
+            assertEquals(setOf(Rule.DISTRUST), r.rules)
+        }
+    }
+
+    @Test
     fun `it fires with no L1 or L2 generation and with CRLite unasked`() {
         for (snapshot in listOf(snapshot(), listed())) {
             assertUnchecked("$snapshot", setOf(Rule.NO_ISSUER)) {
@@ -138,7 +175,7 @@ class PolicyUncheckedTest {
             setOf(Rule.POLICY, Rule.POLICY_UNCHECKED),
             assertIs<Verdict.Rejected>(both.verdict).rules,
         )
-        assertEquals(listOf(distrusted(p, isIssuer = true)), distrusted(both.verdict))
+        assertEquals(listOf(distrusted(p, isIssuer = true, restedOnUnknown = true)), distrusted(both.verdict))
     }
 
     @Test
@@ -179,24 +216,25 @@ class PolicyUncheckedTest {
     }
 
     @Test
-    fun `a certificate or key that cannot be read is unchecked where the condition can distrust one`() {
+    fun `an unreadable certificate is unchecked, and one with an unreadable key a hit, where one can be distrusted`() {
         val certs = listOf(leaf, i, root).map { MatchKeys.of(WalkerCerts.parse(it.der)) as PathMatchCertificate }
         val origins = cw.origins(listOf(root))
         for (index in certs.indices) {
             for (hidden in listOf(null, Unread(certs[index]))) {
                 val path = FoundPath(certs.mapIndexed { n, c -> if (n == index) hidden else c }, TerminalKind.ANCHOR)
 
-                fun tested(condition: DistrustCondition): Boolean {
+                fun spared(condition: DistrustCondition): Boolean {
                     val tester = PathTester(PathRules(emptyMap(), condition, origins))
                     val clean = tester.add(path)
                     val result = tester.result()
                     assertEquals(null, result.failure, "no L1/L2 dataset was asked")
-                    assertEquals(clean, result.conditionTested)
+                    assertEquals(clean || hidden != null, result.conditionTested)
+                    assertEquals(if (clean || hidden == null) emptySet() else setOf(Rule.POLICY), result.rules)
                     return clean
                 }
-                assertEquals(false, tested(P256_ANYWHERE), "$index")
-                assertEquals(index == 0, tested(P256_ISSUERS), "$index")
-                assertEquals(index != 0, tested(P256_LEAF), "$index")
+                assertEquals(false, spared(P256_ANYWHERE), "$index")
+                assertEquals(index == 0, spared(P256_ISSUERS), "$index")
+                assertEquals(index != 0, spared(P256_LEAF), "$index")
             }
         }
     }
@@ -228,11 +266,14 @@ class PolicyUncheckedTest {
         val before = assertIs<Verdict.Rejected>(evaluated())
         assertEquals(PathStatus.FOUND, before.path.status)
         assertEquals(setOf(Rule.POLICY, Rule.POLICY_UNCHECKED), before.rules)
-        assertEquals(listOf(distrusted(p, isIssuer = true)), distrusted(before))
+        assertEquals(listOf(distrusted(p, isIssuer = true, restedOnUnknown = true)), distrusted(before))
         val v = assertIs<Verdict.Rejected>(evaluated(q))
         assertEquals(PathStatus.NOT_DER, v.path.status)
         assertEquals(setOf(Rule.NOT_DER, Rule.POLICY, Rule.POLICY_UNCHECKED), v.rules)
-        assertEquals(listOf(distrusted(p, isIssuer = true, onReportedPath = false)), distrusted(v))
+        assertEquals(
+            listOf(distrusted(p, isIssuer = true, onReportedPath = false, restedOnUnknown = true)),
+            distrusted(v),
+        )
         // A condition whose test of the first path was complete is unchecked too once that path is gone.
         assertEquals(emptySet(), evaluated(condition = P256_LEAF).rules)
         assertEquals(setOf(Rule.NOT_DER, Rule.POLICY_UNCHECKED), evaluated(q, condition = P256_LEAF).rules)

@@ -5,17 +5,22 @@ package dev.revokt
 
 import dev.revokt.engine.json.CanonicalJson
 import dev.revokt.engine.json.Json
-import dev.revokt.engine.json.JsonArray
 import dev.revokt.engine.json.JsonInteger
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.json.JsonParseException
 import dev.revokt.engine.json.JsonString
 import dev.revokt.engine.json.JsonValue
+import dev.revokt.engine.policy.Answer
+import dev.revokt.engine.policy.Axis
+import dev.revokt.engine.policy.Fact
+import dev.revokt.engine.policy.FactTable
+import okio.ByteString
 import kotlin.jvm.JvmStatic
 
 /**
- * Which keys on a certificate path are distrusted (spec §4.1 "Distrust conditions"), as a table over the algorithm of a
- * certificate's key, whether the certificate is an issuer, and whether the platform ships the path's root.
+ * Which certificates on a path are distrusted (spec §4.1 "Distrust conditions"), as a table over what a condition can ask:
+ * the algorithm and the hash of a certificate's key, whether the certificate is an issuer, and whether the platform ships
+ * the path's root.
  *
  * A condition is written in CEL and compiled by `RevoktCel.compile` of the `revokt-cel` artifact, which an app needs in
  * its tests only: the app holds the text [toJson] wrote and reads it with [parse]. Two conditions are equal when their
@@ -23,31 +28,37 @@ import kotlin.jvm.JvmStatic
  */
 public class DistrustCondition private constructor(
     private val expression: String,
-    private val table: Map<KeyAlgorithm, Set<Position>>,
+    private val table: FactTable,
 ) {
-    /** [table] with `EC_UNNAMED` distrusted wherever any `EC_*` name is (spec §4.1 "Uncertain facts"). */
-    private val effective: Map<KeyAlgorithm, Set<Position>> =
-        table + (KeyAlgorithm.EC_UNNAMED to EC.flatMap { table[it].orEmpty() }.toSet())
-
     /** One line of ASCII JSON, always in the same order, that [parse] reads back to an equal condition. */
     public fun toJson(): String = json(expression, table)
 
     /**
-     * Whether a certificate with a key of algorithm [key] is distrusted: as an issuer or as the leaf, under a root the
-     * platform ships or not, or where the platform does not say ([isSystem] null), under either.
+     * Whether a certificate is distrusted, over every value a fact can have that revokt cannot tell (spec §4.1 "Unknown
+     * values"): its key's algorithm [key], null for any, and `EC_UNNAMED` for any curve; the SHA-256 of its key
+     * [spkiSha256], null for any; and whether the platform ships the root, [isSystem], null for either. [isIssuer] is
+     * always known.
      */
     internal fun distrusts(
-        key: KeyAlgorithm,
+        key: KeyAlgorithm?,
+        spkiSha256: ByteString?,
         isIssuer: Boolean,
         isSystem: Boolean?,
-    ): Boolean =
-        effective[key].orEmpty().any { it.isIssuer == isIssuer && (isSystem == null || it.isSystem == isSystem) }
+    ): Answer =
+        table.read { axis ->
+            when (axis.fact) {
+                Fact.KEY -> if (key == null) axis.all else values(key).map { axis.groupOf(it.name) }.distinct()
+                Fact.IS_ISSUER -> listOf(axis.groupOf(isIssuer))
+                Fact.IS_SYSTEM -> if (isSystem == null) axis.all else listOf(axis.groupOf(isSystem))
+                Fact.SPKI_SHA256 -> if (spkiSha256 == null) axis.all else listOf(axis.groupOf(spkiSha256.hex()))
+            }
+        }
 
-    /** Whether [distrusts] is true for any algorithm: whether a key that cannot be read could be a distrusted one. */
+    /** Whether a certificate of which only its position [isIssuer] is known could be a distrusted one. */
     internal fun distrustsAny(
         isIssuer: Boolean,
         isSystem: Boolean?,
-    ): Boolean = KeyAlgorithm.entries.any { distrusts(it, isIssuer, isSystem) }
+    ): Boolean = distrusts(key = null, spkiSha256 = null, isIssuer, isSystem) != Answer.NONE
 
     override fun equals(other: Any?): Boolean = other is DistrustCondition && table == other.table
 
@@ -55,22 +66,11 @@ public class DistrustCondition private constructor(
 
     override fun toString(): String = "DistrustCondition($expression)"
 
-    /** A certificate's place on the path and its root's origin, by the names of the compiled form, in its order. */
-    private enum class Position(
-        val isIssuer: Boolean,
-        val isSystem: Boolean,
-    ) {
-        LEAF_SYSTEM(isIssuer = false, isSystem = true),
-        LEAF_ADDED(isIssuer = false, isSystem = false),
-        ISSUER_SYSTEM(isIssuer = true, isSystem = true),
-        ISSUER_ADDED(isIssuer = true, isSystem = false),
-    }
-
     public companion object {
         private const val FORMAT = 1L
         private const val FACTS = 1L
         private const val MAX_BYTES = 16 * 1024
-        private val MEMBERS = setOf("conditionFormat", "facts", "expression", "distrusts")
+        private val MEMBERS = setOf("conditionFormat", "facts", "expression", "axes", "distrusts")
         private val EC =
             listOf(
                 KeyAlgorithm.EC_P256,
@@ -80,11 +80,15 @@ public class DistrustCondition private constructor(
                 KeyAlgorithm.EC_UNNAMED,
             )
 
+        /** The algorithms a key read as [key] can have. */
+        private fun values(key: KeyAlgorithm): List<KeyAlgorithm> =
+            if (key == KeyAlgorithm.EC_UNNAMED) EC else listOf(key)
+
         /**
          * The condition in [json], a text [toJson] wrote.
          *
          * @throws IllegalArgumentException for text over 16 KiB, text that is not a compiled condition of a format and
-         * facts version this release reads, and a condition that distrusts no key or every key.
+         * facts version this release reads, and a condition that distrusts nothing or everything.
          */
         @JvmStatic
         public fun parse(json: String): DistrustCondition {
@@ -104,32 +108,49 @@ public class DistrustCondition private constructor(
             require(isInteger(root["conditionFormat"], FORMAT)) { "conditionFormat is not $FORMAT" }
             require(isInteger(root["facts"], FACTS)) { "facts is not $FACTS, the only version this release has" }
             val expression = requireNotNull(root["expression"] as? JsonString) { "expression is not a string" }.value
-            val condition = DistrustCondition(expression, table(root["distrusts"]))
-            val answers = KeyAlgorithm.entries.map { condition.effective[it].orEmpty().size }
-            require(answers.any { it > 0 }) { "the condition distrusts no key" }
-            require(answers.any { it < Position.entries.size }) { "the condition distrusts every key" }
+            val condition = DistrustCondition(expression, FactTable.parse(root["axes"], root["distrusts"], "distrusts"))
+            val answers = KeyAlgorithm.entries.associateWith(condition::everywhere)
+            require(answers.values.any { it != Answer.NONE }) { "the condition distrusts nothing" }
+            // An unnamed curve can be any, so it is distrusted wherever every other key is.
+            require((answers - KeyAlgorithm.EC_UNNAMED).values.any { it != Answer.ALL }) {
+                "the condition distrusts everything"
+            }
             // Escaped, a text can grow: whatever toJson() writes, parse reads.
             require(condition.toJson().length <= MAX_BYTES) { TOO_LONG }
             return condition
         }
 
         /**
-         * `revokt-cel`'s way in: the condition whose table holds [distrusts]' answer for every input, or
-         * [IllegalArgumentException] where [parse] would refuse it.
+         * `revokt-cel`'s way in: the condition whose table holds [distrusts]' answers, or [IllegalArgumentException]
+         * where [parse] would refuse it. [spkiSha256s] are the key hashes the expression names, each 64 lowercase hex
+         * digits; `distrusts` is asked about each, and with null about every other key.
          */
         @RevoktInternalApi
         public fun compiled(
             expression: String,
-            distrusts: (key: KeyAlgorithm, isIssuer: Boolean, isSystem: Boolean) -> Boolean,
-        ): DistrustCondition =
-            parse(
-                json(
-                    expression,
-                    KeyAlgorithm.entries.associateWith { key ->
-                        Position.entries.filter { distrusts(key, it.isIssuer, it.isSystem) }.toSet()
-                    },
-                ),
-            )
+            spkiSha256s: Set<String> = emptySet(),
+            distrusts: (key: KeyAlgorithm, spkiSha256: String?, isIssuer: Boolean, isSystem: Boolean) -> Boolean,
+        ): DistrustCondition {
+            val keys = KeyAlgorithm.entries
+            val hashes = spkiSha256s.sorted()
+            val flags = listOf(false, true)
+            val axes =
+                listOf(
+                    // The last algorithm, UNKNOWN, is the group no name lists.
+                    Axis(Fact.KEY, keys.dropLast(1).map { listOf(it.name) }),
+                    Axis(Fact.IS_ISSUER),
+                    Axis(Fact.IS_SYSTEM),
+                    Axis(Fact.SPKI_SHA256, hashes.map(::listOf)),
+                )
+            FactTable.requireSize(axes)
+            val answers =
+                keys.flatMap { key ->
+                    flags.flatMap { issuer ->
+                        flags.flatMap { system -> (hashes + null).map { distrusts(key, it, issuer, system) } }
+                    }
+                }
+            return parse(json(expression, FactTable(axes, answers.toBooleanArray()).smallest()))
+        }
 
         private const val TOO_LONG = "the condition is over 16 KiB"
 
@@ -138,37 +159,17 @@ public class DistrustCondition private constructor(
             expected: Long,
         ): Boolean = value is JsonInteger && value.toLongOrNull() == expected
 
-        private fun table(distrusts: JsonValue?): Map<KeyAlgorithm, Set<Position>> {
-            require(distrusts is JsonObject) { "distrusts is not an object" }
-            return distrusts.keys.associate { name ->
-                val key =
-                    requireNotNull(
-                        KeyAlgorithm.entries.find { it.name == name },
-                    ) { "distrusts names an unknown algorithm" }
-                val names = distrusts[name]
-                require(names is JsonArray && names.size > 0) { "distrusts.$key is not an array of positions" }
-                val positions =
-                    names.items.map { item ->
-                        requireNotNull(Position.entries.find { it.name == (item as? JsonString)?.value }) {
-                            "distrusts.$key names an unknown position"
-                        }
-                    }
-                require(positions.toSet().size == positions.size) { "distrusts.$key repeats a position" }
-                key to positions.toSet()
-            }
-        }
-
         private fun json(
             expression: String,
-            table: Map<KeyAlgorithm, Set<Position>>,
+            table: FactTable,
         ): String {
-            val rows =
-                KeyAlgorithm.entries.filter { table[it].orEmpty().isNotEmpty() }.joinToString(",") { key ->
-                    val positions = Position.entries.filter { it in table.getValue(key) }
-                    "\"$key\":" + positions.joinToString(",", "[", "]") { "\"$it\"" }
-                }
             val quoted = CanonicalJson.write(JsonString(expression)).decodeToString()
-            return """{"conditionFormat":$FORMAT,"facts":$FACTS,"expression":$quoted,"distrusts":{$rows}}"""
+            return """{"conditionFormat":$FORMAT,"facts":$FACTS,"expression":$quoted,""" +
+                """"axes":${table.axesJson()},"distrusts":"${table.answersHex()}"}"""
         }
     }
+
+    /** The answers for exactly the algorithm [key], over every value of the other facts. */
+    private fun everywhere(key: KeyAlgorithm): Answer =
+        table.read { axis -> if (axis.fact == Fact.KEY) listOf(axis.groupOf(key.name)) else axis.all }
 }

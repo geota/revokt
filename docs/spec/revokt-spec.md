@@ -456,7 +456,7 @@ sealed class Finding {
         val stale: Boolean                               // loud flag: ageMillis > staleAfter
         val rules: Set<Rule>                             // the data rules that fired for this dataset: NO_DATA, STALE }
     /* M2: class PathHit : Finding() { val rule: Rule; val dataset: Dataset; val certSha256: ByteArray; val onReportedPath: Boolean; val recordId: String? }  // one per (rule, certificate, record), onecrl.md §4; M4: certSha256 == anchorSha256 */
-    class DistrustedCertificate : Finding() { val certSha256: ByteArray; val key: KeyAlgorithm; val isIssuer: Boolean; val onReportedPath: Boolean }   // §4.1 "On a path"
+    class DistrustedCertificate : Finding() { val certSha256: ByteArray; val key: KeyAlgorithm?; val isIssuer: Boolean; val onReportedPath: Boolean; val restedOnUnknown: Boolean }   // §4.1 "On a path"
     class UnsupportedAlgorithm : Finding() { val oid: String; val where: Layer; val outcomeDepended: Boolean }
     class VerifierError : Finding() { val oid: String; val message: String }   // a verifier or algorithm failure only: oid is the signature algorithm whose verification failed; never the PKIX fallback, which is FallbackNotUsed
     class FallbackNotUsed : Finding() { val reason: FallbackReason }   // exactly one ⇔ the step-5 walk ended NotFound or Budget and usedFallback == false (§5.1 decision step 6); named "not used" because a FAILED fallback did run
@@ -654,7 +654,7 @@ remaining a subsequence.
 
 ### 4.1 Distrust conditions
 
-A `DistrustCondition` says which keys on a certificate path are distrusted. An app writes it in CEL; `revokt-cel` compiles it to
+A `DistrustCondition` says which certificates on a path are distrusted, by their keys. An app writes it in CEL; `revokt-cel` compiles it to
 a table; the engine reads the table with no CEL dependency. A policy takes one with `RevoktPolicy.Builder.distrustWhen`. The
 engine holds no condition of its own, and a policy without one never fires the two rules below.
 
@@ -666,13 +666,18 @@ enum class KeyAlgorithm { RSA, EC_P256, EC_P384, EC_P521, EC_OTHER, EC_UNNAMED, 
 object RevoktCel { @JvmStatic fun compile(expression: String): DistrustCondition }
 ```
 
-**The facts**, asked about each certificate on a path. `facts` version 1 has these three, so a condition has 44 possible inputs:
+**The facts**, asked about each certificate on a path. `facts` version 1 has these:
 
 | Fact | Type | Value |
 |---|---|---|
 | `cert.key` | string | the `KeyAlgorithm` name of the certificate's public key |
 | `cert.isIssuer` | bool | true for every certificate on the path but the first |
 | `root.isSystem` | bool | whether the platform ships the path's root |
+| `cert.spkiSha256` | string | the SHA-256 of the certificate's whole `SubjectPublicKeyInfo` as encoded, in 64 lowercase hex digits |
+
+A key hash names one encoding of a key, whatever certificate it is in. The same key in another encoding, an RSA key without its NULL
+parameters for one, has another hash. A reissued or cross-signed certificate is matched only when it has the key in the same bytes, so
+an author lists the hash of each one known (`GuideExamplesTest`).
 
 **`KeyAlgorithm`** is read from the `SubjectPublicKeyInfo`, never from a signature algorithm (`KeyAlgorithmTest`,
 `KeyAlgorithmJdkTest`):
@@ -691,11 +696,19 @@ Explicit parameters are well-formed when they have the ASN.1 structure of RFC 32
 the field type, are one element of any tag, unread: such a key is `EC_UNNAMED` whatever they hold. An OID is malformed when
 it is empty, ends inside an arc or has an arc with a leading `80` octet.
 
-**Uncertain facts.** `EC_UNNAMED` can be any curve, and it may be unknown whether the platform ships a root. A condition then
-distrusts the certificate when it is true for at least one consistent set of values: every `EC_*` name for `EC_UNNAMED`, and
-both values of `root.isSystem`. The whole condition is evaluated for each set, never one comparison alone, so a P-256 key
-written out in full is distrusted by `cert.key == "EC_P256"` and by its negation. The table after this step is the **effective
-table** (`DistrustConditionTest`).
+**Unknown values.** Where revokt cannot tell a fact's value it tries every value the fact can have, and distrusts the certificate when
+the condition is true for one of them:
+
+| Unknown | Tried |
+|---|---|
+| the curve of an `EC_UNNAMED` key | every `EC_*` name |
+| the algorithm of a certificate that was read and whose key's algorithm was not | every `KeyAlgorithm` |
+| whether the platform ships the root | both values |
+
+With two unknown facts every pair is tried. A fact has one value in the whole condition, never one for each comparison, so a P-256 key
+written out in full is distrusted by `cert.key == "EC_P256"` and by its negation, and nothing is distrusted by
+`cert.key == "EC_P256" && cert.key != "EC_P256"`. The key's hash is always known, since it is of the bytes. An author cannot ask whether
+a value is known (`DistrustConditionTest`; `DistrustConditionFuzzTest`, over generated tables).
 
 **Where a root comes from.** The anchor snapshot (§5.1) carries an index of the roots the platform ships, read from
 `PlatformTrust.systemAnchors()`, so the question can be asked of any certificate a path ends at, in the snapshot or not
@@ -715,14 +728,15 @@ fails: only an exemption of the CA's anchor from `POLICY` does.
 |---|---|---|
 | `SYSTEM` | true | the root is one the platform ships |
 | `ADDED` | false | it is not and never was in this instance, it is an anchor of the snapshot, and the platform read every root it ships, at every build of this instance |
-| `UNKNOWN` | both are tried | anything else: the certificate is neither, the platform shipped it before, a build of this instance did not read the shipped roots, `systemAnchors()` was once null, threw or named no root, `complete` was once false or one of its roots could not be read, or the path's last certificate cannot be read or is a preload certificate |
+| `UNKNOWN` | both are tried | anything else: the path's last certificate is not known to be its root (§4.2 "A full test"), the certificate is neither, the platform shipped it before, a build of this instance did not read the shipped roots, `systemAnchors()` was once null, threw or named no root, `complete` was once false or one of its roots could not be read, or the path's last certificate cannot be read or is a preload certificate |
 
 A root is matched by its canonical subject (`PlatformTrust.canonicalSubject`, else the subject's bytes) and its exact public
 key, not by its bytes as a whole: Android can report the server's copy of a root it ships. A last certificate in neither place can
 be a path without its root, a root shipped since the snapshot, a Merkle Tree Certificate authority the list does not name, or an
 anchor of one `<domain-config>`, so it is not taken for an added root (`PolicyPlatformAttackTest`, `ConditionAttackRouteTest`). The
 cost: a condition on shipped roots can reject a private CA trusted for one domain alone, until the app exempts its anchor from
-`POLICY`. On the JVM the shipped roots are the
+`POLICY`; and where a `<domain-config>` trusts an intermediate, which is not self-signed, a condition on issuers gives
+`POLICY_UNCHECKED`, which no exemption lifts. On the JVM the shipped roots are the
 entries of `${java.home}/lib/security/cacerts` whose alias carries the JDK's ` [jdk` mark (`JvmPlatformTrustTest`); on
 Android, [android.md](android.md)'s. Neither depends on the delegate, nor on any dataset revokt loads. A rebuild of the snapshot
 publishes a change in the shipped roots alone, once a condition has asked for them (`RefreshAnchorsTest`).
@@ -733,25 +747,32 @@ the JDK's trust manager and TLS). The condition is a path rule beside L1 and L2,
 
 - **`POLICY`** fires when the condition distrusts a certificate on `Verdict.path`. Each certificate it distrusts, on any path found,
   is one `Finding.DistrustedCertificate`, with `onReportedPath` true when that answer was given on `Verdict.path`: one
-  intermediate can be distrusted under a root the platform ships and not under one the user added.
+  intermediate can be distrusted under a root the platform ships and not under one the user added. Its `key` is null when the
+  algorithm could not be read. `restedOnUnknown` is true when a value tried would have spared the certificate: on `Verdict.path` if it
+  is distrusted there, else on the first path it is distrusted on.
 - **`POLICY_UNCHECKED`** fires unless `Verdict.path` was tested in full. It is set from the start and only such a test clears it, so
-  no path, whatever the status, an unreadable certificate, and a throw before, during or after the walk all leave it set. For
+  no path, whatever the status, an unreadable certificate, and a throw before the test is complete all leave it set. A throw after it, in
+  a CRLite query for example, is `ENGINE_ERROR` alone: the condition was asked, and its answer stands. For
   revocation `DEFAULT` allows what it could not evaluate; here a forger chooses the chain's shape.
 
-**A full test** is of an aggregated path in date (onecrl.md §4 "In date") on which every position has an answer. A certificate or key that
-cannot be read, and the issuers missing above a preload certificate, could be anything: the test is full all the same when the
-effective table distrusts no key in that position. So on a path that ends at a preload certificate a condition on the leaf
-alone is tested in full, and one on issuers is not; the missing root's origin is unknown. A distrusted certificate stands beside
-what could not be tested, and both rules then fire. A leaf that is itself an anchor is asked about as a leaf.
+**A full test** is of an aggregated path in date (onecrl.md §4 "In date") on which every position has an answer. A certificate that
+cannot be read could be anything, and so could the issuers missing above a preload certificate, or above the last certificate of a
+path the platform or the caller named when it is not known to be the root (§4.2 "A full test"): its own issuer can be the distrusted
+one. The test is full all the same when no value of any `cert.*` fact is distrusted in that position. So on such a path a condition on
+the leaf alone is tested in full, and one on issuers is not. A distrusted certificate stands beside what could not be tested, and
+both rules then fire. A leaf that is itself an anchor is asked about as a leaf. What divides the two rules is whether a finding can
+name the certificate: one that was read, with a key that was not, is a hit of `POLICY`.
 
 **Which path is reported.** A path with a distrusted certificate is not clean, so aggregation and the re-walk are those of
 onecrl.md §4, with these differences:
 
 - Between paths in date with no hit, the first one tested in full is reported before any other. One the condition could not be
   asked about in full is still reported before one with a hit: an unknown answer never moves the report to a path OneCRL lists.
-- The re-walk also runs when a certificate or key on the first path cannot be read, but not for a preload certificate's missing
-  issuers alone: the first walk has shown that no path reaches an anchor.
-- A distrusted leaf ends the search, as a listed one does, only when the condition distrusts it whatever the root's origin.
+- The re-walk also runs when a certificate on the first path cannot be read, and when that path's last certificate is not known to be
+  its root, if the condition can distrust one there. It does not run for a preload certificate's missing issuers alone: the first walk
+  has shown that no path reaches an anchor.
+- A distrusted leaf ends the search, as a listed one does, only when the condition distrusts it under a root the platform ships and
+  under any other, each taken alone.
 - With no aggregated path in date, `POLICY` fires for `Verdict.path` alone, not for a hit on any path, and `POLICY_UNCHECKED` fires,
   also when a path that is not aggregated is reported for its L1 or L2 hit and is itself in date and tested in full.
 - With no path at all nothing presented is tested with the condition: a certificate on no path is not evidence, and
@@ -800,34 +821,42 @@ verdict did not ask about, on the same generation. `shadowVerdict` is the verdic
 and nothing runs twice. A throw inside the shadow leaves `POLICY_UNCHECKED` set beside `ENGINE_ERROR` when it has a condition
 (`ShadowEvaluateTest`).
 
-**The language** is CEL's `&&`, `||`, `!`, `==`, `!=`, `in`, `? :`, parentheses, and list, string and bool literals.
+**The language** is CEL's `&&`, `||`, `!`, `==`, `!=`, `in`, `? :`, parentheses, and list, string and bool literals. A string fact
+stands only directly beside a literal, on either side of `==` or `!=`, or before `in` and a list of literals, and a string literal
+stands only there. So each literal is checked against the fact beside it, and two string facts are never compared. Two bool facts can
+be: `cert.isIssuer == root.isSystem`.
 `RevoktCel.compile` throws `IllegalArgumentException` (`RevoktCelTest`) for an expression that is over 4 KiB of UTF-8; that
 does not parse or type-check to bool, a misspelt fact included; that uses anything else, macros, functions and a list of
-mixed types included; that is nested over 250 levels deep; that holds a string literal that is not a `KeyAlgorithm` name;
-whose evaluation fails on one of the 44 inputs; or whose compiled form
-`parse` refuses.
+mixed types included; that is nested over 250 levels deep, a fact, a literal and a list each being one; whose literal beside `cert.key` is not a `KeyAlgorithm` name, or beside
+`cert.spkiSha256` not 64 lowercase hex digits; whose evaluation fails for a value; or whose compiled form `parse` refuses.
 
 **The compiled form** is JSON text:
 
 ```json
-{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}
+{"conditionFormat":1,"facts":1,"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"","axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},"distrusts":"10"}
 ```
 
 - `facts` is the version of the facts and of the classification of keys the table was made with.
-- `distrusts` maps a `KeyAlgorithm` name to one or more of `LEAF_SYSTEM`, `LEAF_ADDED`, `ISSUER_SYSTEM` and `ISSUER_ADDED`: the
-  certificate's position, and whether the platform ships the root (`SYSTEM`) or not (`ADDED`). It holds the condition's answers
-  as evaluated, before the step for uncertain facts.
+- `axes` holds each fact the answer depends on. A bool is `[false,true]`. A string fact has the groups of values that share their
+  answers, one or more names in each. Every value no group lists is one more group, the last; the algorithm `UNKNOWN` is always in it and
+  never listed.
+- `distrusts` has one bit for each combination of groups, the facts in the order of the table above and the last changing fastest, as
+  lowercase hex digits. The first bit is the highest of the first digit, and unused bits are 0. It holds the condition's answers as
+  evaluated, before the rule for unknown values.
+- **The table is the smallest one with its answers.** Groups that share all their answers are one, a name that answers as the last group
+  does is not listed, and a fact that changes nothing has no axis. Names in a group are sorted, algorithms as in `KeyAlgorithm` and
+  hashes as text, and groups by their first name. So two conditions with the same answers have the same table.
 - `expression` is for people. revokt never evaluates it and does not check that it matches the table.
-- `toJson()` writes one line of ASCII with the members, algorithms and positions in the order above, so equal text can be tested
-  for.
+- `toJson()` writes one line of ASCII with the members and facts in the order above, so equal text can be tested for.
 
 `DistrustCondition.parse` throws `IllegalArgumentException` for text or a `toJson()` over 16 KiB, text §7.1's JSON parser refuses, a
-missing or unknown member, a member of the wrong type, a `conditionFormat` or `facts` other than 1, an unknown or repeated
-name, an algorithm with no position, and an effective table that distrusts nothing or every one of the 44 inputs. It reads
-members, algorithms and positions in any order (`DistrustConditionTest`). A condition a release wrote keeps its answers in later ones
-(`ConditionGoldenTest`). The format is not promised before 1.0.
+missing, unknown or repeated member or fact, a member of the wrong type, a `conditionFormat` or `facts` other than 1, a value that is not
+in its fact's form or is listed twice, an empty group, more than 16,384 combinations, a `distrusts` that does not fit the axes or sets an
+unused bit, a table that is not the smallest one in its order, and a condition that distrusts nothing or everything, with
+`EC_UNNAMED` taken as any curve. It reads members and facts in any order (`DistrustConditionTest`). A condition a release wrote keeps its
+answers in later ones (`ConditionGoldenTest`). The format is not promised before 1.0.
 
-Two conditions are equal when their format, `facts` and `distrusts` are, whatever their expressions.
+Two conditions are equal when their format, `facts`, `axes` and `distrusts` are, whatever their expressions.
 
 ### 4.2 Distrust dates
 
@@ -877,7 +906,7 @@ path is *confirmed* when the platform named it or verified it for this host; whe
      still reported, and then the paths in date past their root's date, in the order found.
 3. **The verdict on the dates.** When a confirmed path was held in full and its root is not past its date, no other path is a hit in its
    place. When there is none, the first confirmed path past its date becomes `Verdict.path` and `DISTRUST` fires, beside every rule that
-   fired for the path it replaces. `DISTRUST_UNCHECKED` fires unless `Verdict.path`, or a clean path, is confirmed and was held in full.
+   fired for the path it replaces and every L1, L2 and condition rule with a hit on itself. `POLICY_UNCHECKED` then fires unless both paths were tested in full. `DISTRUST_UNCHECKED` fires unless `Verdict.path`, or a clean path, is confirmed and was held in full.
 4. **With no aggregated path in date** `DISTRUST` fires when `Verdict.path` ends at a root past its date, and also when any path found in
    date does, refused or not, as an L1 or L2 rule does there; `DISTRUST_UNCHECKED` fires too. Otherwise an expired certificate would
    hide a dated root where the platform verifies nothing revokt asks (the CT gap).
@@ -2022,6 +2051,9 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      presents a distrusted issuer and a cross-certificate for it under another root is accepted when that path is clean, though
      the platform may have validated the first. The cross-certificate is real: its issuer signed that name and key. A
      condition that holds for every root and position leaves only a path with no such key.
+     A condition judges the path the trust manager names, so a custom one must return the path it verified, never the list the server
+     sent. A key hash names one encoding: the holder of a blocked root's key can write it in another, which counts only where the
+     platform names that copy as the root. Conscrypt names its store's copy.
   21. **An exemption by anchor moves with the report.** A hit on one path can move `Verdict.path` to another under an anchor the
      policy exempts from another rule, `NO_SCTS` for example, and a rejection becomes an acceptance. This holds for a new
      OneCRL record as for a condition. The exemption says that anchor is fine, and the path to it is a real one.

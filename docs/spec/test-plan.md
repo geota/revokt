@@ -1262,11 +1262,14 @@ tests; **live checks** are informational.
 - **Distrust conditions on a path** (§4.1; 0.4 gates; written with `DistrustCondition.parse`, so without `revokt-cel`):
   - `PolicyPathTest`: a P-256 leaf or issuer under a shipped, an added and an unknown root against conditions on issuers, on
     the leaf and on both → `POLICY` where the table says so; a clean path beside it, before and after → accepted, the hit kept
-    off the path; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a
+    off the path; a blocked key in both certificates of a cross-signed CA; a root whose
+    key cannot be read → `POLICY` with no `key`, lifted by another path; `restedOnUnknown` for a known and an unknown root; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a
     OneCRL hit on the other path → both rejected; `anchorIn` on a path in date → exempted, on one out of date → rejected.
-  - `PolicyUncheckedTest`: each status with no path, a throw before, during and after the walk, an unreadable certificate or key, a
+  - `PolicyUncheckedTest`: each status with no path, a throw before and during the walk, an unreadable certificate, a
     preload terminal, a path out of date, a path taken away by the search among certificates that are not strict DER →
-    `POLICY_UNCHECKED`; the same with a condition that can distrust nothing in that position → accepted; no L1 or L2 generation.
+    `POLICY_UNCHECKED`; the same with a condition that can distrust nothing in that position → accepted; an unreadable
+    key in each position → `POLICY` where one could be distrusted; a throw once the path was tested → `ENGINE_ERROR` alone; a dated path
+    with an unreadable issuer in place of a tested one → not tested; no L1 or L2 generation.
   - `PolicyPropertyTest` [seeded worlds against an independent search for every path]: an accepted chain's reported path is in date,
     clean and tested in full; a chain with a clean path in date is accepted; where every rule rejects, a condition
     accepts nothing more; without one, where a root comes from changes nothing.
@@ -1280,10 +1283,17 @@ tests; **live checks** are informational.
     preload path); an exempt anchor on a refused path; over generated chains, an accepted one reports a path the platform verifies
     for the host and the condition spares.
     A path that ends at no shipped root and no anchor of the snapshot (no root, a root missing from the snapshot, a shipped root's
-    name with another key, an MTC authority) → as under a shipped root.
+    name with another key, an MTC authority) → as under a shipped root, with `POLICY_UNCHECKED` where the last certificate is not known
+    to be the root; the root left out has the blocked key → `POLICY_UNCHECKED`; a walked path to a known root that the platform
+    verifies → accepted; a certificate with a shipped root's name and key that the snapshot lacks → its root unknown.
   - `ConditionAttackRouteTest` [Robolectric, Conscrypt]: a CA certificate signed over a BOOLEAN of 1 or key-usage padding bits, for a
-    host with its own anchors → `POLICY_UNCHECKED`; a path without its root, and a root shipped after `start()` → `POLICY`; a CA of
+    host with its own anchors → `POLICY_UNCHECKED`; a path without its root → `POLICY` and `POLICY_UNCHECKED`; a root shipped after `start()` → `POLICY`; a CA of
     one host's configuration → rejected, accepted with an exemption of its anchor.
+  - `DistrustConditionTest`: each refusal of §4.1 "The compiled form"; the round trip; equality; every known value answers as written, and
+    an unknown one, alone and with others, as every value. `RevoktCelTest`: each refusal of "The language"; for generated expressions the
+    table, read by a second reader, equals direct CEL evaluation for every algorithm, position, root, named hash and one other; equal
+    answers → the same table, others → another. `DistrustConditionFuzzTest`: for generated tables, each set of unknown
+    values answers as every value tried one by one.
   - `ConditionGoldenTest`: the JSON each release wrote → loads, is written back the same, and gives the recorded answers for twelve
     fixed keys, two of them ones a newer `facts` could name.
   - `ConditionRouteTest` [Robolectric]: the engine and 3-arg overloads' delegate calls, with and without a condition.
@@ -1296,7 +1306,9 @@ tests; **live checks** are informational.
     for an added one; a root the platform dropped and the delegate still trusts → rejected, after a refresh, in the shadow and after
     a first read that failed too; a private CA after such a read → rejected until exempt.
   - `GuideExamplesTest` [JDK trust manager, TLS], over the blocks of `docs/guide/distrusting-keys.md` as the page holds them: each JSON
-    parses, writes itself again and names the CEL beside it; each server of the page's table → as its row says; the condition in the
+    parses, writes itself again and names the CEL beside it; a blocked CA → refused under a renewed certificate with the same key bytes too;
+    the page's hash of an RSA key as usual, without its NULL parameters and under `2.5.8.1.1` → each blocks its own encoding alone; a file that is not one
+    certificate → the page's Kotlin throws; each server of the page's table → as its row says; the condition in the
     shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
     `GuideConditionsTest`, in `revokt-cel`: the CEL of each block compiles to the JSON beside it.
   - `GuideRunbookTest` [TLS]: the page's emergency runbook from end to end, a cached session, a forged instruction, a restart and the
@@ -1321,7 +1333,8 @@ tests; **live checks** are informational.
     rejected; the platform's own path not strict DER and dated, beside
     one it refuses or an expired one → `NOT_DER`; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
     that is neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date →
-    no hit and no anchor for an exemption; a delegate that leaves a dated root out → a hit when it verifies the whole path, else unchecked;
+    no hit and no anchor for an exemption; a dated path in place of a clean one, itself listed by the denylist, OneCRL or a CRLSet →
+    that rule too; a delegate that leaves a dated root out → a hit when it verifies the whole path, else unchecked;
     an exempt anchor on a refused path → rejected; over generated chains, an accepted one has a path the platform verifies to a root its
     date spares, and where every rule rejects the dates accept nothing more.
   - `DistrustOracleTest`: §4.2 "Which path counts" stated again, against the evaluator: one to three paths in every order, each in date or

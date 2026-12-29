@@ -17,6 +17,7 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.PlatformPaths
 import dev.revokt.engine.walker.StepFour
@@ -74,6 +75,33 @@ class DistrustPlatformTest : NoPathFixtures() {
 
     private fun Evaluated.rules(rejected: Boolean): Set<Rule> =
         if (rejected) assertIs<Verdict.Rejected>(verdict).rules else assertIs<Verdict.Accepted>(verdict).rules
+
+    @Test
+    fun `a dated path reported in place of a clean one fires the rules of its own hits`() {
+        // The platform leaves the root out; the path to it that revokt finds is the one past its date.
+        val exempting =
+            RevoktPolicy.DEFAULT
+                .distrusting(Conditions.P256_LEAF)
+                .newBuilder()
+                .exempt(Rule.DISTRUST) { true }
+                .build()
+        for ((dataset, rule) in PATH_LAYER_RULES) {
+            for (listed in listOf(a, i)) {
+                val e =
+                    run(
+                        listOf(end, i),
+                        policy = exempting,
+                        snapshot = layers(dataset to listing(listed)).distrusting(a),
+                        chain = { ders(end, i) },
+                        answer = { it },
+                    )
+                val at = "$dataset lists ${listed.label}"
+                assertEquals(setOf(rule, Rule.DISTRUST), assertIs<Verdict.Rejected>(e.verdict, at).rules, at)
+                assertEquals(rule, assertIs<Verdict.Rejected>(e.verdict).rule, at)
+                assertEquals(a.bytesHash, e.detail().reportedPathSha256s.last(), at)
+            }
+        }
+    }
 
     @Test
     fun `another path lifts the hit only when the platform verifies it for this host`() {

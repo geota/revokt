@@ -12,9 +12,13 @@ import dev.revokt.RevoktEvent
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktListener
 import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
+import dev.revokt.testing.TestOutputs
+import java.io.File
 import java.security.MessageDigest
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 
 // The Kotlin of docs/guide/distrusting-keys.md: GuideExamplesTest compares each region with the guide's block, and it and
@@ -60,6 +64,17 @@ fun RevoktPolicy.trusting(privateRoot: X509Certificate): RevoktPolicy {
     return newBuilder().exempt(Rule.POLICY, Exemption.anchorIn(listOf(sha256))).build()
 }
 // endregion exempt
+
+// region hash
+@OptIn(RevoktTestingApi::class)
+fun keyHash(caFile: File): String {
+    val certificates = caFile.inputStream().use { CertificateFactory.getInstance("X.509").generateCertificates(it) }
+    val ca = certificates.single() as X509Certificate
+    val read = TestOutputs.presentedChainOf(listOf(ca))
+    require(read.parsed(0)) { "revokt cannot read this certificate" }
+    return read.spkiSha256(0).joinToString("") { "%02x".format(it) }
+}
+// endregion hash
 
 // region explain
 fun refusedByCondition(failure: Throwable): Boolean =

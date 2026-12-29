@@ -108,7 +108,7 @@ public final class dev/revokt/DiagnosticCode : java/lang/Enum {
 
 public final class dev/revokt/DistrustCondition {
 	public static final field Companion Ldev/revokt/DistrustCondition$Companion;
-	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Map;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;Ldev/revokt/engine/policy/FactTable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public fun hashCode ()I
 	public static final fun parse (Ljava/lang/String;)Ldev/revokt/DistrustCondition;
@@ -283,6 +283,7 @@ public final class dev/revokt/Finding$DistrustedCertificate : dev/revokt/Finding
 	public final fun getCertSha256 ()[B
 	public final fun getKey ()Ldev/revokt/KeyAlgorithm;
 	public final fun getOnReportedPath ()Z
+	public final fun getRestedOnUnknown ()Z
 	public fun hashCode ()I
 	public final fun isIssuer ()Z
 	public fun toString ()Ljava/lang/String;

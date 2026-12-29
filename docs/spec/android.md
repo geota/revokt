@@ -19,7 +19,8 @@ Android, OkHttp and Ktor rows").
   null when the store cannot be read or has none (`AndroidPlatformTrustTest`; on the device, `AndroidTrustManagerDeviceTest`).
   The delegate's `getAcceptedIssuers()` is the base configuration's, so a private CA that only a `<domain-config>` trusts is in
   neither list and its origin is unknown: a condition on shipped roots can reject its hosts, and `Exemption.anchorIn` with its
-  digest for `POLICY` lets them pass (`ConditionAttackRouteTest`).
+  digest for `POLICY` lets them pass (`ConditionAttackRouteTest`). An intermediate that a `<domain-config>` trusts is not known to be a
+  root: a condition on issuers gives `POLICY_UNCHECKED` there, and nothing exempts it.
 - **Verified chain.** `verifiedChain(delegate, chain, host')` is
   `X509TrustManagerExtensions(delegate).checkServerTrusted(chain, "UNKNOWN", host')`, called at decision step 4; its last
   element is the anchor (`AndroidTrustManagerDeviceTest`). The authType is `UNKNOWN`, as `Revokt.evaluate` passes: the

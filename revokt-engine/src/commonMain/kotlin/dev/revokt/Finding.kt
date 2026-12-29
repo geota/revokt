@@ -307,14 +307,20 @@ public sealed class Finding {
     ) : Finding() {
         private val cert: ByteString = requireNotNull(builder.certSha256) { "certSha256 is not set" }
 
-        /** The algorithm of the certificate's key; `EC_UNNAMED` for a curve it does not name. */
-        public val key: KeyAlgorithm = requireNotNull(builder.key) { "key is not set" }
+        /** The algorithm of the certificate's key; `EC_UNNAMED` for a curve it does not name, null when it cannot be read. */
+        public val key: KeyAlgorithm? = builder.key
 
         /** True for every certificate on the path but the first. */
         public val isIssuer: Boolean = builder.isIssuer
 
         /** Whether it is distrusted on `Verdict.path`: the answer can depend on a path's root. */
         public val onReportedPath: Boolean = builder.onReportedPath
+
+        /**
+         * Whether revokt could not tell something the condition asks, tried every value it can have, and one of them would
+         * have spared the certificate: which curve, for example, or whether the platform ships the root.
+         */
+        public val restedOnUnknown: Boolean = builder.restedOnUnknown
 
         /** The SHA-256 of the certificate's DER. A fresh copy. */
         public val certSha256: ByteArray get() = cert.toByteArray()
@@ -326,10 +332,17 @@ public sealed class Finding {
                 .key(key)
                 .isIssuer(isIssuer)
                 .onReportedPath(onReportedPath)
+                .restedOnUnknown(restedOnUnknown)
 
         /** Every field, named, in declaration order: equality, hashing and [toString] all read this one list. */
         private fun fields(): List<Pair<String, Any?>> =
-            listOf("certSha256" to cert, "key" to key, "isIssuer" to isIssuer, "onReportedPath" to onReportedPath)
+            listOf(
+                "certSha256" to cert,
+                "key" to key,
+                "isIssuer" to isIssuer,
+                "onReportedPath" to onReportedPath,
+                "restedOnUnknown" to restedOnUnknown,
+            )
 
         override fun equals(other: Any?): Boolean = other is DistrustedCertificate && fields() == other.fields()
 
@@ -351,15 +364,19 @@ public sealed class Finding {
                 private set
             internal var onReportedPath: Boolean = false
                 private set
+            internal var restedOnUnknown: Boolean = false
+                private set
 
             /** Sets a copy of [sha256]. */
             public fun certSha256(sha256: ByteArray): Builder = apply { certSha256 = sha256.toByteString() }
 
-            public fun key(key: KeyAlgorithm): Builder = apply { this.key = key }
+            public fun key(key: KeyAlgorithm?): Builder = apply { this.key = key }
 
             public fun isIssuer(isIssuer: Boolean): Builder = apply { this.isIssuer = isIssuer }
 
             public fun onReportedPath(onReportedPath: Boolean): Builder = apply { this.onReportedPath = onReportedPath }
+
+            public fun restedOnUnknown(rested: Boolean): Builder = apply { restedOnUnknown = rested }
 
             public fun build(): DistrustedCertificate = DistrustedCertificate(this)
         }

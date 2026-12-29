@@ -3014,6 +3014,41 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **two findings of the review are left as they are (B217).** Mozilla's signature over
   another list at the same `<ts>` reads as unchanged, for every dataset, and only the signer can cause it. A P-256 key off the curve, or odd
   parameters of an unsupported key, load, and such a log can verify nothing.
+- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **one table for every fact, and `cert.spkiSha256` (B230).**
+  - The layout is condition-facts.md §4's. It replaces the first one and keeps `conditionFormat` 1 and `facts` 1, since neither was released.
+  - `parse` takes members and facts in any order and refuses any other text that is not the smallest table: one set of answers has one
+    table, so equality of tables is equality of conditions.
+  - A string fact stands only beside a literal. `cert.key == cert.spkiSha256` and a computed list have no use, and the
+    check of each literal needs the fact it belongs to.
+  - 16,384 combinations are counted before anything is evaluated or allocated. With today's facts the 4 KiB of an expression do not reach it.
+- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **`restedOnUnknown` is the reported path's answer (B231).** One
+  certificate can be distrusted on two paths, under a known root on one and an unknown root on the other, and there is one finding for it.
+  It shows the answer that counted; for a certificate not distrusted on `Verdict.path`, the first.
+- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **a certificate whose key's algorithm cannot be read is a hit of
+  `POLICY` (B232)**, with `key` null, where some algorithm would be one. It was `POLICY_UNCHECKED`. Both reject in both presets; `POLICY`
+  can be exempted by anchor or host (condition-facts.md §8 point 1).
+- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **a last certificate that is not known to be the root has missing issuers
+  (B233)**, as a preload certificate has (condition-facts.md §8 point 2; it settles what B197 left open for conditions).
+  - Known to be the root means what it means for the dates (§4.2): an anchor of the snapshot by name and key, or self-signed.
+  - Beyond the note: such a path starts the re-walk, as it does for the dates and as a preload certificate does not. No walk has shown that
+    there is no better path, and one the platform verifies is as good as its own. Without it a delegate that leaves the root out would
+    have every chain rejected.
+  - The cost: a `<domain-config>` that trusts an intermediate gives `POLICY_UNCHECKED` under a condition on issuers, with no exemption.
+  - A condition on roots the platform does not ship (`!root.isSystem`) can reject more, a leaf-only one too. A path that ends at a
+    certificate with a shipped root's name and key, which the snapshot lacks and which does not sign itself, was under a shipped root and is
+    now under an unknown one: `POLICY`, with `restedOnUnknown`.
+- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **`POLICY_UNCHECKED` looks at both paths when the dates replace the
+  reported one (B234)**, the first item of #646. `DistrustOracleTest` found the case with a root whose key cannot be read. Since B232 and
+  B233 it takes a certificate on a path that cannot be read at all, so `PolicyUncheckedTest` builds the two paths itself.
+- 2026-12-28 (agent, CEL facts review; for the maintainer to confirm): **a throw after the condition's test is complete does not set
+  `POLICY_UNCHECKED` (B235).** The recommended answer of condition-facts.md §8 point 9. §4.1 said it stays set, and the code never did that.
+  `ENGINE_ERROR` reports the throw. The other reading would reject in `DEFAULT` on a failing CRLite query, only when a condition is set.
+- 2026-12-28 (agent, CEL facts review; for the maintainer to confirm): **a path the dates put in the report fires the L1 and L2 rules of its
+  own hits (B236).** Only its `POLICY` and `DISTRUST` fired, so with `DISTRUST` allowed or exempt a chain whose reported path held a
+  denylisted certificate was accepted. The dates came with that (#647); it does not need a condition.
+- 2026-12-28 (agent, CEL facts review; for the maintainer to confirm): **the guide takes a key's hash from revokt's own parser, through
+  `revokt-testing` (B237).** `openssl` and the JDK's `PublicKey.getEncoded()` write an RSA key anew, with the NULL its certificate may lack, and
+  that hash matches nothing.
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **judging SCTs is core §5.7, and CtUnjudged's reasons are the design's four (B240).** The order of the
   lines, the 32 checks per list, the 180 days and the "3 when in doubt" are the design's §6.3 and §6.4 unchanged.
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **the CT corpus test runs wherever the large corpus is, not only at night (B241).** It takes 9 s, so CI's

@@ -179,7 +179,8 @@ class RefreshAnchorsTest {
         assertSame(before, tm.anchors, "no policy has a condition")
         val condition =
             DistrustCondition.parse(
-                """{"conditionFormat":1,"facts":1,"expression":"e","distrusts":{"EC_P256":["ISSUER_SYSTEM"]}}""",
+                """{"conditionFormat":1,"facts":1,"expression":"e",""" +
+                    """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},"distrusts":"10"}""",
             )
         revokt.shadowPolicy =
             RevoktPolicy.DEFAULT

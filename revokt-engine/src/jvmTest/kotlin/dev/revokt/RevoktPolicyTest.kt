@@ -161,22 +161,23 @@ class RevoktPolicyTest {
 
     @Test
     fun `distrustWhen replaces the condition, null clears it, and a derived policy keeps it`() {
-        fun condition(position: String) =
+        fun condition(distrusts: String) =
             DistrustCondition.parse(
-                """{"conditionFormat":1,"facts":1,"expression":"e","distrusts":{"EC_P256":["$position"]}}""",
+                """{"conditionFormat":1,"facts":1,"expression":"e",""" +
+                    """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},"distrusts":"$distrusts"}""",
             )
         for (preset in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
             assertNull(preset.distrustCondition)
-            val builder = preset.newBuilder().distrustWhen(condition("ISSUER_SYSTEM"))
+            val builder = preset.newBuilder().distrustWhen(condition("10"))
             val first = builder.build()
-            assertEquals(condition("ISSUER_SYSTEM"), first.distrustCondition)
-            assertEquals(condition("ISSUER_SYSTEM"), first.newBuilder().build().distrustCondition)
+            assertEquals(condition("10"), first.distrustCondition)
+            assertEquals(condition("10"), first.newBuilder().build().distrustCondition)
             assertTrue("DistrustCondition(e)" in first.toString(), first.toString())
             assertEquals(
-                condition("LEAF_ADDED"),
-                builder.distrustWhen(condition("LEAF_ADDED")).build().distrustCondition,
+                condition("80"),
+                builder.distrustWhen(condition("80")).build().distrustCondition,
             )
-            assertEquals(condition("ISSUER_SYSTEM"), first.distrustCondition, "a built policy stays")
+            assertEquals(condition("10"), first.distrustCondition, "a built policy stays")
             assertNull(builder.distrustWhen(null).build().distrustCondition)
             assertEquals(Outcome.REJECT, first.outcome(Rule.POLICY))
             assertEquals(Outcome.REJECT, first.outcome(Rule.POLICY_UNCHECKED))

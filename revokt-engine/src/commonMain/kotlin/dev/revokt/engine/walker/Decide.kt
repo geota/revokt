@@ -50,7 +50,7 @@ import okio.ByteString.Companion.toByteString
  * fallback validated any other. After a re-walk it says whether any path aggregated is in date.
  * [confirms] asks the platform about [reportedPath] (spec §4.1 "On Android"), and is null when the platform or the
  * caller verified that path, or the platform names no path. [placed] says whether the last certificate of
- * [reportedPath] is the root it ends at ([placedAsRoot]), which only the distrust dates ask (§4.2): a path of the walker's
+ * [reportedPath] is the root it ends at ([placedAsRoot]), which a condition (§4.1) and the distrust dates (§4.2) ask: a path of the walker's
  * or the fallback's always ends at an anchor of the index.
  * [setAside] is a path the platform named that was not used, since it is not strict DER, for the distrust dates.
  * [mtc]: [reportedPath] is an [mtcPath] that the platform or the caller verified, whose keys and serial are here though

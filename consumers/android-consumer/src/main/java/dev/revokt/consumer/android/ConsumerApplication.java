@@ -36,11 +36,8 @@ public final class ConsumerApplication extends Application implements Revokt.Pro
     static final String CONDITION_JSON =
             "{\"conditionFormat\":1,\"facts\":1,"
                     + "\"expression\":\"cert.isIssuer && !(cert.key in [\\\"RSA\\\", \\\"EC_P384\\\", \\\"ML_DSA\\\"])\","
-                    + "\"distrusts\":{"
-                    + "\"EC_P256\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],\"EC_P521\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],"
-                    + "\"EC_OTHER\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],\"EC_UNNAMED\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],"
-                    + "\"ED25519\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],\"ED448\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],"
-                    + "\"SLH_DSA\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"],\"UNKNOWN\":[\"ISSUER_SYSTEM\",\"ISSUER_ADDED\"]}}";
+                    + "\"axes\":{\"cert.key\":[[\"RSA\",\"EC_P384\",\"ML_DSA\"]],\"cert.isIssuer\":[false,true]},"
+                    + "\"distrusts\":\"1\"}";
 
     private Revokt revokt;
 

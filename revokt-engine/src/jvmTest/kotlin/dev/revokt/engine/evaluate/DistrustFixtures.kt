@@ -8,8 +8,8 @@ import dev.revokt.Freshness
 import dev.revokt.engine.distrust.DistrustFile
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.walker.MatchKeys
 import dev.revokt.engine.walker.WalkerCerts
-import dev.revokt.engine.walker.keyHash
 import dev.revokt.testing.FixtureCert
 
 /** The second [this] is valid from. */
@@ -18,9 +18,13 @@ internal val FixtureCert.issuedAt: Long get() = requireNotNull(WalkerCerts.cert(
 /** A distrust file that trusts each root's key up to the second beside it, read as the loader reads one. */
 internal fun distrustFile(vararg dates: Pair<FixtureCert, Long>): DistrustFile {
     val entries =
-        dates.associate { (root, second) -> root.keyHash.hex() to second }.toSortedMap().map { (key, second) ->
-            """{"spkiSha256":"$key","distrustAfter":$second}"""
-        }
+        dates
+            .associate { (root, second) ->
+                MatchKeys.of(WalkerCerts.parse(root.der)).spkiHash.hex() to second
+            }.toSortedMap()
+            .map { (key, second) ->
+                """{"spkiSha256":"$key","distrustAfter":$second}"""
+            }
     return DistrustFile.parse(
         """{"distrustFormat":1,"date":"2027.01.04","inputs":[],"anchors":[${entries.joinToString(",")}]}"""
             .encodeToByteArray(),
