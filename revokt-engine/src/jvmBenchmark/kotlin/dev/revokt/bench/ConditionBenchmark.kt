@@ -70,6 +70,14 @@ public open class ConditionBenchmark {
     @Benchmark
     public fun existingCondition(): Int = (1..ASKED).count { ask(p256Issuers, AnchorOrigins.NONE, path).complete }
 
+    /** The guide's `one-host` without its host: one root for every host, as often about the same path. */
+    @Benchmark
+    public fun oneRoot(): Int = (1..ASKED).count { ask(oneRoot, AnchorOrigins.NONE, path, HOST).complete }
+
+    /** The guide's `one-host`, for the host it names. */
+    @Benchmark
+    public fun oneHost(): Int = (1..ASKED).count { ask(oneHost, AnchorOrigins.NONE, path, HOST).complete }
+
     @Benchmark
     public fun largestTableUnknown(): Boolean =
         condition.distrusts(KeyFacts.UNKNOWN, isIssuer = false, LeafFacts.UNKNOWN, RootFacts.UNKNOWN, null) ==
@@ -85,6 +93,20 @@ public open class ConditionBenchmark {
                 """{"conditionFormat":1,"facts":1,"expression":"p256-issuers",""" +
                     """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},""" +
                     """"distrusts":"10"}""",
+            )
+
+        const val HOST = "api.example.com"
+        val rootAxis = """"root.spkiSha256":[["${"ab".repeat(32)}"]]"""
+        val oneRoot = leafCondition(rootAxis, "4")
+        val oneHost = leafCondition("""$rootAxis,"host.dns":[["$HOST"]]""", "20")
+
+        fun leafCondition(
+            axes: String,
+            distrusts: String,
+        ): DistrustCondition =
+            DistrustCondition.parse(
+                """{"conditionFormat":1,"facts":1,"expression":"leaf","axes":{"cert.isIssuer":[false,true],$axes},""" +
+                    """"distrusts":"$distrusts"}""",
             )
 
         fun existingPath(): FoundPath {

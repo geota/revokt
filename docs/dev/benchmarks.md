@@ -46,6 +46,7 @@ Two generation sizes:
 | `query` | `KotlinRevocationEngine.query` alone, each honest chain's query in turn. |
 | `prepare` | `KotlinRevocationEngine.prepare` of the whole generation (spec §6.4's load). |
 | `existingCondition` | A condition on P-256 CAs asked 1,000 times about the path of one honest chain, whose root the platform says nothing of. |
+| `oneHost`, `oneRoot` | The guide's `one-host` condition, and the same without its host, each asked 1,000 times about that path for that host. |
 | `largestTableUnknown` | A distrust condition of nearly the most combinations, asked about one certificate with the root and the leaf's times unknown, so that half its table is read. |
 
 Verifications are calls into the injected verifier (spec §5.1 "Cost"). The unit test that holds the bound is the walker
@@ -66,7 +67,7 @@ The output is the schema the private `revokt-bench` repository's device job writ
 | `jmh` | `version`, `mode` (`sample`), `warmupIterations`, `measurementIterations`, `iterationSeconds`, `forks` |
 | `goal` | `warmHandshakeP95MaxMicros` (1000), `warmHandshakeP95WorstMicros` (the worst `warmHandshake` p95), `met` (null when `warmHandshake` did not run) |
 | `handshakes[]` | per generation and chain: `depth` (the walked path's certificates less one), `pathStatus`, `crlite` (step 7's result), `accepted`, and `verifications` of one call of `firstContact`, `evaluate` and `warmHandshake` |
-| `results[]` | per benchmark run: `benchmark`, `generation` (null for `largestTableUnknown` and `existingCondition`), `chain` (null for `query`, `prepare`, `largestTableUnknown` and `existingCondition`), `unit` (JMH's), `samples`, `p50`, `p95`, `p99`, and `verifications` for the evaluation benchmarks |
+| `results[]` | per benchmark run: `benchmark`, `generation` (null for `ConditionBenchmark`'s), `chain` (null for `query`, `prepare` and `ConditionBenchmark`'s), `unit` (JMH's), `samples`, `p50`, `p95`, `p99`, and `verifications` for the evaluation benchmarks |
 
 ## Left for the device
 
