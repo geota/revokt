@@ -87,7 +87,7 @@ internal fun ask(
     val known = path.root(origins)
     val root = known ?: RootFacts.UNKNOWN
     val leaf = leafFacts(path.certs.first())
-    val keys = path.certs.map { it?.keyFacts() }
+    val keys = path.certs.map(::keyFacts)
 
     fun couldBe(isIssuer: Boolean) = condition.distrusts(KeyFacts.UNKNOWN, isIssuer, leaf, root) != Answer.NONE
     val hits = LinkedHashMap<Distrusted, Boolean>()
@@ -98,7 +98,7 @@ internal fun ask(
             unread = unread || couldBe(isIssuer)
             continue
         }
-        val answer = condition.distrusts(keys[index] ?: KeyFacts.UNKNOWN, isIssuer, leaf, root)
+        val answer = condition.distrusts(keys[index], isIssuer, leaf, root)
         if (answer != Answer.NONE) hits[Distrusted(cert.bytesHash, cert.algorithm, isIssuer)] = answer == Answer.SOME
     }
     val missing = known == null && couldBe(isIssuer = true)
@@ -106,7 +106,7 @@ internal fun ask(
         hits,
         complete = path.inDate && !unread && !missing,
         unread = unread || (missing && path.terminal == TerminalKind.ANCHOR),
-        leafAlways = keys.first()?.let { condition.distrustsUnderEveryRoot(it, leaf) } == true,
+        leafAlways = path.certs.first() != null && condition.distrustsUnderEveryRoot(keys.first(), leaf),
     )
 }
 
@@ -119,7 +119,8 @@ private fun FoundPath.root(origins: AnchorOrigins): RootFacts? =
 private fun leafFacts(leaf: PathMatchCertificate?): LeafFacts =
     if (leaf == null) LeafFacts.UNKNOWN else LeafFacts(leaf.notBefore, leaf.notAfter)
 
-private fun PathMatchCertificate.keyFacts(): KeyFacts = KeyFacts(algorithm, spkiHash) { rsaBits }
+private fun keyFacts(cert: PathMatchCertificate?): KeyFacts =
+    if (cert == null) KeyFacts.UNKNOWN else KeyFacts(cert.algorithm, cert.spkiHash) { cert.rsaBits }
 
 /**
  * What the distrust dates say about one path (spec §4.2 "On a path"). As for a condition, a hit can stand beside a test
