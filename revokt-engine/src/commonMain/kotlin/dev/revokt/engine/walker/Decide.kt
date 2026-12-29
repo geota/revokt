@@ -76,8 +76,8 @@ internal class PathDecision(
     val setAside: SetAside? = null,
     val rootError: () -> Finding.VerifierError? = { null },
 ) {
-    /** [findings], and [rootError] as it stands now, unless the walk met the same failure. */
-    fun allFindings(): List<Finding> = findings + listOfNotNull(rootError()?.takeIf { it !in findings })
+    /** [findings], and [rootError] as it stands now. */
+    fun allFindings(): List<Finding> = findings + listOfNotNull(rootError())
 }
 
 /** A path step 4's platform verified that is not strict DER, by its failing [clause]: its [certs] and [PathDecision.placed]. */

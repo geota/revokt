@@ -31,14 +31,17 @@ internal class NamedPath(
      * each certificate, and ends at the first that fails; a verifier that throws has verified nothing.
      */
     val placed: Boolean by lazy(LazyThreadSafetyMode.NONE) {
-        val last = certs.last()?.let(index::cert)
-        last != null && (index.holdsRoot(last) || (last.selfIssued() && signed(last, last) && linked()))
+        certs.last()?.let { endsAt(index.cert(it)) } == true
     }
 
-    private fun linked(): Boolean =
-        certs.map { it?.let(index::cert) }.zipWithNext().all { (child, issuer) ->
-            child != null && issuer != null && signed(child, issuer)
-        }
+    private fun endsAt(last: Cert): Boolean =
+        index.holdsRoot(last) || (last.selfIssued() && signed(last, last) && linked())
+
+    /** Whether every certificate was read, and each signed the one before it. */
+    private fun linked(): Boolean {
+        val read = certs.filterNotNull().map(index::cert)
+        return read.size == certs.size && read.zipWithNext().all { (child, issuer) -> signed(child, issuer) }
+    }
 
     /** Whether [issuer]'s key signed [child]. */
     private fun signed(

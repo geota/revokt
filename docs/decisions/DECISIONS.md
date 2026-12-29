@@ -3142,7 +3142,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `DISTRUST_UNCHECKED`, and `POLICY_UNCHECKED` under a condition on issuers. A list that ends at an anchor is still not checked, so a server that appends a public root still chooses it: checking that would cost every handshake its
   signatures, and only a delegate that breaks its contract needs it (§10 residual 20).
 - 2026-12-29 (agent, #675; for the maintainer to confirm): **a verifier's throw while a named root is worked out is added to the findings when the verdict is made (B293).** The answer is lazy and asked from three places, the last of
-  them an exemption, after the other findings are collected. So the decision keeps it, and hands it on when another path is reported. One equal to a finding of the walk is not listed twice. The shadow shares
+  them an exemption, after the other findings are collected. So the decision keeps it, and hands it on when another path is reported. It stands beside any that the walk met, as those stand beside each other. The shadow shares
   the decision, so it shows the finding also when only the enforced policy asked.
 - 2026-12-29 (agent, #646; for the maintainer to confirm): **beside a platform path set aside as not strict DER, only a clean confirmed path spares its dated root (B294).** The spec said so and the code let a confirmed path with a L1, L2 or
   condition hit do it as well. The text is the strict side. In webpki a path with a revoked or distrusted certificate is a failed candidate like any other (`verify_cert.rs`, `build_chain_inner`: every such error goes on to the next
