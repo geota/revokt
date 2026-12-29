@@ -8,8 +8,10 @@ package dev.revokt.cel
 import dev.cel.common.CelFunctionDecl
 import dev.cel.common.CelOverloadDecl
 import dev.cel.common.types.SimpleType
+import dev.cel.compiler.CelCompiler
 import dev.cel.compiler.CelCompilerFactory
 import dev.cel.runtime.CelFunctionBinding
+import dev.cel.runtime.CelRuntime
 import dev.cel.runtime.CelRuntimeFactory
 import dev.revokt.ChainSource
 import dev.revokt.CompiledExemption
@@ -258,7 +260,7 @@ class RevoktCelExemptionTest {
         val CHAIN: PresentedChain = PresentedChain.Builder().certificates(listOf(byteArrayOf(0x30, 0))).build()
 
         /** cel-java itself, with a `dnsWithin` in other words than [RevoktCel]'s. */
-        val COMPILER =
+        val COMPILER: CelCompiler =
             CelCompilerFactory
                 .standardCelCompilerBuilder()
                 .addVar("host.dns", SimpleType.STRING)
@@ -275,7 +277,7 @@ class RevoktCelExemptionTest {
                         ),
                     ),
                 ).build()
-        val RUNTIME =
+        val RUNTIME: CelRuntime =
             CelRuntimeFactory
                 .plannerRuntimeBuilder()
                 .addFunctionBindings(

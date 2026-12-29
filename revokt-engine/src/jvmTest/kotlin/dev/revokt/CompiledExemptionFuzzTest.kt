@@ -93,22 +93,7 @@ class CompiledExemptionFuzzTest {
 
         /** The answers in [data] as an exemption; whether they are one. */
         private fun table(data: ByteArray): Boolean {
-            val exemption =
-                try {
-                    compiled(LITERALS, listOf(A, B)) {
-                        // A value the compiler gives for *.corp.example is the literal itself.
-                        val at =
-                            when {
-                                host == "a.corp.example" -> 0
-                                within("corp.example") -> 1
-                                host == "corp.test" -> 2
-                                else -> 3
-                            }
-                        bit(data, at, if (root.isEmpty()) 2 else ROOTS.indexOf(root), platformOnly)
-                    }
-                } catch (_: IllegalArgumentException) {
-                    null
-                }
+            val exemption = compiledOrNull(data)
             val both = listOf(false, true)
             val stranger = both.any { bit(data, 3, 2, it) }
             val never = HOSTS.indices.all { h -> ROOTS.indices.all { r -> both.none { bit(data, h, r, it) } } }
@@ -116,25 +101,51 @@ class CompiledExemptionFuzzTest {
             if (exemption == null) return false
             for (host in HOSTS.indices + null) {
                 for (root in ROOTS.indices + null) {
-                    for (platformOnly in both) {
-                        val hosts = host?.let(::listOf) ?: HOSTS.indices
-                        val roots = root?.let(::listOf) ?: ROOTS.indices
-                        val every = hosts.all { h -> roots.all { r -> bit(data, h, r, platformOnly) } }
-                        val reason = PathReason.PLATFORM_ONLY.takeIf { platformOnly }
-                        val name = host?.let(HOSTS::get)
-                        val asked =
-                            if (root == null) {
-                                ROOTS.map { context(name, it, placed = false, reason = reason) } +
-                                    context(name, null, reason = reason)
-                            } else {
-                                listOf(context(name, ROOTS[root], reason = reason))
-                            }
-                        for (c in asked) check(exemption.isExempt(c) == every) { "${exemption.toJson()}: $c" }
-                    }
+                    for (platformOnly in both) lifts(exemption, data, host, root, platformOnly)
                 }
             }
             check(exemption)
             return true
+        }
+
+        private fun compiledOrNull(data: ByteArray): CompiledExemption? =
+            try {
+                compiled(LITERALS, listOf(A, B)) {
+                    // A value the compiler gives for *.corp.example is the literal itself.
+                    val at =
+                        when {
+                            host == "a.corp.example" -> 0
+                            within("corp.example") -> 1
+                            host == "corp.test" -> 2
+                            else -> 3
+                        }
+                    bit(data, at, if (root.isEmpty()) 2 else ROOTS.indexOf(root), platformOnly)
+                }
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+
+        /** [exemption] lifts for this host and root, null where unknown, exactly if [data] says so for every value. */
+        private fun lifts(
+            exemption: CompiledExemption,
+            data: ByteArray,
+            host: Int?,
+            root: Int?,
+            platformOnly: Boolean,
+        ) {
+            val hosts = host?.let(::listOf) ?: HOSTS.indices
+            val roots = root?.let(::listOf) ?: ROOTS.indices
+            val every = hosts.all { h -> roots.all { r -> bit(data, h, r, platformOnly) } }
+            val reason = PathReason.PLATFORM_ONLY.takeIf { platformOnly }
+            val name = host?.let(HOSTS::get)
+            val asked =
+                if (root == null) {
+                    ROOTS.map { context(name, it, placed = false, reason = reason) } +
+                        context(name, null, reason = reason)
+                } else {
+                    listOf(context(name, ROOTS[root], reason = reason))
+                }
+            for (c in asked) check(exemption.isExempt(c) == every) { "${exemption.toJson()}: $c" }
         }
     }
 }

@@ -90,14 +90,7 @@ public class DistrustCondition private constructor(
                 }
 
                 Fact.RSA_BITS -> {
-                    when (key.algorithm) {
-                        KeyAlgorithm.RSA -> axis.tried(key.rsaBits) { axis.groupOf(it.toLong()) }
-
-                        null -> axis.all
-
-                        // It has no such length, and parse() made sure that its answer is the same for any.
-                        else -> listOf(0)
-                    }
+                    rsaBits(axis, key)
                 }
 
                 Fact.NOT_BEFORE -> {
@@ -121,6 +114,19 @@ public class DistrustCondition private constructor(
                     axis.all
                 }
             }
+        }
+
+    private fun rsaBits(
+        axis: Axis,
+        key: KeyFacts,
+    ): Iterable<Int> =
+        when (key.algorithm) {
+            KeyAlgorithm.RSA -> axis.tried(key.rsaBits) { axis.groupOf(it.toLong()) }
+
+            null -> axis.all
+
+            // It has no such length, and parse() made sure that its answer is the same for any.
+            else -> listOf(0)
         }
 
     override fun equals(other: Any?): Boolean = other is DistrustCondition && table == other.table
