@@ -3054,3 +3054,17 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **the CT corpus test runs wherever the large corpus is, not only at night (B241).** It takes 9 s, so CI's
   `check` holds each PR to it. The list and the time are the corpus's own, of October 2026. One certificate with an SCT extension fails: a CA's
   test certificate for a `.invalid` name with an empty list, which browsers refuse too.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **a source of the log list makes every build read the platform's shipped roots, in `DEFAULT` too (B242).** They were
+  read for a distrust condition only. CT excuses a root only when it is known to be added, so without them every private CA would be judged, and a policy set later
+  would find them unread. A verified path consults the anchor snapshot for the same reason.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **CT judges the reported path whatever its status (B243).** The design says "a reported path". One that is `NOT_DER`,
+  say, gets a CT finding beside its own. An added root excuses a path that is out of date too, though the exemptions of L1 and L2 see no anchor on
+  such a path, because a server could have chosen it: a private CA must never be judged, and the path's own rule already speaks.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the verifier's failures under CT are one finding for each different one (B244).** 64 SCTs with one cause would else give 64
+  findings. `VerifierError` gains `where`, as `UnsupportedAlgorithm` has, and it is `PATH` unless given.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the layer runs when all its rules allow (B245).** `DEFAULT` allows them, and the finding and the counters are how
+  an app sees what `STRICT` would reject before it switches. It costs the signature checks in each handshake.
+- 2026-12-28 (agent, M3; for the maintainer to decide): **SCT signatures are checked anew in every handshake, which nearly uses up goal 5's 1 ms (B246).** One short run on a Mac
+  (one warm-up and one measured second, Mozilla's list of October 2026, four chains with two SCTs each): warm p95 went from 0.05 to 0.20 ms to 0.82 to 0.97 ms, about 0.7 ms more,
+  in `DEFAULT` too. A certificate with three SCTs, or a phone, can pass 1 ms. The design asks for no memory across calls. A `VERIFIED`-only memo, as the walk
+  has, would take most of it away; it is not built, since what may be remembered decides acceptance.

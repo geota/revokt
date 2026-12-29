@@ -52,7 +52,11 @@ public class RevoktPolicy private constructor(
         /** Rejects the evidence, the path budget and missing data (§8). */
         @JvmField public val DEFAULT: RevoktPolicy = RevoktPolicy(PolicyForm.of(Preset.DEFAULT))
 
-        /** Rejects everything but `NOT_COVERED` (§8). */
+        /**
+         * Rejects everything but `NOT_COVERED` (§8). Certificate Transparency is among it only where a source provides the log
+         * list, as `MozillaRemoteSettings` does: with a seed or other sources alone the three CT rules never fire, and
+         * `validate()` warns with [DiagnosticCode.CT_REJECTS_WITHOUT_LIST] (§5.7).
+         */
         @JvmField public val STRICT: RevoktPolicy = RevoktPolicy(PolicyForm.of(Preset.STRICT))
     }
 

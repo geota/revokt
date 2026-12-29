@@ -85,9 +85,11 @@ internal class SctSignatures(
             )
         }
 
-    private companion object {
+    companion object {
+        const val ECDSA_WITH_SHA256_OID: String = "1.2.840.10045.4.3.2"
+
         /** `AlgorithmIdentifier { ecdsa-with-SHA256 }`, which SCT algorithms 4 and 3 mean. */
-        val ECDSA_WITH_SHA256 = "300a06082a8648ce3d040302".decodeHex()
+        private val ECDSA_WITH_SHA256 = "300a06082a8648ce3d040302".decodeHex()
     }
 }
 

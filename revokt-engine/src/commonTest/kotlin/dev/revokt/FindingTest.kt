@@ -217,6 +217,24 @@ class FindingTest {
     }
 
     @Test
+    fun `the Certificate Transparency finding is a value type that keeps its reasons in declaration order`() {
+        val reasons = linkedSetOf(CtUnjudged.VERIFIER, CtUnjudged.LOG_KEY)
+        val ct =
+            Finding.Ct
+                .Builder()
+                .status(CtStatus.SCT_NOT_JUDGED)
+                .unjudged(reasons)
+                .build()
+        reasons.clear()
+        assertValueSemantics(ct, ct.newBuilder().build())
+        assertEquals("Ct(status=SCT_NOT_JUDGED, unjudged=[LOG_KEY, VERIFIER])", ct.toString())
+        assertNotEquals(ct, ct.newBuilder().status(CtStatus.MET).build())
+        assertNotEquals(ct, ct.newBuilder().unjudged(setOf(CtUnjudged.LOG_KEY)).build())
+        assertNotEquals<Any>(ct, "ct")
+        assertEquals("status is not set", message { Finding.Ct.Builder().build() })
+    }
+
+    @Test
     fun `the walk's other findings are value types with required fields`() {
         val ua =
             Finding.UnsupportedAlgorithm
@@ -251,7 +269,9 @@ class FindingTest {
         assertNotEquals(ve, ve.newBuilder().oid("1.2.840.10045.4.3.3").build())
         assertNotEquals(ve, ve.newBuilder().message("other").build())
         assertNotEquals<Any>(ve, "ve")
-        assertEquals("VerifierError(oid=1.2.840.10045.4.3.2, message=provider threw)", ve.toString())
+        assertEquals(Layer.PATH, ve.where, "the walk's, unless said otherwise")
+        assertNotEquals(ve, ve.newBuilder().where(Layer.CT).build())
+        assertEquals("VerifierError(oid=1.2.840.10045.4.3.2, message=provider threw, where=PATH)", ve.toString())
 
         val fn =
             Finding.FallbackNotUsed

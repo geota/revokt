@@ -49,6 +49,7 @@ internal fun validateConfiguration(
         noDataAtFlip(policy, enforcement, started, config.runtime.seedArchiveUnreadable()) +
         strictOnAndroid(config, policy) +
         conditionOnPlainDelegate(config, policy) +
+        ctRejectsWithoutList(config, policy) +
         validatePolicy(policy, enforcement) +
         ioDispatcherUnconfined(config)
 }
@@ -70,6 +71,7 @@ internal fun validateShadow(
         noFetchingSource(config, localSources) +
         strictOnAndroid(config, policy) +
         conditionOnPlainDelegate(config, policy) +
+        ctRejectsWithoutList(config, policy) +
         validatePolicy(policy, Enforcement.OBSERVE)
 }
 
@@ -194,6 +196,32 @@ private fun conditionOnPlainDelegate(
             )
         },
     )
+}
+
+private val CT_RULES = listOf(Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)
+
+/**
+ * `CT_REJECTS_WITHOUT_LIST` (spec §4, §5.7): a CT rule rejects and no source provides the log list, so none of them can
+ * ever fire: a `WARNING` under every enforcement.
+ */
+private fun ctRejectsWithoutList(
+    config: RevoktConfig,
+    policy: RevoktPolicy,
+): List<PolicyDiagnostic> {
+    val rejecting = CT_RULES.filter { policy.outcome(it) == Outcome.REJECT }
+    return if (rejecting.isEmpty() || config.hasFetchingSource(Dataset.CT_LOGS)) {
+        emptyList()
+    } else {
+        listOf(
+            diagnostic(
+                DiagnosticCode.CT_REJECTS_WITHOUT_LIST,
+                Severity.WARNING,
+                Dataset.CT_LOGS,
+                "${rejecting.joinToString()} rejects and no source provides the Certificate Transparency log list, " +
+                    "so nothing is held to it: add remoteSettings(MozillaRemoteSettings.DEFAULT), or allow the rule",
+            ),
+        )
+    }
 }
 
 /** Whether [delegate] has the public 3-argument `checkServerTrusted` that `X509TrustManagerExtensions` looks for. */

@@ -5,6 +5,7 @@ package dev.revokt
 
 import dev.revokt.engine.evaluate.ConditionWorld
 import dev.revokt.engine.evaluate.Conditions
+import dev.revokt.engine.evaluate.CtFixtures
 import dev.revokt.engine.evaluate.EPOCH
 import dev.revokt.engine.evaluate.NOW
 import dev.revokt.engine.evaluate.StubEngine
@@ -222,6 +223,14 @@ class EvaluatorTest {
         assertEquals(TerminalKind.ANCHOR, rig.detail(v).terminalKind)
         assertEquals(h.root.bytesHash, v.path.anchorSha256?.toByteString())
         assertEquals(listOf<Finding>(), v.findings.filterIsInstance<Finding.FallbackNotUsed>())
+    }
+
+    @Test
+    fun `with a source of the CT log list a verified path consults the snapshot, for its root's origin`() {
+        val rig = EvaluatorRig(honest, generation = CtFixtures.withLogs(CtFixtures.logs(null)))
+        val v = rig.evaluate(request(verified = h.path))
+        assertEquals(setOf(Rule.CT_LIST_UNUSABLE), v.rules)
+        assertEquals(WalkerHarness.SNAPSHOT_ID, rig.detail(v).anchorSnapshotId)
     }
 
     @Test

@@ -5,7 +5,7 @@ package dev.revokt
 
 /**
  * What an [Exemption] is asked about (spec §4, §8 exemptions): one fired, exemptable `REJECT` rule and the facts of the
- * evaluation that fired it. An output type, growable: new evidence (M3 SCTs, M4 the distrust record) lands as new
+ * evaluation that fired it. An output type, growable: new evidence lands as new
  * nullable properties. A value with a private constructor and an internal builder; equality is by content.
  */
 public class ExemptionContext private constructor(

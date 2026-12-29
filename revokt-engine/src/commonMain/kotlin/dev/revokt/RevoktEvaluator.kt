@@ -146,7 +146,9 @@ internal class RevoktEvaluator(
         keepAnswers: Boolean = false,
         stepFour: StepFour? = null,
     ): Evaluated {
-        val asksRoot = input.policy.distrustCondition != null || input.snapshot.dates != null
+        val snapshot = input.snapshot
+        val asksRoot =
+            input.policy.distrustCondition != null || snapshot.dates != null || Dataset.CT_LOGS in snapshot.datasets
         val evaluated =
             evaluate(
                 input,
@@ -164,6 +166,7 @@ internal class RevoktEvaluator(
                         )
                     }
                 },
+                verifier = walk.verifier,
                 keepAnswers = keepAnswers,
             )
         val verdict = evaluated.verdict

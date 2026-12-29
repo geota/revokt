@@ -83,7 +83,8 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
     @JvmStatic fun crlite(result: CrliteQueryResult): CrliteBuilder            // issuerSpkiSha256, coverageEndMillis
     @JvmStatic fun dataState(dataset: Dataset): DataStateBuilder               // generationId, freshness, fromSeed, sourceTimestampMillis, ageMillis, pending, seedFormat, stale, rules
     @JvmStatic fun unsupportedAlgorithm(oid: String, where: Layer, outcomeDepended: Boolean): Finding.UnsupportedAlgorithm
-    @JvmStatic fun verifierError(oid: String, message: String): Finding.VerifierError
+    @JvmStatic @JvmOverloads fun verifierError(oid: String, message: String, where: Layer = Layer.PATH): Finding.VerifierError
+    @JvmStatic @JvmOverloads fun ct(status: CtStatus, unjudged: Set<CtUnjudged> = emptySet()): Finding.Ct   // [M3] §5.7
     @JvmStatic fun fallbackNotUsed(reason: FallbackReason): Finding.FallbackNotUsed
     @JvmStatic fun algorithmIdMismatch(certIndex: Int): Finding.AlgorithmIdMismatch
     @JvmStatic @JvmOverloads fun engineError(message: String, producer: EngineErrorProducer, engineName: String? = null): Finding.EngineError

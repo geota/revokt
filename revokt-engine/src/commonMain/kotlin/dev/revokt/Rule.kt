@@ -36,6 +36,13 @@ public enum class Rule(
      */
     DISTRUST(RuleClass.EVIDENCE, Layer.DISTRUST, true),
 
+    /**
+     * The SCTs of the connection do not meet the Certificate Transparency policy, all of them seen and judged (L4, spec
+     * §5.7); exemptable by `exempt()`. An `X509TrustManager` is not shown the SCTs of the TLS extension, so there it is
+     * [CT_UNVERIFIED].
+     */
+    CT(RuleClass.EVIDENCE, Layer.CT, true),
+
     PATH_BUDGET_EXCEEDED(RuleClass.UNEVALUABLE, Layer.PATH, false),
 
     /** Driven by `requiredDatasets`, never by [CrliteQueryResult.NO_DATA]. */
@@ -65,6 +72,15 @@ public enum class Rule(
      * revokt has says whether it is revoked (spec §5.1 "MTC path").
      */
     MTC_UNCHECKED(RuleClass.NON_ANSWER, null, true),
+
+    /**
+     * The SCTs revokt saw and verified do not meet the Certificate Transparency policy, and others could: some were not
+     * judged, or those of the TLS extension were not observed (L4, spec §5.7). `Finding.Ct` says which.
+     */
+    CT_UNVERIFIED(RuleClass.NON_ANSWER, Layer.CT, true),
+
+    /** There is no Certificate Transparency log list, or it was last verified 70 days ago or more (L4, spec §5.7). */
+    CT_LIST_UNUSABLE(RuleClass.NON_ANSWER, Layer.CT, true),
 
     STALE(RuleClass.DATA_QUALITY, null, true),
     ;

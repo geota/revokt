@@ -5,6 +5,7 @@
 
 package dev.revokt.jsse
 
+import dev.revokt.Dataset
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.engine.walker.AnchorSnapshots
@@ -148,10 +149,14 @@ internal class TrustManagerFactory(
         }
     }
 
-    /** The roots the platform ships, read by a snapshot build when either policy has a distrust condition (spec §4.1). */
+    /**
+     * The roots the platform ships, read by a snapshot build when either policy has a distrust condition (spec §4.1), and
+     * always with a source of the log list: CT excuses a root only when it is known to be added (§5.7).
+     */
     val shippedRoots =
         ShippedRoots(owner.config.platformTrust) {
-            owner.policy.distrustCondition != null || owner.shadowPolicy?.distrustCondition != null
+            owner.config.hasFetchingSource(Dataset.CT_LOGS) ||
+                owner.policy.distrustCondition != null || owner.shadowPolicy?.distrustCondition != null
         }
 
     /** The evaluator's index over the default delegate, which no trust manager fronts; null when it cannot be built. */

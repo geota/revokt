@@ -111,9 +111,12 @@ class StartDiagnosticsTest {
                 Rule.ONECRL,
                 Rule.CRLSET,
                 Rule.POLICY,
+                Rule.CT,
                 Rule.POLICY_UNCHECKED,
                 Rule.ISSUER_UNKNOWN_TO_MOZILLA,
                 Rule.MTC_UNCHECKED,
+                Rule.CT_UNVERIFIED,
+                Rule.CT_LIST_UNUSABLE,
             )
         // Had their rows recorded the REJECT as this minor's flip, the presets would raise it for each one they reject.
         val asFlipped: (Preset, Rule) -> String? = { _, rule -> PolicyTable.CURRENT_MINOR.takeIf { rule in entered } }

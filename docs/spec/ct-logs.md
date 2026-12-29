@@ -4,7 +4,7 @@
 # The Certificate Transparency log list (§7.6) [M3]
 
 Normative: §7.6, which points here. Section numbers are the core's, "the store" is [store.md](store.md), and a **log** is
-a Certificate Transparency log. No rule reads the list yet, so it changes no verdict's outcome
+a Certificate Transparency log. Three rules read the list (core §5.7), and no preset requires it
 (`CtLogsSyncTest` "a required CT_LOGS is NO_DATA until the list is installed").
 
 **The dataset.** `Dataset.CT_LOGS` is Mozilla's `security-state/ct-logs` Remote Settings collection, one record per log.

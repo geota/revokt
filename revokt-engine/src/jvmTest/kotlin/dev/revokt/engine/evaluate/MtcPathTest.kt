@@ -7,6 +7,7 @@ package dev.revokt.engine.evaluate
 
 import dev.revokt.ChainSource
 import dev.revokt.CrliteQueryResult
+import dev.revokt.CtStatus
 import dev.revokt.EvaluatorRig
 import dev.revokt.KeyabilityClause
 import dev.revokt.NoIssuerReason
@@ -16,6 +17,7 @@ import dev.revokt.RevoktLimits
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.Verdict
+import dev.revokt.engine.evaluate.CtFixtures.withLogs
 import dev.revokt.engine.parse.Oid
 import dev.revokt.engine.parse.TestCert
 import dev.revokt.engine.parse.TestDer
@@ -168,6 +170,30 @@ class MtcPathTest {
         )) {
             onEachRoute(listOf(leaf(tbs, outer), m.ca.der)) { v, _ ->
                 assertTrue(Rule.MTC_UNCHECKED !in v.rules, "${v.rules}")
+            }
+        }
+    }
+
+    @Test
+    fun `CT has no say on an MTC path, and does on every path that only resembles one`() {
+        val logs = withLogs(CtFixtures.logs().copy(sourceTimestampMillis = NOW))
+        val notCritical = TestDer.extension(MTC_CA_EXTENSION, TestDer.seq())
+        val near =
+            listOf(
+                MtcWorld(keyable = true, caExtensions = emptyList()),
+                MtcWorld(keyable = true, caExtensions = listOf(notCritical)),
+                MtcWorld(keyable = true, leafAlgorithm = "1.2.840.10045.4.3.2"),
+                // Outside the keyability profile the path is still reported.
+                MtcWorld(caExtensions = emptyList()),
+            )
+        for (route in PlatformRoute.entries) {
+            val m = MtcWorld()
+            val mtc = route.evaluate(mtcRig(listOf(m.ca.der), generation = logs), m.path)
+            assertNull(CtFixtures.ct(mtc), "$route")
+            for ((i, world) in near.withIndex()) {
+                val v = route.evaluate(mtcRig(listOf(world.ca.der), generation = logs), world.path)
+                assertEquals(CtStatus.TLS_SCTS_NOT_OBSERVED, CtFixtures.ct(v)?.status, "$route, $i")
+                assertTrue(Rule.CT_UNVERIFIED in v.rules, "$route, $i")
             }
         }
     }

@@ -83,6 +83,9 @@ class RuleModelTest {
                 Rule.DISTRUST_UNCHECKED to Triple(RuleClass.UNEVALUABLE, Layer.DISTRUST, true),
                 Rule.ISSUER_UNKNOWN_TO_MOZILLA to Triple(RuleClass.NON_ANSWER, Layer.CRLITE, true),
                 Rule.MTC_UNCHECKED to Triple(RuleClass.NON_ANSWER, null, true),
+                Rule.CT to Triple(RuleClass.EVIDENCE, Layer.CT, true),
+                Rule.CT_UNVERIFIED to Triple(RuleClass.NON_ANSWER, Layer.CT, true),
+                Rule.CT_LIST_UNUSABLE to Triple(RuleClass.NON_ANSWER, Layer.CT, true),
             )
         for ((rule, tuple) in tuples) {
             assertEquals(tuple, Triple(rule.ruleClass, rule.layer, rule.exemptable), "$rule")
@@ -97,17 +100,24 @@ class RuleModelTest {
                 Rule.CRLSET,
                 Rule.POLICY,
                 Rule.DISTRUST,
+                Rule.CT,
                 Rule.PATH_BUDGET_EXCEEDED,
             ),
-            Rule.PRECEDENCE.take(7),
+            Rule.PRECEDENCE.take(8),
         )
         assertEquals(
             listOf(Rule.NOT_DER, Rule.POLICY_UNCHECKED, Rule.DISTRUST_UNCHECKED, Rule.NOT_ENROLLED),
             Rule.PRECEDENCE.dropWhile { it != Rule.NOT_DER }.take(4),
         )
         assertEquals(
-            listOf(Rule.NOT_COVERED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.STALE),
-            Rule.PRECEDENCE.takeLast(4),
+            listOf(
+                Rule.ISSUER_UNKNOWN_TO_MOZILLA,
+                Rule.MTC_UNCHECKED,
+                Rule.CT_UNVERIFIED,
+                Rule.CT_LIST_UNUSABLE,
+                Rule.STALE,
+            ),
+            Rule.PRECEDENCE.takeLast(5),
         )
         val rejecting =
             listOf(
@@ -124,7 +134,16 @@ class RuleModelTest {
                 assertEquals(Outcome.REJECT, PolicyTable.preset(preset).outcome(rule), "$preset $rule")
             }
         }
-        for (rule in listOf(Rule.DISTRUST_UNCHECKED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED)) {
+        val inStrict =
+            listOf(
+                Rule.DISTRUST_UNCHECKED,
+                Rule.ISSUER_UNKNOWN_TO_MOZILLA,
+                Rule.MTC_UNCHECKED,
+                Rule.CT,
+                Rule.CT_UNVERIFIED,
+                Rule.CT_LIST_UNUSABLE,
+            )
+        for (rule in inStrict) {
             assertEquals(Outcome.ALLOW, PolicyTable.DEFAULT.outcome(rule), "$rule")
             assertEquals(Outcome.REJECT, PolicyTable.STRICT.outcome(rule), "$rule")
         }
@@ -197,7 +216,7 @@ class RuleModelTest {
         // DENYLIST, ONECRL and CRLSET fire from the L1/L2 path layer (onecrl.md §4); ISSUER_UNKNOWN_TO_MOZILLA from a
         // NOT_ENROLLED answer for a key outside the preload keys (§4, §7.4), which needs a preload set; MTC_UNCHECKED
         // from the kind of the path (§5.1 step 3); POLICY and POLICY_UNCHECKED from the policy's condition (§4.1); DISTRUST and
-        // DISTRUST_UNCHECKED from the distrust dates (§4.2).
+        // DISTRUST_UNCHECKED from the distrust dates (§4.2); the CT rules from the CT layer (§5.7).
         val elsewhere =
             setOf(
                 Rule.DENYLIST,
@@ -209,6 +228,9 @@ class RuleModelTest {
                 Rule.DISTRUST_UNCHECKED,
                 Rule.ISSUER_UNKNOWN_TO_MOZILLA,
                 Rule.MTC_UNCHECKED,
+                Rule.CT,
+                Rule.CT_UNVERIFIED,
+                Rule.CT_LIST_UNUSABLE,
             )
         assertEquals(Rule.entries.toSet() - setOf(Rule.NO_DATA, Rule.STALE) - elsewhere, reached)
     }

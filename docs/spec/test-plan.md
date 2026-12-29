@@ -1377,6 +1377,17 @@ tests; **live checks** are informational.
     meets the policy with no budget is, under any, met or not known.
   - `CtCorpusTest` [with the large corpus]: every final certificate of the CT seed valid on 2026-10-29 whose issuer the issuer corpus holds, against Mozilla's list of that
     week: the 38,953 with an SCT extension meet the policy but for one test certificate with an empty list, and none of a sample does under another issuer's key; the 141 without one do not.
+- **M3: the CT rules** (§5.7 "The decision", "The shadow"):
+  - `CtLayerTest`: each row, and each pair of neighbouring rows that can hold together → the earlier one's answer; invented SCTs that name real logs → `CT` where
+    TLS was observed and `CT_UNVERIFIED` where it was not, also with `CT_LIST_UNUSABLE` allowed; `exemptAnchors` covers the two non-answers and not `CT`;
+    the verifier's failures → findings of their own, any other throw → `ENGINE_ERROR`; `DEFAULT` accepts all of it.
+  - `CtDecisionOracleTest`: the table stated a second time over each of 4,320 combinations of root, MTC, list, embedded SCTs and TLS SCTs.
+  - `CtShadowTest`: a shared path → no second check; a path of the shadow's own under another issuer key → each SCT checked again; one policy's path
+    at a shipped root and the other's at an added one → judged, and no finding; CT never changes the reported path.
+  - `MtcPathTest`: no finding for an MTC, and one for each path that only resembles it. `EvaluatorTest`: a verified path consults the snapshot.
+  - `CtCorpusTest` [with the large corpus]: `STRICT` accepts every public leaf above but the one, and answers `CT_UNVERIFIED` for the 141.
+  - `CertificateTransparencyTest`: a running instance under an added root → never judged, also by a policy set later; the first list held → accepted; a first sync
+    without a list → `CT_LIST_UNUSABLE`.
 - **M5 step A: Merkle Tree Certificates** (§5.1 step 3 "MTC path"; 0.4 gates; over BoringSSL's CA and certificate,
   `corpus/mtc`, and certificates built from them):
   - `MtcPathTest` [each through decision step 4 and through a `verifiedPath`]: the MTC under its CA → `FOUND` with

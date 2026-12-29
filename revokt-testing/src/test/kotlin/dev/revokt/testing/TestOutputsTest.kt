@@ -8,6 +8,8 @@ package dev.revokt.testing
 import dev.revokt.ChainSource
 import dev.revokt.CrliteChannel
 import dev.revokt.CrliteQueryResult
+import dev.revokt.CtStatus
+import dev.revokt.CtUnjudged
 import dev.revokt.Dataset
 import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
@@ -540,6 +542,24 @@ class TestOutputsTest {
     }
 
     @Test
+    @OptIn(RevoktInternalApi::class)
+    fun `a Certificate Transparency finding equals the one revokt builds from the same properties`() {
+        val finding = TestOutputs.ct(CtStatus.SCT_NOT_JUDGED, setOf(CtUnjudged.BUDGET))
+        val revokts =
+            Finding.Ct
+                .Builder()
+                .status(CtStatus.SCT_NOT_JUDGED)
+                .unjudged(setOf(CtUnjudged.BUDGET))
+                .build()
+        assertEquals(revokts, finding)
+        assertEquals(finding, rebuild(finding))
+        assertEquals(emptySet(), TestOutputs.ct(CtStatus.MET).unjudged)
+        assertEquals(Layer.PATH, TestOutputs.verifierError("1.2", "m").where)
+        val thrown = TestOutputs.verifierError("1.2", "m", Layer.CT)
+        assertEquals(thrown, rebuild(thrown))
+    }
+
+    @Test
     fun `a collection or array changed after it is set leaves the value unchanged`() {
         val key = ByteArray(32) { 1 }
         val keys = mutableListOf(key)
@@ -647,7 +667,7 @@ class TestOutputsTest {
                 RevoktState::class.java,
                 FetchRequest::class.java,
             ) + Finding::class.java.declaredClasses.filter { Finding::class.java.isAssignableFrom(it) }
-        assertEquals(11, types.size - 12, "every Finding subtype")
+        assertEquals(12, types.size - 12, "every Finding subtype")
         for (type in types) {
             assertEquals(emptyList(), type.constructors.filter { !it.isSynthetic }, "$type has a public constructor")
             assertEquals(
@@ -759,7 +779,11 @@ class TestOutputsTest {
                 }
 
                 is Finding.VerifierError -> {
-                    TestOutputs.verifierError(f.oid, f.message)
+                    TestOutputs.verifierError(f.oid, f.message, f.where)
+                }
+
+                is Finding.Ct -> {
+                    TestOutputs.ct(f.status, f.unjudged)
                 }
 
                 is Finding.FallbackNotUsed -> {

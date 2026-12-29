@@ -87,7 +87,7 @@ refuses with `IllegalArgumentException`, a plain one, and the class then takes t
   delegate).
 - AOSP's `RootTrustManager` and `X509TrustManagerExtensions` carry a 5-arg
   `checkServerTrusted(chain, ocspData, tlsSctData, authType, host)`. It would close the CT gap only with the TLS SCT
-  bytes, which app code cannot read from a platform Conscrypt session, so revokt does not call it before M3 (§11); the
+  bytes, which app code cannot read from a platform Conscrypt session, so revokt does not call it (§5.7, row 9); the
   emulator matrix records, per API level, whether it is public (`AndroidTrustManagerDeviceTest` "the 5-arg probe").
 
 **Starting off the main thread.** `start()` reads the disk and takes the store lock (§5.1 "Lifecycle"), so an app

@@ -7,6 +7,8 @@ package dev.revokt.testing
 
 import dev.revokt.ChainSource
 import dev.revokt.CrliteQueryResult
+import dev.revokt.CtStatus
+import dev.revokt.CtUnjudged
 import dev.revokt.Dataset
 import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
@@ -92,15 +94,31 @@ public object TestOutputs {
             .outcomeDepended(outcomeDepended)
             .build()
 
+    /** What the Certificate Transparency check found (spec §5.7). */
     @JvmStatic
+    @JvmOverloads
+    public fun ct(
+        status: CtStatus,
+        unjudged: Set<CtUnjudged> = emptySet(),
+    ): Finding.Ct =
+        Finding.Ct
+            .Builder()
+            .status(status)
+            .unjudged(unjudged)
+            .build()
+
+    @JvmStatic
+    @JvmOverloads
     public fun verifierError(
         oid: String,
         message: String,
+        where: Layer = Layer.PATH,
     ): Finding.VerifierError =
         Finding.VerifierError
             .Builder()
             .oid(oid)
             .message(message)
+            .where(where)
             .build()
 
     @JvmStatic

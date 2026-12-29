@@ -104,4 +104,10 @@ public enum class DiagnosticCode {
      * `POLICY_UNCHECKED`.
      */
     CONDITION_ON_PLAIN_DELEGATE,
+
+    /**
+     * `CT`, `CT_UNVERIFIED` or `CT_LIST_UNUSABLE` rejects and no source provides `CT_LOGS`: a `WARNING`, since without the
+     * log list none of the three ever fires, and no certificate is held to Certificate Transparency.
+     */
+    CT_REJECTS_WITHOUT_LIST,
 }

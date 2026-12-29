@@ -52,6 +52,8 @@ class RevoktValidateTest {
 
     private val noSource = Seen(DiagnosticCode.NO_REVOCATION_SOURCE, Severity.WARNING)
 
+    private val noLogList = Seen(DiagnosticCode.CT_REJECTS_WITHOUT_LIST, Severity.WARNING, Dataset.CT_LOGS)
+
     @Test
     fun `both presets with a seed and Mozilla's source give no ERROR and only the in-memory store warning`() {
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
@@ -121,7 +123,7 @@ class RevoktValidateTest {
                 .requiredDatasets(emptySet())
                 .build()
         for (enforcement in Enforcement.entries) {
-            assertEquals(listOf(noSource), bare().policy(nothingRequired).seen(enforcement), "$enforcement")
+            assertEquals(listOf(noSource, noLogList), bare().policy(nothingRequired).seen(enforcement), "$enforcement")
         }
         // Any one source ends it.
         for ((what, builder) in listOf(
@@ -133,6 +135,25 @@ class RevoktValidateTest {
         }
         // NO_DATA rejects: its own code says it, and nothing passes unchecked.
         assertFalse(noSource in bare().seen(Enforcement.ENFORCE))
+    }
+
+    @Test
+    fun `a CT rule that rejects with no source of the log list warns CT_REJECTS_WITHOUT_LIST`() {
+        for (enforcement in Enforcement.entries) {
+            assertTrue(noLogList in quiet().policy(RevoktPolicy.STRICT).seen(enforcement), "$enforcement")
+            assertFalse(noLogList in quiet().policy(RevoktPolicy.DEFAULT).seen(enforcement), "$enforcement")
+        }
+        for (rule in listOf(Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)) {
+            val one =
+                RevoktPolicy.DEFAULT
+                    .newBuilder()
+                    .rule(rule, Outcome.REJECT)
+                    .build()
+            assertTrue(noLogList in quiet().policy(one).seen(Enforcement.ENFORCE), "$rule")
+            assertFalse(noLogList in quiet().remoteSettings(remoteSettings()).policy(one).seen(Enforcement.ENFORCE))
+            val shadow = quiet().shadowPolicy(one).build()
+            assertTrue(shadow.validate(Enforcement.ENFORCE).none { it.code == noLogList.code }, "the policy's alone")
+        }
     }
 
     @Test

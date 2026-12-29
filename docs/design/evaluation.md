@@ -130,7 +130,7 @@ the question can be asked of any terminal, also one that is not in the snapshot 
   bytes as a whole: Android can report the server's copy of a root it ships, and a
   byte match would call that `ADDED`.
 - When `complete` is false a match is still `SYSTEM`, and everything else is `UNKNOWN`.
-- The index is read for a condition only, and rebuilt with the snapshot, also when only the marks changed. A root an earlier read
+- The index is read for a condition, and always with a source of the CT log list, and rebuilt with the snapshot, also when only the marks changed. A root an earlier read
   named, and after a build without a read or a read that was not complete every root it does not name, is `UNKNOWN`: a delegate can trust a root the platform dropped. An unreadable terminal is `UNKNOWN`.
 - A store that cannot be read, or holds no marked entry (Linux distributions replace `cacerts`), gives `UNKNOWN` for all.
 - **It does not depend on revokt's data.** A distrust list, a preload set or a missing file never changes the answer, so

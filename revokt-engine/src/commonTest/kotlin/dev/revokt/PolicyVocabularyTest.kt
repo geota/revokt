@@ -26,6 +26,7 @@ class PolicyVocabularyTest {
                 "CRLSET",
                 "POLICY",
                 "DISTRUST",
+                "CT",
                 "PATH_BUDGET_EXCEEDED",
                 "NO_DATA",
                 "ENGINE_ERROR",
@@ -39,6 +40,8 @@ class PolicyVocabularyTest {
                 "NOT_COVERED",
                 "ISSUER_UNKNOWN_TO_MOZILLA",
                 "MTC_UNCHECKED",
+                "CT_UNVERIFIED",
+                "CT_LIST_UNUSABLE",
                 "STALE",
             ),
             Rule.entries.mapTo(HashSet()) { it.name },
@@ -50,7 +53,10 @@ class PolicyVocabularyTest {
         val expected =
             mapOf(
                 "RuleClass" to listOf("EVIDENCE", "UNEVALUABLE", "NON_ANSWER", "DATA_QUALITY"),
-                "Layer" to listOf("PATH", "CRLITE", "DENYLIST", "ONECRL", "CRLSET", "DISTRUST"),
+                "Layer" to listOf("PATH", "CRLITE", "DENYLIST", "ONECRL", "CRLSET", "DISTRUST", "CT"),
+                "CtStatus" to
+                    listOf("MET", "NOT_MET", "LIST_UNUSABLE", "SCT_NOT_JUDGED", "TLS_SCTS_NOT_OBSERVED"),
+                "CtUnjudged" to listOf("LOG_KEY", "ISSUER", "BUDGET", "VERIFIER"),
                 "PathStatus" to
                     listOf(
                         "FOUND",
@@ -98,6 +104,8 @@ class PolicyVocabularyTest {
             mapOf(
                 "RuleClass" to names(RuleClass.entries),
                 "Layer" to names(Layer.entries),
+                "CtStatus" to names(CtStatus.entries),
+                "CtUnjudged" to names(CtUnjudged.entries),
                 "PathStatus" to names(PathStatus.entries),
                 "NoIssuerReason" to names(NoIssuerReason.entries),
                 "Dataset" to names(Dataset.entries),
