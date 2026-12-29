@@ -207,7 +207,7 @@ The first row that matches answers.
 - **Origin:** `UNKNOWN` counts as `SYSTEM`, a preload-ended path included. The preload set plays no part.
 - **Row 8** takes all unjudged SCTs together. A spent budget that could matter is never `CT`. With over 32 SCTs naming
   real logs an attacker can turn `CT` into `CT_UNVERIFIED`, never into `MET`.
-- **Row 9:** unseen TLS SCTs could have met the policy. **An `X509TrustManager` never sees them, so `CT` never fires
+- **Row 9:** unseen TLS SCTs could have met the policy. **revokt's trust managers get none of them, so `CT` never fires
   there**; too few SCTs is `CT_UNVERIFIED`.
 - Any other throw is `ENGINE_ERROR`.
 
@@ -265,8 +265,8 @@ public val status: CtStatus // growable: MET, NOT_MET, LIST_UNUSABLE, SCT_NOT_JU
 public val unjudged: Set<CtUnjudged> // growable: LOG_KEY, ISSUER, BUDGET, VERIFIER; empty when all were judged
 ```
 
-- `tlsScts` copies its input and keeps the three states through `newBuilder()` and `equals`. Over 65,537 bytes, the
-  format's most, `build()` throws. A malformed list was observed, and is ignored.
+- `tlsScts` copies its input and keeps the three states through `newBuilder()` and `equals`. Over 65,537 bytes, the most
+  a list and its length can be, `build()` throws. A malformed list was observed, and is ignored.
 - `unjudged` holds §6.3's reasons, whatever the status. Only `VERIFIER` adds a second finding: `UnsupportedAlgorithm`
   for `UNSUPPORTED`, `VerifierError` for a throw, which gains `where: Layer`.
 - `SignatureVerifier`'s KDoc must say "the exact signed bytes", not a certificate's TBS.
@@ -295,7 +295,9 @@ public val unjudged: Set<CtUnjudged> // growable: LOG_KEY, ISSUER, BUDGET, VERIF
 - **Shadow:** paths to a `SYSTEM` and an `ADDED` anchor differ; another issuer key is checked anew.
 - **Data:** each refusal of §4.3; one millisecond under 70 days, and exactly 70; a CRLite sync does not renew it; a
   failed first sync; the diagnostic.
-- **Corpus** nightly, list and time pinned. **Devices:** API 28, 35, 36, 37, and a TLS-only server.
+- **Corpus** nightly, list and time pinned. **Devices:** API 28, 35, 36, 37, and a TLS-only server. What was built differs: the
+  levels are the emulator matrix's, and `CtDeviceTest` calls the trust manager with an engine of its own and gives the evaluator the
+  list, with no handshake. The TLS-only server is `TlsSctsTest`'s, on the JVM.
 
 ## 11. Work split
 

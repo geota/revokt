@@ -3082,3 +3082,8 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   a CA of a `<domain-config>`, whose origin is unknown and is judged by the same row.
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **the guide turns CT on with four rules over `DEFAULT`, and does not suggest `STRICT` (B254).** `NO_ISSUER` is among them, as core §8 says. It tells an app that must
   start without Mozilla's server to allow `CT_LIST_UNUSABLE`, and what that costs.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **requiring CT over `DEFAULT` also rejects `PARSE_FAILED` and `ENGINE_ERROR`: six rules, not B254's four (B255).** Without them a leaf revokt cannot read, or an error,
+  passes with no CT answer. Over revokt-corpus v8 `ct-seed`'s 39,094 leaves in date with a known issuer, 10 give `PARSE_FAILED`. None has an SCT, so CT refuses them anyway: 8 are intermediate CA certificates and 2 are test certificates for `.invalid` names. No
+  leaf that CT accepts is lost. What stays accepted without an answer is a first list still pending, and a Merkle Tree Certificate.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the guide's `mayConnect` returns what the policy says, not whether CT was met (B256).** A caller that wants proof asks for `CtStatus.MET` too.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **`tlsScts` does not copy a list over the bound, and `build()` still throws for it (B257).** The builder remembers that the last list was too long.

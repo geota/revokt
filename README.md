@@ -89,7 +89,7 @@ flowchart LR
 |---|---|---|
 | **OneCRL** | certificates on Mozilla's revocation list, mostly CAs' | with Mozilla's feed, or a seed that holds it |
 | **Mozilla's intermediates** | nothing by itself: they help revokt find the path when a server leaves one out | with Mozilla's feed |
-| **Certificate Transparency** | public certificates without enough proofs of logging (SCTs) in them: refused in `STRICT`, reported in `DEFAULT` | with Mozilla's feed: [the guide](docs/guide/certificate-transparency.md) |
+| **Certificate Transparency** | public certificates without enough signed promises to publish them (SCTs) inside: refused in `STRICT`, reported in `DEFAULT` | with Mozilla's feed: [the guide](docs/guide/certificate-transparency.md) |
 | **Denylist** | keys that Chromium and rustls refuse outright | the `revokt-denylist` jar |
 | **Distrust dates** | certificates issued after the date Mozilla set for their root, such as Entrust's | the same jar |
 | **Chrome's CRLSets** | certificates and keys that Chrome blocks | opt-in: `crlSet(…)` |
@@ -98,11 +98,10 @@ flowchart LR
 A Merkle Tree Certificate directly under its CA is recognised on a path the platform verified, but nobody publishes revocation data
 for those that revokt could use yet. That alone (`MTC_UNCHECKED`) is allowed in `DEFAULT` and rejected in `STRICT`.
 
-Certificate Transparency does not judge a chain to a root that the app or the user added. That includes a public root in the app's own
-trust store that the platform does not ship, or no longer does.
-The list of logs comes with the first sync. If that fails, `STRICT` refuses every public certificate until a later one works. A server that
-sends its proofs only in the TLS handshake is refused in `STRICT` too: no trust manager sees them there. An app with a TLS stack that
-shows them can pass them to `revokt.evaluator`.
+Certificate Transparency does not judge a chain in date to a root that revokt knows the app or the user added. That can be a
+public root that the platform does not ship. The list of logs comes with the first sync. Without one that was confirmed in the last 70 days, `STRICT`
+refuses every public certificate until a sync brings it. A server that sends its SCTs only in the TLS handshake is refused in `STRICT`
+too: revokt's trust managers do not get those. An app with a TLS stack that shows them can pass them to `revokt.evaluator`.
 
 ## Quickstart
 

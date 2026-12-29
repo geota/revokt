@@ -154,7 +154,7 @@ bundles the `revokt-denylist` jar. A later certificate is rejected in both prese
 
 CT policy checking over Mozilla's log list, from the SCTs in the certificate, with separate rules for what cannot be checked and
 for a missing list. Allowed in `DEFAULT`, rejected in `STRICT`. An app whose TLS stack shows the SCTs of the TLS handshake can pass them
-too; no trust manager sees those. The [guide](docs/guide/certificate-transparency.md) shows how to turn it on.
+too; revokt's trust managers do not get those. The [guide](docs/guide/certificate-transparency.md) shows how to turn it on.
 
 ## More CEL
 

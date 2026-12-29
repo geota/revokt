@@ -165,9 +165,10 @@ fun Revokt.Builder.watch(conditionJson: String) {
 There are two reasons to do it this way:
 
 - **You learn what would break** before a user does.
-- **revokt learns which roots came with the device.** It looks at them when it starts, and only if a condition is set by then. If you
-  set the first condition later, revokt can no longer be sure which roots were added. To be safe, it then treats your private CA
-  like a public one, until the app starts again with a condition already set.
+- **revokt learns which roots came with the device.** It looks at them when it starts, and only if a condition is set by then or Mozilla's
+  feed is, which brings the list for [Certificate Transparency](certificate-transparency.md). If you set the first condition later without
+  the feed, revokt can no longer be sure which roots were added. To be safe, it then treats your private CA like a public one, until the app
+  starts again with a condition already set.
 
 A listener tells you which servers would be refused:
 
