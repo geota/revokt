@@ -146,12 +146,17 @@ class DistrustOracleTest : NoPathFixtures() {
         var inDate = false
             private set
 
+        /** Whether a confirmed path was held in full and is clean, once [outcome] ran. */
+        var cleared = false
+            private set
+
         fun outcome(): Outcome {
             val found = search()
             lastQuestions(found)
             inDate = aggregated(found).any { ways[it].inDate }
             val plain = plain(found)
             val held = found.filter { dates && it in confirmed && full(it) }
+            cleared = held.any(::clean)
             val reported = held.firstOrNull().takeIf { held.all(::dated) } ?: plain
             val tested = listOf(plain, reported).all { it in confirmed && ways[it].inDate && !open(it) }
             val rules =
@@ -159,7 +164,7 @@ class DistrustOracleTest : NoPathFixtures() {
                     Rule.ONECRL.takeIf { lists(found, plain) || ways[reported].listed },
                     Rule.DISTRUST.takeIf { distrusts(found, plain, reported) },
                     Rule.POLICY.takeIf { policy(plain) || policy(reported) },
-                    Rule.DISTRUST_UNCHECKED.takeIf { dates && reported !in held && held.none(::clean) },
+                    Rule.DISTRUST_UNCHECKED.takeIf { dates && reported !in held && !cleared },
                     Rule.POLICY_UNCHECKED.takeIf { condition && !tested },
                 )
             return Outcome(reported, rules, asked)
@@ -188,7 +193,7 @@ class DistrustOracleTest : NoPathFixtures() {
         val base = Outcome(strict[plain.reported], plain.rules + beside, plain.asked.map(strict::get))
         if (strict.size == ways.size) return base
 
-        val own = named && !ways[0].strict && Rule.DISTRUST_UNCHECKED in base.rules
+        val own = named && !ways[0].strict && !oracle.cleared
         val hidden =
             (own && Rule.DISTRUST in ways[0].adds(base.rules, dates)) ||
                 (!oracle.inDate && hides(ways.filter { it.placed }.map { it.inDate to it.adds(base.rules, dates) }))
@@ -380,6 +385,9 @@ class DistrustOracleTest : NoPathFixtures() {
                     val shadow = chains.evaluated(ways, mode, dates = true, shadow = true)
                     assertEquals(expected.rules, shadow.rules, "shadow $at")
                     assertEquals(expected.reported, shadow.reported, "shadow $at")
+                    // The policy enforced beside it has no condition, and the two share the answer about a path.
+                    val both = expected(ways, mode, null).asked + expected.asked
+                    assertEquals(both.distinct(), shadow.asked, "shadow $at")
                 }
                 compared++
             }

@@ -199,6 +199,51 @@ class DistrustPlatformTest : NoPathFixtures() {
     }
 
     @Test
+    fun `the platform's own path, not strict DER, is held to its root's date beside a listed path it accepts`() {
+        val loose = cw.w.withOuterAlgorithm(i, LOOSE)
+        val listed = layers(Dataset.ONECRL to listing(iB))
+        val allowing =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .rule(Rule.ONECRL, Outcome.ALLOW)
+                .build()
+        for ((snapshot, hidden) in listOf(listed.distrusting(a) to true, listed.distrusting(cw.root("C")) to false)) {
+            val e =
+                run(
+                    listOf(end, loose, iB),
+                    policy = allowing,
+                    snapshot = snapshot,
+                    chain = { ders(end, loose, a) },
+                ) { it }
+            assertEquals(setOf(Rule.ONECRL) + setOf(Rule.NOT_DER).filter { hidden }, e.rules(rejected = hidden))
+        }
+    }
+
+    @Test
+    fun `a presented list that a delegate returns as its path hides no dated root behind a stranger`() {
+        val stranger = cw.root("Stranger")
+        val presented = listOf(end, i, stranger)
+        for ((policy, rejected) in listOf(RevoktPolicy.DEFAULT to false, RevoktPolicy.STRICT to true)) {
+            val refused = run(presented, policy = policy, chain = { ders(end, i, stranger) })
+            assertEquals(setOf(unchecked), refused.rules(rejected))
+        }
+        // The path revokt finds to the dated root counts where the delegate returns that list too.
+        val found = run(presented, chain = { ders(end, i, stranger) }) { it }
+        assertEquals(setOf(Rule.DISTRUST), found.rules(rejected = true))
+        assertEquals(hashes(end, i, a), found.detail().reportedPathSha256s)
+        // Nor does an exemption or a condition take the stranger for the root.
+        val exempt =
+            RevoktPolicy.STRICT
+                .newBuilder()
+                .exempt(unchecked, Exemption.anchorIn(listOf(stranger.bytesHash.toByteArray())))
+                .build()
+        assertEquals(setOf(unchecked), run(presented, policy = exempt, chain = { ders(end, i, stranger) }).rules(true))
+        val condition = RevoktPolicy.DEFAULT.distrusting(Conditions.P256_ISSUERS)
+        val asked = run(presented, policy = condition, snapshot = layers(), chain = { ders(end, i, stranger) })
+        assertEquals(setOf(Rule.POLICY_UNCHECKED), asked.rules(rejected = true))
+    }
+
+    @Test
     fun `a OneCRL hit is still lifted by a path the platform refuses, which leaves the date unchecked`() {
         val listed = layers(Dataset.ONECRL to listing(i))
         val chain = { ders(end, i, a) }
