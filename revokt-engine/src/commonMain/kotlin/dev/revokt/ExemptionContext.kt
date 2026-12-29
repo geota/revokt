@@ -98,6 +98,10 @@ public class ExemptionContext private constructor(
         public fun dataStates(dataStates: Map<Dataset, Finding.DataState>): Builder =
             apply { this.dataStates = buildMap { putAll(dataStates) } }
 
+        /** Not built yet. */
+        @Suppress("UNUSED_PARAMETER")
+        public fun rootPlaced(placed: () -> Boolean): Builder = this
+
         public fun build(): ExemptionContext = ExemptionContext(this)
     }
 }

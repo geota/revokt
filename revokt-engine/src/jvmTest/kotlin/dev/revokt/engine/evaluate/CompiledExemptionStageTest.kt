@@ -1,0 +1,403 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class, RevoktTestingApi::class)
+
+package dev.revokt.engine.evaluate
+
+import dev.revokt.CompiledExemption
+import dev.revokt.CrliteQueryResult
+import dev.revokt.EngineErrorProducer
+import dev.revokt.EvaluationRequest
+import dev.revokt.EvaluatorRig
+import dev.revokt.Exemption
+import dev.revokt.ExemptionTables.compiled
+import dev.revokt.Finding
+import dev.revokt.Freshness
+import dev.revokt.Outcome
+import dev.revokt.PathStatus
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktTestingApi
+import dev.revokt.Rule
+import dev.revokt.Verdict
+import dev.revokt.and
+import dev.revokt.engine.ct.SctFixtures.Log
+import dev.revokt.engine.ct.SctFixtures.Sig
+import dev.revokt.engine.ct.SctFixtures.sct
+import dev.revokt.engine.evaluate.Conditions.P256_ISSUERS
+import dev.revokt.engine.evaluate.CtFixtures.withLogs
+import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.parse.TestDer
+import dev.revokt.engine.parse.TestSct
+import dev.revokt.engine.preload.PreloadIndex
+import dev.revokt.engine.preload.PreloadSet
+import dev.revokt.engine.walker.AnchorSnapshots
+import dev.revokt.engine.walker.PathDecision
+import dev.revokt.engine.walker.PlatformPaths
+import dev.revokt.engine.walker.StepFour
+import dev.revokt.engine.walker.bytesHash
+import dev.revokt.or
+import dev.revokt.testing.FixtureCert
+import okio.ByteString
+import org.junit.jupiter.api.Timeout
+import java.security.cert.CertificateException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** Spec §4.3 in an evaluation: which rules a compiled exemption lifts, and when it knows the root. */
+@Timeout(120)
+class CompiledExemptionStageTest : NoPathFixtures() {
+    private val cw = ConditionWorld()
+    private val a = cw.root("A", cw.p256())
+    private val i = cw.ca("I", a)
+    private val end = cw.leaf(i)
+    private val old = cw.expired { cw.cross(i, a) }
+    private val hosted = compiled(listOf("*.corp.example")) { within("corp.example") }
+
+    private fun rooted(hash: ByteString): CompiledExemption =
+        compiled(roots = listOf(hash.hex())) { root == hash.hex() }
+
+    private fun anchored(hash: ByteString): Exemption = Exemption.anchorIn(listOf(hash.toByteArray()))
+
+    /** `STRICT`, so that every rule there is rejects, with [exemption] for [rule]. */
+    private fun exempting(
+        rule: Rule,
+        exemption: Exemption,
+        base: RevoktPolicy = RevoktPolicy.STRICT,
+    ): RevoktPolicy =
+        base
+            .newBuilder()
+            .rule(rule, Outcome.REJECT)
+            .exempt(rule, exemption)
+            .build()
+
+    private fun lifted(v: Verdict): List<Rule> = v.findings.filterIsInstance<Finding.Exempted>().map { it.rule }
+
+    /** One evaluation in which a rule fires, for a policy and a host, and the root its path ends at. */
+    private class Fires(
+        val root: ByteString,
+        val evaluate: (RevoktPolicy, String) -> Verdict,
+    )
+
+    private fun walked(
+        snapshot: GenerationSnapshot = layers(),
+        engine: CrliteQueryResult = CrliteQueryResult.NOT_REVOKED,
+        presented: List<FixtureCert> = listOf(end, i),
+        tls: ByteString? = null,
+    ) = Fires(a.bytesHash) { policy, host ->
+        val f = cw.fixture(presented, listOf(a))
+        Run(
+            f.presented,
+            policy,
+            snapshot,
+            StubEngine.always(engine),
+            host,
+            origins = cw.origins(listOf(a)),
+            tlsScts = tls,
+        ) { Run.decideFixture(f, null, it) }.evaluate().verdict
+    }
+
+    /** A leaf whose SCTs no log signed. */
+    private val unlogged: FixtureCert =
+        TestSct
+            .list(*listOf(Log.A1, Log.B1).map { sct(it, Sig.INVALID, timestamp = NOW) }.toTypedArray())
+            .let { TestSct.extension(TestDer.tlv(0x04, it)) }
+            .let {
+                val name = cw.w.name("leaf.example")
+                cw.w.cert("leaf", name, i.subject, cw.w.leafKey(), i.key, extensions = listOf(it))
+            }
+
+    private val logs = CtFixtures.logs().copy(sourceTimestampMillis = NOW)
+
+    /** Each rule that can be exempted, where it fires on a path in date but for the one that needs another. */
+    private val firing: Map<Rule, Fires> =
+        mapOf(
+            Rule.ONECRL to walked(onecrl(i)),
+            Rule.POLICY to
+                walked().let { all ->
+                    Fires(all.root) { policy, host -> all.evaluate(policy.distrusting(P256_ISSUERS), host) }
+                },
+            Rule.DISTRUST to walked(layers().distrusting(a)),
+            Rule.CT to walked(withLogs(logs), presented = listOf(unlogged, i), tls = ByteString.EMPTY),
+            Rule.NO_DATA to walked(snapshot(noGeneration())),
+            Rule.NO_ISSUER to walked(presented = listOf(end)),
+            Rule.DISTRUST_UNCHECKED to walked(layers().distrusting(cw.root("C")), presented = listOf(end, old)),
+            Rule.NOT_ENROLLED to walked(engine = CrliteQueryResult.NOT_ENROLLED),
+            Rule.NO_SCTS to walked(engine = CrliteQueryResult.NO_SCTS),
+            Rule.ISSUER_UNKNOWN_TO_MOZILLA to
+                Fires(a.bytesHash) { policy, host ->
+                    val f = cw.fixture(listOf(end, i), listOf(a))
+                    val rig = EvaluatorRig(f, policy, engine = StubEngine.always(CrliteQueryResult.NOT_ENROLLED))
+                    rig.indexed = AnchorSnapshots.withPreload(checkNotNull(rig.indexed), noPreload())
+                    rig.presented(f.presented, host)
+                },
+            Rule.MTC_UNCHECKED to
+                MtcWorld().let { mtc ->
+                    Fires(mtc.ca.bytesHash) { policy, host ->
+                        val request = EvaluationRequest.Builder().verifiedPath(mtc.path).host(host)
+                        mtcRig(listOf(mtc.ca.der), policy).evaluate(request.build())
+                    }
+                },
+            Rule.CT_UNVERIFIED to walked(withLogs(logs), presented = listOf(unlogged, i)),
+            Rule.CT_LIST_UNUSABLE to walked(withLogs(CtFixtures.logs(null)), presented = listOf(unlogged, i)),
+            Rule.STALE to walked(snapshot(generation(40 * DAY))),
+        )
+
+    /** A preload set that holds no certificate. */
+    private fun noPreload(): PreloadIndex {
+        val set = PreloadSet.build("1800000000000", emptyList(), 1L shl 20)
+        val held = DatasetGeneration(set.generationId, Freshness.LAST_VERIFIED_POLL, false, NOW, null, false, true)
+        return PreloadIndex.of(held.copy(signedTimestampMillis = 1_800_000_000_000, preload = set))
+    }
+
+    /** The two that have no root to name: one has no path, the other's root is hidden (§4.2 "Exemptions"). */
+    private val rootless = setOf(Rule.NO_ISSUER, Rule.DISTRUST_UNCHECKED)
+
+    @Test
+    fun `each rule that can be exempted is lifted by the root and by the host, and by no other`() {
+        assertEquals(Rule.entries.filter { it.exemptable }.toSet(), firing.keys)
+        for ((rule, fires) in firing) {
+            fun lifts(
+                exemption: Exemption,
+                host: String = "api.corp.example",
+            ): Boolean {
+                val v = fires.evaluate(exempting(rule, exemption), host)
+                assertTrue(rule in v.rules, "$rule fires: ${v.rules}")
+                assertTrue(rule in lifted(v) || v is Verdict.Rejected, "$rule")
+                return rule in lifted(v)
+            }
+            assertEquals(rule !in rootless, lifts(rooted(fires.root)), "$rule by its root")
+            assertEquals(lifts(anchored(fires.root)), lifts(rooted(fires.root)), "$rule beside anchorIn")
+            assertTrue(!lifts(rooted(cw.root("Z").bytesHash)), "$rule by another root")
+            assertTrue(lifts(hosted), "$rule by its host")
+            assertTrue(!lifts(hosted, "corp.example.test"), "$rule by another host")
+            val hash = fires.root.hex()
+            val both = compiled(listOf("*.corp.example"), listOf(hash)) { within("corp.example") && root == hash }
+            assertEquals(rule !in rootless, lifts(both), "$rule by both")
+            assertTrue(!lifts(both, "other.example"), "$rule by both, at another host")
+        }
+    }
+
+    @Test
+    fun `a rule that cannot be exempted takes no compiled exemption`() {
+        val refused = Rule.entries.filterNot { it.exemptable }
+        assertTrue(refused.containsAll(listOf(Rule.POLICY_UNCHECKED, Rule.REVOKED, Rule.DENYLIST, Rule.CRLSET)))
+        for (rule in refused) {
+            assertFailsWith<IllegalArgumentException>("$rule") {
+                RevoktPolicy.STRICT
+                    .newBuilder()
+                    .exempt(rule, hosted)
+                    .build()
+            }
+        }
+    }
+
+    @Test
+    fun `on a path out of date the root is hidden where anchorIn does not see it either`() {
+        // Hidden for the rules of the path and of CT; the host still lifts them.
+        val out = listOf(end, old)
+        val unloggedOut = listOf(unlogged, old)
+        val cases =
+            mapOf(
+                Rule.ONECRL to walked(onecrl(i, old), presented = out),
+                Rule.DISTRUST to walked(layers().distrusting(a), presented = out),
+                Rule.CT to walked(withLogs(logs), presented = unloggedOut, tls = ByteString.EMPTY),
+                Rule.CT_UNVERIFIED to walked(withLogs(logs), presented = unloggedOut),
+                Rule.CT_LIST_UNUSABLE to walked(withLogs(CtFixtures.logs(null)), presented = unloggedOut),
+                Rule.POLICY to
+                    Fires(a.bytesHash) { policy, host ->
+                        walked(presented = out).evaluate(policy.distrusting(P256_ISSUERS), host)
+                    },
+            )
+        val host = "api.corp.example"
+        for ((rule, fires) in cases) {
+            for (exemption in listOf(rooted(a.bytesHash), anchored(a.bytesHash))) {
+                val v = fires.evaluate(exempting(rule, exemption), host)
+                assertTrue(rule in assertIs<Verdict.Rejected>(v, "$rule").rules, "$rule")
+                assertEquals(emptyList(), lifted(v), "$rule")
+            }
+            assertEquals(listOf(rule), lifted(fires.evaluate(exempting(rule, hosted), host)), "$rule")
+        }
+    }
+
+    /** [presented] at a platform that names [path], and refuses or accepts any other path. */
+    private fun platform(
+        path: List<FixtureCert>,
+        policy: RevoktPolicy,
+        snapshot: GenerationSnapshot = layers(),
+        presented: List<FixtureCert> = path.take(2),
+    ): Evaluated {
+        val f = cw.fixture(presented, listOf(a))
+        val paths =
+            PlatformPaths { _, other ->
+                if (other == null) ders(*path.toTypedArray()) else throw CertificateException("not for this host")
+            }
+        val host = "api.corp.example"
+        return Run(f.presented, policy, snapshot, StubEngine.always(CrliteQueryResult.NO_SCTS), host) { now ->
+            decideOver(f, stepFour = StepFour(host, paths))(now)
+        }.evaluate(keepAnswers = true)
+    }
+
+    @Test
+    fun `the last certificate of a platform path counts as the root only where it is known to be`() {
+        val own = cw.root("This host's own")
+        val under = cw.ca("J", own)
+        val leaf = cw.leaf(under)
+        val name = cw.w.name("Looks self-signed")
+        val key = cw.w.key()
+        val forged = cw.w.cert("forged", name, name, key, a.key)
+        val below = cw.w.cert("below", cw.w.name("leaf.example"), name, cw.w.leafKey(), key)
+        val cases =
+            listOf(
+                Triple("a root of the store", listOf(end, i, a), true),
+                Triple("a self-signed one of this host's configuration", listOf(leaf, under, own), true),
+                Triple("an issuer, the root left out", listOf(end, i), false),
+                Triple("one that only looks self-signed", listOf(below, forged), false),
+            )
+        for ((what, path, placed) in cases) {
+            val last = path.last().bytesHash
+
+            fun by(exemption: Exemption): List<Rule> =
+                platform(path, exempting(Rule.NO_SCTS, exemption)).let { e ->
+                    assertEquals(hashes(*path.toTypedArray()), e.detail().reportedPathSha256s, what)
+                    lifted(e.verdict)
+                }
+            assertEquals(listOf(Rule.NO_SCTS).filter { placed }, by(rooted(last)), what)
+            assertEquals(listOf(Rule.NO_SCTS), by(anchored(last)), "$what, by the shipped helper")
+            assertEquals(listOf(Rule.NO_SCTS), by(hosted), "$what, by host")
+            // A negation beside the host does not lift it either: the root could be the one it leaves out.
+            val but =
+                compiled(listOf("*.corp.example"), listOf(a.bytesHash.hex())) {
+                    within("corp.example") &&
+                        root != a.bytesHash.hex()
+                }
+            assertEquals(listOf(Rule.NO_SCTS).filter { placed && last != a.bytesHash }, by(but), "$what, but A")
+        }
+    }
+
+    @Test
+    fun `a re-walk that keeps the platform's path does not make its last certificate a root`() {
+        // OneCRL lists I, which is on every path, so the platform's own one, without its root, stays reported.
+        for (exemption in listOf(anchored(i.bytesHash) to true, rooted(i.bytesHash) to false)) {
+            val policy = exempting(Rule.ONECRL, exemption.first, RevoktPolicy.DEFAULT)
+            val e = platform(listOf(end, i), policy, onecrl(i))
+            assertEquals(2, e.detail().pathsFound)
+            assertEquals(hashes(end, i), e.detail().reportedPathSha256s)
+            assertEquals(exemption.second, Rule.ONECRL in lifted(e.verdict))
+        }
+        val whole = exempting(Rule.ONECRL, rooted(a.bytesHash), RevoktPolicy.DEFAULT)
+        assertEquals(listOf(Rule.ONECRL), lifted(platform(listOf(end, i, a), whole, onecrl(i)).verdict))
+    }
+
+    @Test
+    fun `a path the caller verified is held to the same`() {
+        for ((path, placed) in listOf(listOf(end, i, a) to true, listOf(end, i) to false)) {
+            for ((exemption, lifts) in listOf(rooted(path.last().bytesHash) to placed, hosted to true)) {
+                val rig =
+                    EvaluatorRig(
+                        cw.fixture(emptyList(), listOf(a)),
+                        exempting(Rule.NO_SCTS, exemption),
+                        engine = StubEngine.always(CrliteQueryResult.NO_SCTS),
+                    )
+                val request = EvaluationRequest.Builder().verifiedPath(path.map { it.der }).host("api.corp.example")
+                assertEquals(lifts, Rule.NO_SCTS in lifted(rig.evaluate(request.build())), "$placed")
+            }
+        }
+    }
+
+    @Test
+    fun `the shadow policy's compiled exemption lifts in the shadow alone`() {
+        for ((path, placed) in listOf(listOf(end, i, a) to true, listOf(end, i) to false)) {
+            val e = platform(path, RevoktPolicy.DEFAULT)
+            assertIs<Verdict.Accepted>(e.verdict)
+
+            fun shadow(exemption: Exemption) = assertNotNull(e.shadow(exempting(Rule.NO_SCTS, exemption).form))
+            assertEquals(listOf(Rule.NO_SCTS), lifted(shadow(hosted)))
+            assertEquals(placed, Rule.NO_SCTS in lifted(shadow(rooted(path.last().bytesHash))))
+            assertEquals(emptyList(), lifted(e.verdict))
+        }
+        val enforced = platform(listOf(end, i, a), exempting(Rule.NO_SCTS, hosted))
+        assertIs<Verdict.Accepted>(enforced.verdict)
+        assertIs<Verdict.Rejected>(assertNotNull(enforced.shadow(RevoktPolicy.STRICT.form)))
+    }
+
+    /** A path found that ends at [a], whose place is asked through [placed]. */
+    private fun decided(placed: () -> Boolean): PathDecision {
+        val made = decision(PathStatus.FOUND, key(1))
+        val path =
+            made.path
+                .newBuilder()
+                .anchorSha256(a.bytesHash.toByteArray())
+                .build()
+        return PathDecision(
+            path,
+            made.detail,
+            made.issuerKeys,
+            made.serial,
+            made.scts,
+            made.findings,
+            made.parses,
+            placed = placed,
+        )
+    }
+
+    private fun evaluated(
+        exemption: Exemption,
+        placed: () -> Boolean,
+    ): Verdict =
+        Run(
+            listOf(end.der),
+            exempting(Rule.NO_SCTS, exemption),
+            engine = StubEngine.always(CrliteQueryResult.NO_SCTS),
+            host = "api.corp.example",
+        ) { decided(placed) }.evaluate().verdict
+
+    @Test
+    fun `whether the root is known is worked out only when an exemption asks`() {
+        var asked = 0
+        val counted = {
+            asked++
+            true
+        }
+        for (exemption in listOf(anchored(a.bytesHash), hosted, Exemption { true }, hosted or rooted(a.bytesHash))) {
+            assertEquals(listOf(Rule.NO_SCTS), lifted(evaluated(exemption, counted)))
+        }
+        assertEquals(0, asked)
+        assertEquals(listOf(Rule.NO_SCTS), lifted(evaluated(hosted and rooted(a.bytesHash), counted)))
+        assertEquals(1, asked)
+    }
+
+    @Test
+    fun `a throw while the root is worked out lifts nothing and is reported`() {
+        val v = evaluated(rooted(a.bytesHash)) { error("no answer") }
+        assertEquals(emptyList(), lifted(v))
+        assertEquals(setOf(Rule.NO_SCTS, Rule.ENGINE_ERROR), assertIs<Verdict.Rejected>(v).rules)
+        assertEquals(EngineErrorProducer.EXEMPTION, engineErrors(v).single().producer)
+        // As for any exemption (§4), `or` keeps what the other one says.
+        assertEquals(listOf(Rule.NO_SCTS), lifted(evaluated(rooted(a.bytesHash) or hosted) { error("no answer") }))
+        val beside = evaluated(rooted(a.bytesHash) and hosted) { error("no answer") }
+        assertEquals(emptyList(), lifted(beside))
+    }
+
+    @Test
+    fun `a chain only the platform completed is lifted for the company's hosts alone`() {
+        val only =
+            compiled(listOf("*.corp.example")) { platformOnly && within("corp.example") }
+        val policy = exempting(Rule.NO_ISSUER, only, RevoktPolicy.DEFAULT)
+        val f = cw.fixture(listOf(end), listOf(a))
+        for ((host, lifts) in mapOf("git.corp.example" to true, "corp.example.test" to false, null to false)) {
+            // platformOnly = true is a trust manager's; the other is the evaluator's, whose reason is another.
+            val bound = Run(f.presented, policy, host = host) { decideOver(f)(it) }.evaluate().verdict
+            assertEquals(lifts, Rule.NO_ISSUER in lifted(bound), "$host")
+            assertEquals(lifts, bound is Verdict.Accepted, "$host")
+            val walkerOnly = Run(f.presented, policy, host = host) { Run.decideFixture(f, null, it) }.evaluate().verdict
+            assertIs<Verdict.Rejected>(walkerOnly, "$host")
+        }
+    }
+}

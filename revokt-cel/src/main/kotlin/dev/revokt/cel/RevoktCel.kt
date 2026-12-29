@@ -16,6 +16,7 @@ import dev.cel.compiler.CelCompilerFactory
 import dev.cel.runtime.CelEvaluationException
 import dev.cel.runtime.CelFunctionBinding
 import dev.cel.runtime.CelRuntimeFactory
+import dev.revokt.CompiledExemption
 import dev.revokt.DistrustCondition
 import dev.revokt.KeyAlgorithm
 import dev.revokt.RevoktInternalApi
@@ -160,6 +161,11 @@ public object RevoktCel {
             throw IllegalArgumentException("the expression cannot be evaluated: ${e.message}", e)
         }
     }
+
+    /** Not built yet. */
+    @JvmStatic
+    public fun compileExemption(expression: String): CompiledExemption =
+        throw UnsupportedOperationException("not built: ${expression.length}")
 
     /** The checked tree of [expression], whose literals go into [found] by the fact beside them, a bool fact with none. */
     private fun check(

@@ -1337,8 +1337,7 @@ tests; **live checks** are informational.
     a condition's text, a text cut anywhere and any text `toJson()` does not write → refused. `CompiledExemptionFuzzTest`: over any text the same. `ExemptionGoldenTest`: the
     JSON each release wrote. `RevoktCelExemptionTest`: the table equals direct CEL evaluation for generated expressions, and the refusals.
   - `CompiledExemptionStageTest`: each exemptable rule lifted by root and by host, on a path of its own, and each other rule left; a throw; the cases that hide the root, beside `anchorIn`;
-    a platform path whose last certificate is not known to be the root, after a re-walk too → `anchorIn` lifts and the compiled exemption does not; the shadow policy; no signature checked unless one asks.
-    `CtExpiredPathTest`: the CT rules on a path out of date, by root → rejected, by host → lifted.
+    a platform path whose last certificate is not known to be the root, after a re-walk too → `anchorIn` lifts and the compiled exemption does not; the shadow policy; the place of the root worked out only when one asks.
   - `ExemptionGuideTest` [JDK trust manager], over `docs/guide/exemptions.md`: each JSON parses and names the CEL beside it; a private CA under `STRICT`, and a chain only the platform
     completes → accepted for the company's hosts alone; watched first → nothing changes and the listener reports it.
   - `CtGuideExamplesTest` [TLS], over `docs/guide/certificate-transparency.md`: each Kotlin block equals the source the test runs, and no two share a name; each row of its table, under `DEFAULT`, the guide's policy and
