@@ -250,3 +250,22 @@ public fun CrliteRuntime.hasBundledFile(dataset: Dataset): Boolean =
  */
 @RevoktInternalApi
 public fun CrliteRuntime.seedArchiveUnreadable(): Boolean = sticky.seedArchiveFault
+
+/**
+ * Whether the published generation snapshot leaves a dataset other than `CT_LOGS` `pending` (spec §5.1 "Readiness", §8),
+ * whatever the policy: while it does, the binding's internal readiness future stays incomplete. No handshake waits for
+ * the CT log list (ct-logs.md "Readiness").
+ */
+@RevoktInternalApi
+public fun CrliteRuntime.awaitsData(): Boolean =
+    snapshot.snapshot.datasets
+        .any { (dataset, generation) -> dataset != Dataset.CT_LOGS && generation.pending }
+
+/** Every dataset out of `pending`, the epoch advanced ([CrliteRuntime.clearPending]); nothing pending publishes nothing. */
+internal fun SnapshotRef.clearPending() {
+    val current = snapshot
+    val waiting = current.datasets.filterValues { it.pending }
+    if (waiting.isEmpty()) return
+    val cleared = waiting.mapValues { (_, g) -> g.copy(pending = false) }
+    publish(GenerationSnapshot(current.generationEpoch + 1, current.datasets + cleared))
+}

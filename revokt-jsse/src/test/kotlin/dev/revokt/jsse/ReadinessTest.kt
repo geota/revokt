@@ -77,38 +77,6 @@ class ReadinessTest {
         opened.forEach { it.close() }
     }
 
-    /** The platform trust under test: the recording delegate, whose anchors are the test CA. */
-    private class TestTrust : PlatformTrust {
-        private val delegate: X509TrustManager = TestPki.recordingTrustManager()
-        private val fallback = PkixPathBuilderFallback()
-
-        override fun defaultDelegate(): X509TrustManager = delegate
-
-        override fun requiresExtendedDelegate(): Boolean = true
-
-        override fun verifiedChain(
-            delegate: X509TrustManager,
-            chain: Array<X509Certificate>,
-            host: String?,
-        ): List<X509Certificate>? = null
-
-        override fun cleanedChain(
-            delegate: X509TrustManager,
-            chain: Array<X509Certificate>,
-            host: String?,
-        ): List<X509Certificate> = chain.toList()
-
-        override fun isSameTrustConfiguration(
-            delegate: X509TrustManager,
-            hostname1: String?,
-            hostname2: String?,
-        ): Boolean = true
-
-        override fun pathBuilder(): PathBuilderFallback = fallback
-
-        override fun anchors(delegate: X509TrustManager): List<X509Certificate> = listOf(TestPki.ca)
-    }
-
     private val chain: Array<X509Certificate> = arrayOf(TestPki.loopback.certificate, TestPki.ca)
 
     /**
@@ -157,7 +125,7 @@ class ReadinessTest {
         awaitDataMillis: Long = 30_000,
     ): Revokt.Builder =
         bare().enforcement(enforcement).policy(policy).awaitDataMillis(awaitDataMillis).also {
-            it.platformTrust = TestTrust()
+            it.platformTrust = ReadinessTrust()
             it.revocationEngine(StubEngine())
         }
 
@@ -994,4 +962,36 @@ private class InterruptHold {
             throw e
         }
     }
+}
+
+/** The platform trust under test: the recording delegate, whose anchors are the test CA. */
+internal class ReadinessTrust : PlatformTrust {
+    private val delegate: X509TrustManager = TestPki.recordingTrustManager()
+    private val fallback = PkixPathBuilderFallback()
+
+    override fun defaultDelegate(): X509TrustManager = delegate
+
+    override fun requiresExtendedDelegate(): Boolean = true
+
+    override fun verifiedChain(
+        delegate: X509TrustManager,
+        chain: Array<X509Certificate>,
+        host: String?,
+    ): List<X509Certificate>? = null
+
+    override fun cleanedChain(
+        delegate: X509TrustManager,
+        chain: Array<X509Certificate>,
+        host: String?,
+    ): List<X509Certificate> = chain.toList()
+
+    override fun isSameTrustConfiguration(
+        delegate: X509TrustManager,
+        hostname1: String?,
+        hostname2: String?,
+    ): Boolean = true
+
+    override fun pathBuilder(): PathBuilderFallback = fallback
+
+    override fun anchors(delegate: X509TrustManager): List<X509Certificate> = listOf(TestPki.ca)
 }

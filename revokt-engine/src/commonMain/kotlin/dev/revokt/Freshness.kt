@@ -15,7 +15,7 @@ public enum class Freshness {
     SEED_SIGNED_TIME,
 
     /**
-     * OneCRL and intermediates: the local time a sync last verified the content signature over the served records, by an
+     * OneCRL, intermediates and the Certificate Transparency log list: the local time a sync last verified the content signature over the served records, by an
      * install or an `UNCHANGED` whose changeset verified, never by a 304 (spec §7.1 "Datasets in one sync", §7.2).
      */
     LAST_VERIFIED_POLL,

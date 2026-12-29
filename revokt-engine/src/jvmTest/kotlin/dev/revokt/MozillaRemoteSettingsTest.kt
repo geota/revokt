@@ -27,7 +27,8 @@ class MozillaRemoteSettingsTest {
         assertEquals("https://firefox.settings.services.mozilla.com/v1", d.baseUrl)
         assertEquals("security-state", d.bucket)
         assertEquals("cert-revocations", d.collection(Dataset.CRLITE))
-        // onecrl.md §2 and spec §7.4: the onecrl and intermediates collections are default ones, synced beside CRLite.
+        // onecrl.md §2, spec §7.4 and ct-logs.md: these collections are default ones, synced beside CRLite.
+        assertEquals("ct-logs", d.collection(Dataset.CT_LOGS))
         assertEquals("onecrl", d.collection(Dataset.ONECRL))
         assertEquals("intermediates", d.collection(Dataset.INTERMEDIATES))
         assertEquals("intermediates", d.newBuilder().build().collection(Dataset.INTERMEDIATES))
@@ -271,7 +272,7 @@ class MozillaRemoteSettingsTest {
     fun `a collection for a dataset no Remote Settings sync reads throws from build`() {
         for (dataset in Dataset.entries) {
             val builder = MozillaRemoteSettings.Builder().collection(dataset, "x")
-            if (dataset in setOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES)) {
+            if (dataset in setOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES, Dataset.CT_LOGS)) {
                 assertEquals("x", builder.build().collection(dataset))
             } else {
                 val e = assertFailsWith<IllegalArgumentException>("$dataset") { builder.build() }

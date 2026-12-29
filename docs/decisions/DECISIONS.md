@@ -2993,3 +2993,24 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-28 (agent, M3; for the maintainer to confirm): **certificate-transparency-go is the independent reader (B224).** The Go producer oracle already pins v1.3.2, so an `sct` mode there adds
   no dependency. Its answers are recorded, as the producer's are, so `check` needs no Go. A new replay input with an SCT list needs a new recording. The
   vector for an SCT from the TLS extension is its test data (Apache-2.0), since no committed handshake holds one.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the design's four open points take its recommended answers (B210).** docs/design/certificate-transparency.md §13:
+  the three CT rules reject in `STRICT` from their first release; an old or missing list rejects there too; the list is not in the seed; `CT`
+  can be exempted. The log list's part builds only the third: `CT_LOGS` has no seed. The other three bind the part that adds the rules.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **every Remote Settings source downloads `ct-logs`, with no opt-out (B211).** As for `onecrl`
+  and `intermediates`. A mirror that does not serve the collection reports each sync `FAILED` for `CT_LOGS`, and backs off, though its other
+  datasets install. An opt-out would let an app hold rules it can never answer.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **one bad record refuses the whole list (B212).** OneCRL skips a bad record, since an entry
+  less revokes less. Here a skipped log would turn good SCTs into SCTs of an unknown log, and an unread `admissible` could keep a distrusted log.
+  The old list stays usable for up to 70 days.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the loaded list holds only the logs that count (B213).** Every record is checked, then
+  logs with `admissible` or `crlite_enrolled` false are dropped, so no reader can forget the test. An SCT from one reads as from an unknown log.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **the store segment is `ct-logs` (B214).** Segments were the enum name in lower case; `_` now
+  becomes `-`, as in the collection's name. No older dataset's name has a `_`, so no stored path moves.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **a handshake never waits for the log list (B215).** Core §5.1 said the wait is for
+  the *required* datasets, but the code waits for every one, and the first sync's OneCRL and intermediates are worth it: the preload can answer
+  `NO_ISSUER`. So only `CT_LOGS` is left out, and §5.1 now says what the code does.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **a list with no poll time ages from the load at the latest (B216).** B169 falls back
+  to the signed `<ts>`, which may be ahead of the clock and would stretch the 70 days. The bound is for `CT_LOGS` alone.
+- 2026-12-28 (agent, M3; for the maintainer to confirm): **two findings of the review are left as they are (B217).** Mozilla's signature over
+  another list at the same `<ts>` reads as unchanged, for every dataset, and only the signer can cause it. A P-256 key off the curve, or odd
+  parameters of an unsupported key, load, and such a log can verify nothing.

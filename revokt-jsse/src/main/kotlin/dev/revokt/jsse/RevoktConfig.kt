@@ -177,8 +177,8 @@ internal class RevoktConfig(
     val hasCrliteSource: Boolean get() = hasLocalSource(Dataset.CRLITE) || hasFetchingSource(Dataset.CRLITE)
 
     /**
-     * Whether any dataset that lists revoked certificates has a source: `INTERMEDIATES` lists none, and `DISTRUST` only
-     * says when a root stopped being trusted.
+     * Whether any dataset that lists revoked certificates has a source: `INTERMEDIATES` and `CT_LOGS` list none, and
+     * `DISTRUST` only says when a root stopped being trusted.
      */
     val hasRevocationSource: Boolean
         get() =
@@ -188,7 +188,7 @@ internal class RevoktConfig(
                         hasLocalSource(dataset) || hasFetchingSource(dataset)
                     }
 
-                    Dataset.INTERMEDIATES, Dataset.DISTRUST -> {
+                    Dataset.INTERMEDIATES, Dataset.DISTRUST, Dataset.CT_LOGS -> {
                         false
                     }
                 }

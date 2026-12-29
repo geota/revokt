@@ -39,6 +39,7 @@ import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.PolicyPair
 import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.runtime.TestDataEngine
+import dev.revokt.engine.runtime.awaitsData
 import dev.revokt.engine.runtime.preloadPublication
 import dev.revokt.engine.runtime.startBundledFiles
 import dev.revokt.engine.walker.IndexedSnapshot
@@ -1164,11 +1165,11 @@ public class Revokt private constructor(
             runtime.log(LogLevel.ERROR, "publishing the state threw", t)
         }
         // On its own, so neither it nor the state's publish skips the other: flow step 0's future once the published
-        // snapshot leaves no dataset pending, so a handshake it wakes reads that snapshot, and readyFuture()'s once the
+        // snapshot leaves no dataset but CT_LOGS pending, so a handshake it wakes reads that snapshot, and readyFuture()'s once the
         // state is first ready (spec §5.1 "Readiness", §4).
         try {
             // The CAS result determines public readiness even if close() flips while an inline collector runs (§4).
-            readiness.published(lifecycle == RevoktLifecycle.STARTED && !runtime.anyPending(), ready)
+            readiness.published(lifecycle == RevoktLifecycle.STARTED && !runtime.awaitsData(), ready)
         } catch (e: VirtualMachineError) {
             throw e
         } catch (

@@ -52,6 +52,7 @@ class StoreLayoutTest {
     fun `a dataset with no channel sits under all, and only CRLITE has a channel`() {
         assertEquals("onecrl/all", StoreLayout(storage, Dataset.ONECRL, null).root)
         assertEquals("intermediates/all", StoreLayout(storage, Dataset.INTERMEDIATES, null).root)
+        assertEquals("ct-logs/all", StoreLayout(storage, Dataset.CT_LOGS, null).root)
         assertFailsWith<IllegalArgumentException> { StoreLayout(storage, Dataset.CRLITE, null) }
         assertFailsWith<IllegalArgumentException> { StoreLayout(storage, Dataset.ONECRL, CrliteChannel.COMPAT) }
         assertFailsWith<IllegalStateException> { StoreLayout(storage, Dataset.ONECRL, null).crliteChannel }

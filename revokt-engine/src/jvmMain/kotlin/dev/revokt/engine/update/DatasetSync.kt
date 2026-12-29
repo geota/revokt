@@ -25,6 +25,7 @@ import dev.revokt.clubcard.RevoktInternalApi
 import dev.revokt.clubcard.api.ClubcardFilters
 import dev.revokt.clubcard.api.ClubcardFormatException
 import dev.revokt.clubcard.port.Encoding
+import dev.revokt.engine.ct.CtLogList
 import dev.revokt.engine.fetch.ChangesetVerification
 import dev.revokt.engine.fetch.ChangesetVerifier
 import dev.revokt.engine.fetch.ClientResult
@@ -177,7 +178,7 @@ internal abstract class DatasetSync(
      * The start task's store step for a dataset other than `CRLITE` ([DatasetChain.recover]), with [read] the seed read
      * the logical load shares; its store failures.
      */
-    fun recover(
+    open fun recover(
         nowMillis: Long,
         read: SeedRead? = null,
     ): Int = chain.recover(nowMillis, read)
@@ -221,8 +222,8 @@ internal abstract class DatasetSync(
      * when it is absent, the configured source's `lastVerifiedLastModified` is not its signed `<ts>` or that source's
      * `lastVerifiedAtMillis` is not the poll time, the signed `<ts>`, so a lost poll time, a poll of another generation or
      * source, or a fallback never makes data look fresher, B169), with the
-     * [evidence] an L1/L2 dataset carries and the [preload] set an `INTERMEDIATES` one is. A store read here goes through
-     * [storeRead].
+     * [evidence] an L1/L2 dataset carries, the [preload] set an `INTERMEDIATES` one is and the [ctLogs] a `CT_LOGS` one
+     * is. A store read here goes through [storeRead].
      */
     open fun serve(
         stored: StoredGeneration,
@@ -233,6 +234,8 @@ internal abstract class DatasetSync(
         if (evidence == null && dataset in PATH_LAYER_RULES) return null
         val preload = preload(stored)
         if (preload == null && dataset == Dataset.INTERMEDIATES) return null
+        val ctLogs = ctLogs(stored)
+        if (ctLogs == null && dataset == Dataset.CT_LOGS) return null
         return recordsGeneration(
             stored,
             updater,
@@ -241,6 +244,8 @@ internal abstract class DatasetSync(
             evidence,
             preload,
             fetchingSource = true,
+            ctLogs = ctLogs,
+            latestFallbackMillis = latestFallbackMillis,
         )
     }
 
@@ -256,6 +261,18 @@ internal abstract class DatasetSync(
      * 4), the handler's callback; null for any other dataset. An `INTERMEDIATES` generation without one does not load.
      */
     protected open fun preload(stored: StoredGeneration): PreloadSet? = null
+
+    /**
+     * The latest time a `LAST_VERIFIED_POLL` generation without a poll time of its own ages from: its signed `<ts>`,
+     * which may be ahead of the clock, is no later than this. No bound by default (B169).
+     */
+    protected open val latestFallbackMillis: Long get() = Long.MAX_VALUE
+
+    /**
+     * A `CT_LOGS` generation's list over [stored] (ct-logs.md), the handler's callback; null for any other dataset. A
+     * `CT_LOGS` generation without one does not load.
+     */
+    protected open fun ctLogs(stored: StoredGeneration): CtLogList? = null
 
     /** One attempt of this dataset at [now], of the subclass's kind. */
     protected abstract fun attempt(
@@ -899,9 +916,10 @@ internal class StoreReadThrew(
  * id, its signed `<ts>`, and for a `LAST_VERIFIED_POLL` file the time of its last verified poll as its age
  * (`datasetVerifiedPollAtMillis` of [updater], only for the pointer's `live`, and only while the source [sourceId]'s
  * `lastVerifiedLastModified` is its signed `<ts>` and that source's `lastVerifiedAtMillis` is the poll time; else the
- * signed `<ts>`, B169; with no fetching source, [sourceId] null, always the signed `<ts>`), with [evidence] and
- * [preload]. A seed's part is published `fromSeed`, with its stored `seedFormat`, and its §8 `STALE` gate open with no
- * [fetchingSource], else once `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`.
+ * signed `<ts>`, B169, or [latestFallbackMillis] when that is earlier; with no fetching source, [sourceId] null, always
+ * the signed `<ts>`), with [evidence],
+ * [preload] and [ctLogs]. A seed's part is published `fromSeed`, with its stored `seedFormat`, and its §8 `STALE` gate
+ * open with no [fetchingSource], else once `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`.
  */
 @Suppress("LongParameterList") // The generation, how it read, and what its handler built over it.
 internal fun recordsGeneration(
@@ -912,6 +930,8 @@ internal fun recordsGeneration(
     evidence: PathEvidence?,
     preload: PreloadSet?,
     fetchingSource: Boolean,
+    ctLogs: CtLogList? = null,
+    latestFallbackMillis: Long = Long.MAX_VALUE,
 ): DatasetGeneration {
     val file = stored.file
     val polled = file.freshness == Freshness.LAST_VERIFIED_POLL
@@ -926,7 +946,7 @@ internal fun recordsGeneration(
         updater?.datasetVerifiedPollAtMillis?.takeIf {
             live && entry?.lastVerifiedLastModified == file.lastModified && entry.lastVerifiedAtMillis == it
         }
-    val age = if (polled) polledAt ?: file.lastModified else file.lastModified
+    val age = if (polled) polledAt ?: minOf(file.lastModified, latestFallbackMillis) else file.lastModified
     return DatasetGeneration(
         generationId = stored.generationId,
         freshness = file.freshness,
@@ -939,6 +959,7 @@ internal fun recordsGeneration(
         signedTimestampMillis = file.lastModified.takeIf { polled },
         pathEvidence = evidence,
         preload = preload,
+        ctLogs = ctLogs,
     )
 }
 

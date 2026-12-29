@@ -7,3 +7,4 @@ https://firefox-settings-attachments.cdn.mozilla.net/security-state-staging/cert
 https://firefox-settings-attachments.cdn.mozilla.net/security-state-staging/cert-revocations/dc62e538-927e-4179-ac2b-02f4d7ce8361.filter	corpus:compat-delta/20261021-1-compat.filter.delta
 https://firefox.settings.services.mozilla.com/v1/buckets/security-state/collections/onecrl/changeset?_expected=1792584031204	4.body
 https://firefox.settings.services.mozilla.com/v1/buckets/security-state/collections/intermediates/changeset?_expected=1792580431204	5.body
+https://firefox.settings.services.mozilla.com/v1/buckets/security-state/collections/ct-logs/changeset?_expected=1792576831204	6.body
