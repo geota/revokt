@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 /**
  * The rule table of decision step 8 (spec §4 "Status-to-rule mappings", "Key aggregation (L3, M1)", "Path
  * aggregation", "Data rules"; §5.1 step 8; §5.5's three `ENGINE_ERROR` producers; §8): one row per rule in precedence,
- * each row against the 0.1 mapping tables, key aggregation, the path-level rules and `Verdict.rule`'s precedence over
+ * each row against the 0.1 mapping tables, key aggregation, the path-level rules and `Verdict.rejectingRule`'s precedence over
  * every set of fired rules.
  */
 @OptIn(RevoktTestingApi::class)
@@ -45,7 +45,7 @@ class RuleTableTest {
                     Finding.DataState
                         .Builder()
                         .dataset(Dataset.CRLITE)
-                        .rules(dataRules)
+                        .firedRules(dataRules)
                         .build(),
             ),
             boundaryError,
@@ -157,11 +157,15 @@ class RuleTableTest {
     }
 
     @Test
-    fun `POLICY fires from the path rules and POLICY_UNCHECKED on its own fact, whatever the status`() {
-        assertEquals(setOf(Rule.POLICY), fired(facts().copy(pathRules = setOf(Rule.POLICY))))
+    fun `DISTRUST_CONDITION fires from the path rules, and unchecked on its own fact, whatever the status`() {
+        assertEquals(setOf(Rule.DISTRUST_CONDITION), fired(facts().copy(pathRules = setOf(Rule.DISTRUST_CONDITION))))
         for (status in PathStatus.entries) {
             val f = facts(status, emptyList())
-            assertEquals(fired(f) + Rule.POLICY_UNCHECKED, fired(f.copy(policyUnchecked = true)), "$status")
+            assertEquals(
+                fired(f) + Rule.DISTRUST_CONDITION_UNCHECKED,
+                fired(f.copy(conditionUnchecked = true)),
+                "$status",
+            )
         }
     }
 
@@ -181,7 +185,7 @@ class RuleTableTest {
 
     @Test
     fun `each CT rule fires on the CT layer's answer alone, whatever the status`() {
-        for (rule in listOf(Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)) {
+        for (rule in listOf(Rule.CT_NOT_MET, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)) {
             for (status in PathStatus.entries) {
                 val f = facts(status, emptyList())
                 assertEquals(fired(f) + rule, fired(f.copy(ctRule = rule)), "$status")
@@ -240,8 +244,8 @@ class RuleTableTest {
                 val exempted = fired.filterTo(HashSet()) { random.nextInt(3) == 0 }
                 val list = fired.map { FiredRule(it, outcomes.getValue(it)) }
                 val want = rules.firstOrNull { it in fired && outcomes[it] == Outcome.REJECT && it !in exempted }
-                assertEquals(want, verdictRule(list, exempted), "$list exempted $exempted")
-                assertEquals(want, verdictRule(list.reversed(), exempted), "reversed $list exempted $exempted")
+                assertEquals(want, rejectingRule(list, exempted), "$list exempted $exempted")
+                assertEquals(want, rejectingRule(list.reversed(), exempted), "reversed $list exempted $exempted")
             }
         }
     }
@@ -251,10 +255,10 @@ class RuleTableTest {
         for ((i, first) in Rule.PRECEDENCE.withIndex()) {
             for (second in Rule.PRECEDENCE.drop(i + 1)) {
                 val both = listOf(FiredRule(second, Outcome.REJECT), FiredRule(first, Outcome.REJECT))
-                assertEquals(first, verdictRule(both, emptySet()), "$first before $second")
-                assertEquals(second, verdictRule(both, setOf(first)), "$first exempted")
-                assertNull(verdictRule(both, setOf(first, second)), "both exempted")
-                assertEquals(second, verdictRule(listOf(FiredRule(first, Outcome.ALLOW)) + both.take(1), emptySet()))
+                assertEquals(first, rejectingRule(both, emptySet()), "$first before $second")
+                assertEquals(second, rejectingRule(both, setOf(first)), "$first exempted")
+                assertNull(rejectingRule(both, setOf(first, second)), "both exempted")
+                assertEquals(second, rejectingRule(listOf(FiredRule(first, Outcome.ALLOW)) + both.take(1), emptySet()))
             }
         }
     }

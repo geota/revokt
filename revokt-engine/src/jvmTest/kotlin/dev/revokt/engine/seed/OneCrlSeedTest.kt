@@ -644,7 +644,7 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
                 .filter {
                     it.code == dev.revokt.DiagnosticCode.SEED_PAST_REJECT_THRESHOLD
                 }.map { it.dataset },
-            "the signed <ts> is past ONECRL's rejectStaleAfter; the poll time is not",
+            "the signed <ts> is past ONECRL's fireStaleAfter; the poll time is not",
         )
     }
 }

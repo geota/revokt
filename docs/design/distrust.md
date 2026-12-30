@@ -15,7 +15,7 @@ stores of shipped devices.
 ## 1. The problem
 
 When a browser stops trusting a CA, it often keeps the certificates already issued and refuses new ones: "trust this
-root only for certificates issued up to date D". A platform store holds a root or does not. `DISTRUST` adds the date.
+root only for certificates issued up to date D". A platform store holds a root or does not. `DISTRUST_AFTER` adds the date.
 
 It matters most on Android. AOSP's `main` store still holds 14 of the 33 roots that Mozilla has dated since 2020. A
 current JDK already rejects Entrust, Symantec, Camerfirma and Chunghwa by itself (`java.security:1480-1512`).
@@ -113,7 +113,7 @@ refused whole when:
 - a `spkiSha256` is not 64 lowercase hex, or is not above the one before it;
 - a `distrustAfter` is not an integer from 1 to 253402300799, the end of year 9999, so milliseconds cannot overflow.
 
-A refused file gives the sticky warning `SEED_UNREADABLE` with `dataset = DISTRUST`, and no generation. An absent one
+A refused file gives the sticky warning `SEED_UNREADABLE` with `dataset = DISTRUST_AFTER`, and no generation. An absent one
 gives neither, since older jars lack it. The two files load, fail and count as a local source independently.
 
 **A forged file** can add hits, so reject chains, or leave hits out, which returns the app to the platform's answer.
@@ -122,7 +122,7 @@ denylist, revokt does not check the attestation at run time; whoever bundles the
 
 ## 4. Evaluation
 
-`DISTRUST` is a path rule. For a path that ends at an anchor:
+`DISTRUST_AFTER` is a path rule. For a path that ends at an anchor:
 
 - **hit** when the anchor's key is in `anchors` and the leaf's `notBefore`, in milliseconds, is greater than
   `distrustAfter * 1000`. Equal is clean. `DerTime` keeps milliseconds, so half a second after D is a hit. A null
@@ -136,13 +136,13 @@ is a `PathHit` with the anchor's `certSha256` and a null `recordId`.
 
 ### When the anchor is not visible
 
-| Path state | `DISTRUST` | `DEFAULT` | `STRICT` |
+| Path state | `DISTRUST_AFTER` | `DEFAULT` | `STRICT` |
 |---|---|---|---|
 | Ends at a preload certificate | incomplete | allow | reject |
 | The anchor or the leaf on the reported path cannot be read | incomplete | allow | reject |
 | No path | no answer: the path's own rule speaks | as today | as today |
 
-- An incomplete test on the reported path fires a new rule, `DISTRUST_UNCHECKED`.
+- An incomplete test on the reported path fires a new rule, `DISTRUST_AFTER_UNCHECKED`.
 - **`DEFAULT` allows.** The platform accepted the chain, a dated root is rare, and nothing says this chain has one.
   Rejecting would break goal 3 for honest chains.
 - **`STRICT` rejects.** It already refuses what it cannot evaluate, and a CA with a dated root could shape its chains
@@ -152,7 +152,7 @@ is a `PathHit` with the anchor's `certSha256` and a null `recordId`.
 - **Names are never used.** An issuer name proves nothing about who signed.
 - Residual for §10: in `DEFAULT`, a chain whose anchor revokt cannot see escapes the date.
 
-With no `DISTRUST` generation neither rule fires.
+With no `DISTRUST_AFTER` generation neither rule fires.
 
 ## 5. What it costs: old stores and cross-signed roots
 
@@ -189,8 +189,8 @@ The search is kept as a script, run in review whenever a key is added.
 
 | `Rule` | Class | Layer | Exemptable | `DEFAULT` | `STRICT` | `BasicReason` |
 |---|---|---|---|---|---|---|
-| `DISTRUST` | `EVIDENCE` | `DISTRUST` (L5) | by an explicit `exempt()` | reject | reject | `UNSPECIFIED` |
-| `DISTRUST_UNCHECKED` | `UNEVALUABLE` | `DISTRUST` | yes | allow | reject | `UNDETERMINED_REVOCATION_STATUS` |
+| `DISTRUST_AFTER` | `EVIDENCE` | `DISTRUST_AFTER` (L5) | by an explicit `exempt()` | reject | reject | `UNSPECIFIED` |
+| `DISTRUST_AFTER_UNCHECKED` | `UNEVALUABLE` | `DISTRUST_AFTER` | yes | allow | reject | `UNDETERMINED_REVOCATION_STATUS` |
 
 **Reject from the first release.** M4 ships before 1.0, so the contract allows it. Browsers and the JDK already
 enforce such dates; the data comes only with a jar the app chose. An app cannot observe the dates first while it
@@ -198,19 +198,19 @@ enforces: `ENFORCE` refuses a policy that lowers an evidence rule below its pres
 instance under `OBSERVE`.
 
 - Existing `revokt-denylist` users get the dates with an ordinary update, so the release notes lead with that.
-- `exemptAnchors` never covers `DISTRUST`, since it skips evidence rules. `DISTRUST_UNCHECKED` joins `NO_ISSUER` in
+- `exemptAnchors` never covers `DISTRUST_AFTER`, since it skips evidence rules. `DISTRUST_AFTER_UNCHECKED` joins `NO_ISSUER` in
   the set it skips for having no anchor to match.
 - **The date applies whatever the anchor's origin.** Browsers exempt a root the user added. `ADDED` is not the same:
   an app's own bundle of public roots gets it too, and there the date should apply. An operator who means it writes
-  `exempt(Rule.DISTRUST, Exemption.anchorIn(...))`.
+  `exempt(Rule.DISTRUST_AFTER, Exemption.anchorIn(...))`.
 - Neither preset requires the dataset.
 
 ## 7. API and internal changes
 
 ```kotlin
-enum class Rule    { /* EVIDENCE */ DISTRUST; /* UNEVALUABLE */ DISTRUST_UNCHECKED }
-enum class Layer   { DISTRUST }
-enum class Dataset { DISTRUST }
+enum class Rule    { /* EVIDENCE */ DISTRUST_AFTER; /* UNEVALUABLE */ DISTRUST_AFTER_UNCHECKED }
+enum class Layer   { DISTRUST_AFTER }
+enum class Dataset { DISTRUST_AFTER }
 ```
 
 - No new class, finding or builder method. `Finding.Path` with a null `anchorSha256` already shows a missing anchor.
@@ -239,9 +239,9 @@ Needs evaluation.md §9 first.
 
 1. `notBeforeMillis` on both kinds of path certificate.
 2. The history file, its script, the `certdata.txt` parser, the job, predicate version 2 and onecrl.md §3's contract.
-3. The loader and `Dataset.DISTRUST`.
+3. The loader and `Dataset.DISTRUST_AFTER`.
 4. Both rules, the matcher and the old-store test.
-5. The spec: §5.1's "`DISTRUST`-unevaluable", §8's rows, §10's residual, and the exemption recipe.
+5. The spec: §5.1's "`DISTRUST_AFTER`-unevaluable", §8's rows, §10's residual, and the exemption recipe.
 
 ## 10. Open decisions
 
@@ -249,7 +249,7 @@ Each recommended answer was taken (B199 to B203, for the maintainer to confirm).
 
 1. **Whose dates.** Mozilla's (recommended). Chrome's are signed and arrive fast, but need verified SCTs, assume
    Chrome's own store, and constrain 44 roots, some undated at Mozilla. SCT dates wait for the CT design.
-2. **An anchor revokt cannot see.** Allow in `DEFAULT` and reject in `STRICT` through `DISTRUST_UNCHECKED`
+2. **An anchor revokt cannot see.** Allow in `DEFAULT` and reject in `STRICT` through `DISTRUST_AFTER_UNCHECKED`
    (recommended, §4); or allow in both, which needs no rule and leaves `STRICT` a silent gap.
 3. **The SSL.com case without the preload.** Accept and document it (recommended), or ship the one extra certificate
    (§5).

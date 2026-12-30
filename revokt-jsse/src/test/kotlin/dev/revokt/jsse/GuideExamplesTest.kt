@@ -73,7 +73,11 @@ class GuideExamplesTest : GuideFixtures() {
                             if (verdict is Verdict.Rejected) "refused" else "works",
                             "$name: $server",
                         )
-                        assertEquals(expected == "refused", Rule.POLICY in verdict.rules, "$name: $server")
+                        assertEquals(
+                            expected == "refused",
+                            Rule.DISTRUST_CONDITION in verdict.firedRules,
+                            "$name: $server",
+                        )
                     }
                 }
         }
@@ -119,8 +123,8 @@ class GuideExamplesTest : GuideFixtures() {
     ) = starting { policy = policy.newBuilder().distrustWhen(DistrustCondition.parse(json)).build() }.use { revokt ->
         for ((i, chain) in refused.withIndex()) {
             assertEquals(
-                setOf(Rule.POLICY),
-                assertIs<Verdict.Rejected>(revokt.evaluate(chain, host, platform), "$host, $i").rules,
+                setOf(Rule.DISTRUST_CONDITION),
+                assertIs<Verdict.Rejected>(revokt.evaluate(chain, host, platform), "$host, $i").firedRules,
             )
         }
         for ((i, chain) in works.withIndex()) {
@@ -173,7 +177,7 @@ class GuideExamplesTest : GuideFixtures() {
                 assertTrue(accepts(platform, chain), "the JDK accepts it")
                 // The leaf's key is outside CRLite's profile too, which DEFAULT allows.
                 val v = assertIs<Verdict.Rejected>(revokt.evaluate(chain, null, platform))
-                assertEquals(Rule.POLICY, v.rule)
+                assertEquals(Rule.DISTRUST_CONDITION, v.rejectingRule)
             }
             assertIs<Verdict.Accepted>(revokt.evaluate(listOf(leaf(long), long.certificate), null, platform))
         }
@@ -239,7 +243,7 @@ class GuideExamplesTest : GuideFixtures() {
             enforce(revokt, blocking(blocked.certificate))
             for (issuer in listOf(blocked.certificate, renewed)) {
                 val verdict = assertIs<Verdict.Rejected>(revokt.evaluate(listOf(server, issuer), null, platform))
-                assertEquals(setOf(Rule.POLICY), verdict.rules)
+                assertEquals(setOf(Rule.DISTRUST_CONDITION), verdict.firedRules)
             }
             for (chain in listOf(clean, publicP256Ca, privateP256Ca)) {
                 assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform))
@@ -279,7 +283,8 @@ class GuideExamplesTest : GuideFixtures() {
                 enforce(revokt, blocking(blocked.certificate))
                 val refused =
                     issuers.filter {
-                        Rule.POLICY in revokt.evaluate(listOf(server, it.certificate), null, platform).rules
+                        Rule.DISTRUST_CONDITION in
+                            revokt.evaluate(listOf(server, it.certificate), null, platform).firedRules
                     }
                 assertEquals(listOf(blocked), refused)
             }
@@ -304,8 +309,8 @@ class GuideExamplesTest : GuideFixtures() {
             for (chain in listOf(clean, privateP256Ca, p256Leaf, publicP256Ca)) {
                 assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform))
             }
-            assertTrue(Rule.POLICY in assertNotNull(reports.poll(30, TimeUnit.SECONDS)))
-            assertEquals(1, revokt.status().shadowWouldRejects[Rule.POLICY])
+            assertTrue(Rule.DISTRUST_CONDITION in assertNotNull(reports.poll(30, TimeUnit.SECONDS)))
+            assertEquals(1, revokt.status().shadowWouldRejects[Rule.DISTRUST_CONDITION])
         }
         executor.shutdown()
         assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS))

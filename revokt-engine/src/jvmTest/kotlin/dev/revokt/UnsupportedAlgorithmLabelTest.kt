@@ -191,13 +191,13 @@ class UnsupportedAlgorithmLabelTest {
             )
         for ((name, policy) in policies) {
             val alone = verdict(leafOnly, policy)
-            assertEquals(setOf(Rule.NO_ISSUER), alone.rules, name)
+            assertEquals(setOf(Rule.NO_ISSUER), alone.firedRules, name)
             for (relabelled in listOf(verdict(withD, policy), verdict(withJ, policy))) {
-                assertEquals(setOf(Rule.NO_ISSUER), relabelled.rules, name)
+                assertEquals(setOf(Rule.NO_ISSUER), relabelled.firedRules, name)
                 assertEquals(alone::class, relabelled::class, "$name: one verdict for every label")
                 if (alone is Verdict.Rejected) {
-                    assertEquals(Rule.NO_ISSUER, alone.rule, name)
-                    assertEquals(Rule.NO_ISSUER, assertIs<Verdict.Rejected>(relabelled).rule, name)
+                    assertEquals(Rule.NO_ISSUER, alone.rejectingRule, name)
+                    assertEquals(Rule.NO_ISSUER, assertIs<Verdict.Rejected>(relabelled).rejectingRule, name)
                 }
             }
         }
@@ -234,7 +234,7 @@ class UnsupportedAlgorithmLabelTest {
         for (f in listOf(leafOnly, withD, withJ, leaf2Only, leaf2WithIssuer)) {
             val v = verdict(f, policy, platformOnly = true)
             assertIs<Verdict.Accepted>(v, "$f")
-            assertEquals(setOf(Rule.NO_ISSUER), v.rules, "$f")
+            assertEquals(setOf(Rule.NO_ISSUER), v.firedRules, "$f")
             assertEquals(listOf(Rule.NO_ISSUER), exemptedRules(v), "$f")
             assertIs<Verdict.Rejected>(verdict(f, RevoktPolicy.STRICT, platformOnly = true), "$f: not exempt")
         }

@@ -106,7 +106,7 @@ class TrustManagerHostTest : EvidenceFixtures() {
     /** Null for an accepted chain, else whether the one finding rested on an unknown value. */
     private fun rested(verdict: Verdict): Boolean? {
         if (verdict is Verdict.Accepted) return null
-        assertEquals(setOf(Rule.POLICY), verdict.rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION), verdict.firedRules)
         return verdict.findings
             .filterIsInstance<Finding.DistrustedCertificate>()
             .single()

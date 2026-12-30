@@ -70,7 +70,7 @@ class HandshakeEvaluationTest {
         // A handshake has read the lifecycle itself: the evaluation does not, whatever the evaluator's supplier says.
         rig.lifecycle = RevoktLifecycle.CLOSED
         val v = rig.handshake(chain)
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(PathStatus.FOUND, v.path.status)
         assertEquals(WalkerHarness.SNAPSHOT_ID, rig.detail(v).anchorSnapshotId)
         assertEquals(0, rig.lifecycleReads)
@@ -104,7 +104,7 @@ class HandshakeEvaluationTest {
     fun `a throw inside decide is the verdict's ENGINE_ERROR, never an escape`() {
         val rig = EvaluatorRig(honest, decidePresented = { _, _, _, _ -> error("decide threw") })
         val v = rig.handshake(chain)
-        assertTrue(Rule.ENGINE_ERROR in v.rules, "$v")
+        assertTrue(Rule.ENGINE_ERROR in v.firedRules, "$v")
         assertEquals(PathStatus.NOT_WALKED, v.path.status)
     }
 
@@ -140,7 +140,7 @@ class HandshakeEvaluationTest {
             )
         for (thrown in throws) {
             val v = rig.handshakeOf(ThrowingAt(chain, 0, thrown))
-            assertTrue(Rule.ENGINE_ERROR in v.rules, "$v")
+            assertTrue(Rule.ENGINE_ERROR in v.firedRules, "$v")
             assertEquals(PathStatus.NOT_WALKED, v.path.status)
         }
         assertFailsWith<OutOfMemoryError> { rig.handshakeOf(ThrowingAt(chain, 0) { OutOfMemoryError("fatal") }) }
@@ -153,13 +153,13 @@ class HandshakeEvaluationTest {
         val appended = chain + listOf(h.root.der)
         for (thrown in listOf<() -> Throwable>({ IllegalStateException("parser") }, { AssertionError("e") })) {
             val v = rig.handshakeOf(ThrowingAt(appended, 2, thrown))
-            assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule, "$v")
+            assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rejectingRule, "$v")
             assertEquals(1, rig.detail(v).candidatesDropped)
         }
         // On the platform's certificates: one whose getEncoded() throws an Error, which step 3's size count meets first.
         val unsized = FakeX509Certificate({ raise(AssertionError("encoded")) })
         val sized = PlatformCertificates(listOf(leafOf(h.leaf.der), leafOf(h.intermediate.der), unsized))
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(rig.handshakeOf(sized)).rule)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(rig.handshakeOf(sized)).rejectingRule)
         // A fatal error reading an issuer still propagates.
         assertFailsWith<OutOfMemoryError> { rig.handshakeOf(ThrowingAt(appended, 2) { OutOfMemoryError("fatal") }) }
     }
@@ -211,7 +211,7 @@ class HandshakeEvaluationTest {
         val certificates = PlatformCertificates(listOf(leafOf(h.leaf.der)) + List(RevoktLimits.MAX_PRESENTED) { junk })
         val v = rig.handshakeOf(certificates)
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, v.path.status)
-        assertTrue(Rule.NO_DATA in v.rules, "$v")
+        assertTrue(Rule.NO_DATA in v.firedRules, "$v")
         val chainSeen = seen.single()
         assertTrue(
             (1 until certificates.size).none { certificates.wasRead(it) },
@@ -256,7 +256,7 @@ class HandshakeEvaluationTest {
             rig.handshakeOf(
                 PlatformCertificates(listOf(leafOf(h.leaf.der)) + List(RevoktLimits.MAX_PRESENTED) { failing }),
             )
-        assertFalse(Rule.ENGINE_ERROR in v.rules, "$v")
+        assertFalse(Rule.ENGINE_ERROR in v.firedRules, "$v")
         val chainSeen = seen.single()
         assertTrue(chainSeen.der(1).isEmpty())
         assertFalse(chainSeen.parsed(1))
@@ -291,12 +291,12 @@ class HandshakeEvaluationTest {
         }
         // An Error from the leaf's getEncoded() is the boundary's.
         val error = rig.handshakeOf(PlatformCertificates(listOf(FakeX509Certificate({ raise(AssertionError("x")) }))))
-        assertTrue(Rule.ENGINE_ERROR in error.rules)
+        assertTrue(Rule.ENGINE_ERROR in error.firedRules)
         // The leaf's getEncoded() is taken once, and its parse is the read's own.
         var encodes = 0
         val counted = FakeX509Certificate({ encodes++.let { h.leaf.der } })
         val v = rig.handshakeOf(PlatformCertificates(listOf(counted, leafOf(h.intermediate.der))))
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(1, encodes)
     }
 
@@ -319,8 +319,8 @@ class HandshakeEvaluationTest {
             val verdict =
                 Verdict.Rejected
                     .Builder()
-                    .rules(setOf(rule))
-                    .rule(rule)
+                    .firedRules(setOf(rule))
+                    .rejectingRule(rule)
                     .path(
                         Finding.Path
                             .Builder()
@@ -336,7 +336,7 @@ class HandshakeEvaluationTest {
             val declared =
                 when (rule) {
                     in revocations -> BasicReason.REVOKED
-                    Rule.POLICY, Rule.DISTRUST, Rule.CT -> BasicReason.UNSPECIFIED
+                    Rule.DISTRUST_CONDITION, Rule.DISTRUST_AFTER, Rule.CT_NOT_MET -> BasicReason.UNSPECIFIED
                     else -> BasicReason.UNDETERMINED_REVOCATION_STATUS
                 }
             assertEquals(declared, cause.reason, "$rule")

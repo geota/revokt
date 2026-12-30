@@ -66,7 +66,7 @@ class ShadowEvaluateTest {
         assertIs<Verdict.Accepted>(evaluated.verdict)
         val queries = engine.queries.size
         val shadow = assertNotNull(evaluated.shadow(RevoktPolicy.STRICT.form))
-        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(shadow).rule)
+        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(shadow).rejectingRule)
         assertEquals(queries, engine.queries.size, "no second engine query")
         assertEquals(1, decides, "no second walk")
         assertEquals(evaluated.verdict.path, shadow.path)
@@ -84,11 +84,11 @@ class ShadowEvaluateTest {
             emptySet(),
             stale.verdict.dataStates
                 .getValue(Dataset.CRLITE)
-                .rules,
+                .firedRules,
         )
         val strict = assertNotNull(stale.shadow(RevoktPolicy.STRICT.form))
-        assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(strict).rule)
-        assertEquals(setOf(Rule.STALE), strict.dataStates.getValue(Dataset.CRLITE).rules)
+        assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(strict).rejectingRule)
+        assertEquals(setOf(Rule.STALE), strict.dataStates.getValue(Dataset.CRLITE).firedRules)
         // No CRLite generation: an enforced policy requiring nothing accepts, a shadow requiring CRLITE fires NO_DATA.
         val nothingRequired =
             RevoktPolicy.DEFAULT
@@ -99,8 +99,8 @@ class ShadowEvaluateTest {
         assertIs<Verdict.Accepted>(none.verdict)
         assertEquals(emptyMap(), none.verdict.dataStates)
         val required = assertNotNull(none.shadow(RevoktPolicy.DEFAULT.form))
-        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(required).rule)
-        assertEquals(setOf(Rule.NO_DATA), required.dataStates.getValue(Dataset.CRLITE).rules)
+        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(required).rejectingRule)
+        assertEquals(setOf(Rule.NO_DATA), required.dataStates.getValue(Dataset.CRLITE).firedRules)
     }
 
     @Test
@@ -142,12 +142,12 @@ class ShadowEvaluateTest {
                 evaluated.shadow(strictExempting(Rule.NO_SCTS) { error("consumer exemption") }.form),
             )
         assertIs<Verdict.Rejected>(shadow)
-        assertEquals(setOf(Rule.NO_SCTS, Rule.ENGINE_ERROR), shadow.rules)
+        assertEquals(setOf(Rule.NO_SCTS, Rule.ENGINE_ERROR), shadow.firedRules)
         assertTrue(shadow.findings.none { it is Finding.Exempted }, "not exempt")
         assertEquals(listOf(EngineErrorProducer.EXEMPTION), engineErrors(shadow).map { it.producer })
         assertIs<Verdict.Accepted>(evaluated.verdict)
         assertEquals(emptyList(), engineErrors(evaluated.verdict), "the enforced verdict is unchanged")
-        assertEquals(setOf(Rule.NO_SCTS), evaluated.verdict.rules)
+        assertEquals(setOf(Rule.NO_SCTS), evaluated.verdict.firedRules)
     }
 
     @Test
@@ -174,7 +174,7 @@ class ShadowEvaluateTest {
         assertEquals(0, chains, "DEFAULT runs no exemption, so the enforced evaluation built no chain")
         val shadow = assertNotNull(evaluated.shadow(strictExempting(Rule.NO_SCTS) { true }.form))
         assertEquals(1, chains)
-        assertEquals(setOf(Rule.NO_SCTS, Rule.ENGINE_ERROR), shadow.rules)
+        assertEquals(setOf(Rule.NO_SCTS, Rule.ENGINE_ERROR), shadow.firedRules)
         assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(shadow).map { it.producer })
         assertTrue(shadow.findings.none { it is Finding.Exempted })
         assertIs<Verdict.Accepted>(evaluated.verdict)
@@ -265,13 +265,17 @@ class ShadowEvaluateTest {
                     timeSource = FailingAfter(1, StackOverflowError("deep")),
                     keepAnswers = true,
                 )
-            assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(evaluated.verdict).rule, "the enforced verdict")
+            assertEquals(
+                Rule.REVOKED,
+                assertIs<Verdict.Rejected>(evaluated.verdict).rejectingRule,
+                "the enforced verdict",
+            )
             assertEquals(emptyList(), engineErrors(evaluated.verdict))
             val shadow = assertNotNull(evaluated.shadow(policy.form))
-            assertEquals(setOf(Rule.ENGINE_ERROR), shadow.rules)
+            assertEquals(setOf(Rule.ENGINE_ERROR), shadow.firedRules)
             val epoch =
                 if (policy == RevoktPolicy.STRICT) {
-                    assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(shadow).rule)
+                    assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(shadow).rejectingRule)
                     shadow.generationEpoch
                 } else {
                     assertIs<Verdict.Accepted>(shadow, "DEFAULT allows ENGINE_ERROR").generationEpoch
@@ -287,7 +291,7 @@ class ShadowEvaluateTest {
     }
 
     @Test
-    fun `a throw outside step 8's catch leaves a shadow with a condition POLICY_UNCHECKED too`() {
+    fun `a throw outside step 8's catch leaves a shadow with a condition DISTRUST_CONDITION_UNCHECKED too`() {
         val enforced = RevoktPolicy.DEFAULT.form
         val answers = StubEngine.always(CrliteQueryResult.REVOKED)
         val evaluated =
@@ -301,8 +305,12 @@ class ShadowEvaluateTest {
                 keepAnswers = true,
             )
         val shadow = evaluated.shadow(RevoktPolicy.DEFAULT.distrusting(Conditions.P256_ISSUERS).form)
-        assertEquals(Rule.POLICY_UNCHECKED, assertIs<Verdict.Rejected>(shadow).rule, "DEFAULT allows ENGINE_ERROR")
-        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.POLICY_UNCHECKED), shadow.rules)
+        assertEquals(
+            Rule.DISTRUST_CONDITION_UNCHECKED,
+            assertIs<Verdict.Rejected>(shadow).rejectingRule,
+            "DEFAULT allows ENGINE_ERROR",
+        )
+        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.DISTRUST_CONDITION_UNCHECKED), shadow.firedRules)
         assertEquals(evaluated.verdict.path, shadow.path)
         assertNull(shadow.crlite, "the enforced answers are for the enforced path")
     }

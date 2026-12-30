@@ -39,7 +39,7 @@ class NewRefusals(
 ) : RevoktListener {
     override fun onVerdict(event: RevoktEvent) {
         val shadow = event.shadowVerdict
-        if (event.verdict is Verdict.Accepted && shadow is Verdict.Rejected) report(event.host, shadow.rules)
+        if (event.verdict is Verdict.Accepted && shadow is Verdict.Rejected) report(event.host, shadow.firedRules)
     }
 }
 // endregion listen
@@ -61,7 +61,7 @@ fun enforce(
 // region exempt
 fun RevoktPolicy.trusting(privateRoot: X509Certificate): RevoktPolicy {
     val sha256 = MessageDigest.getInstance("SHA-256").digest(privateRoot.encoded)
-    return newBuilder().exempt(Rule.POLICY, Exemption.anchorIn(listOf(sha256))).build()
+    return newBuilder().exempt(Rule.DISTRUST_CONDITION, Exemption.anchorIn(listOf(sha256))).build()
 }
 // endregion exempt
 
@@ -80,7 +80,10 @@ fun keyHash(caFile: File): String {
 fun refusedByCondition(failure: Throwable): Boolean =
     generateSequence(failure) { it.cause }
         .filterIsInstance<RevoktCertificateException>()
-        .any { it.verdict?.rule == Rule.POLICY || it.verdict?.rule == Rule.POLICY_UNCHECKED }
+        .any {
+            it.verdict?.rejectingRule == Rule.DISTRUST_CONDITION ||
+                it.verdict?.rejectingRule == Rule.DISTRUST_CONDITION_UNCHECKED
+        }
 // endregion explain
 
 // region check
@@ -88,6 +91,6 @@ fun isEnforcing(revokt: Revokt): Boolean =
     revokt.state.value.lifecycle == RevoktLifecycle.STARTED &&
         revokt.enforcement == Enforcement.ENFORCE &&
         revokt.policy.distrustCondition != null &&
-        revokt.policy.outcome(Rule.POLICY) == Outcome.REJECT &&
-        revokt.policy.outcome(Rule.POLICY_UNCHECKED) == Outcome.REJECT
+        revokt.policy.outcome(Rule.DISTRUST_CONDITION) == Outcome.REJECT &&
+        revokt.policy.outcome(Rule.DISTRUST_CONDITION_UNCHECKED) == Outcome.REJECT
 // endregion check

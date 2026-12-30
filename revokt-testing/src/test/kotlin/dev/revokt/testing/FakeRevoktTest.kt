@@ -97,7 +97,7 @@ class FakeRevoktTest {
         val server = server(FakePki.leaf())
         assertNull(server.handshake(manager))
         val verdict = assertIs<Verdict.Accepted>(events.all.single().verdict)
-        assertEquals(emptySet(), verdict.rules)
+        assertEquals(emptySet(), verdict.firedRules)
         assertEquals(CrliteQueryResult.NO_DATA, verdict.crlite?.result, "no generation, so the engine is not asked")
     }
 

@@ -71,11 +71,11 @@ class ConditionHostTest {
     /** What the leaf's finding says of an unknown value; null for a chain accepted with no finding. */
     private fun rested(v: Verdict): Boolean? {
         if (v is Verdict.Accepted) {
-            assertEquals(emptySet(), v.rules)
+            assertEquals(emptySet(), v.firedRules)
             assertEquals(emptyList(), distrusted(v))
             return null
         }
-        assertEquals(setOf(Rule.POLICY), v.rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION), v.firedRules)
         val hit = distrusted(v).single()
         assertEquals(
             distrusted(leaf, isIssuer = false, key = KeyAlgorithm.ED25519, restedOnUnknown = hit.restedOnUnknown),

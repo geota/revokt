@@ -170,7 +170,7 @@ public object RevoktCel {
      */
     @JvmStatic
     @OptIn(RevoktInternalApi::class)
-    public fun compile(expression: String): DistrustCondition =
+    public fun compileDistrustCondition(expression: String): DistrustCondition =
         compile(CONDITION, expression) { literals, answer ->
             DistrustCondition.compiled(expression, literals) { values ->
                 answer(values + (NOT_BEFORE to Instant.ofEpochSecond(values.getValue(NOT_BEFORE) as Long)))
@@ -179,7 +179,7 @@ public object RevoktCel {
 
     /**
      * Compiles [expression], which is true where a rule that fired is to be lifted. It can use `host.dns` and
-     * `dnsWithin(host.dns, "corp.example")`, as in [compile], `root.certSha256` (the SHA-256 of the root's certificate, as 64
+     * `dnsWithin(host.dns, "corp.example")`, as in [compileDistrustCondition], `root.certSha256` (the SHA-256 of the root's certificate, as 64
      * lowercase hex digits; never lift a rule by another root, with `!=` or `!`, since a copy of a root has another hash) and `path.platformOnly` (whether only the platform could complete the path), with `&&`, `||`, `!`, `==`,
      * `!=`, `in`, `? :`, parentheses, and list, string and bool literals. The two strings can only be compared with a literal,
      * or looked up in a list of literals. It must name a host or a root: `path.platformOnly && dnsWithin(host.dns, "corp.example")` does, and

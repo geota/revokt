@@ -57,7 +57,7 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
             .form
 
     private fun CrliteRuntime.oneCrlRules(at: Long = now): Set<dev.revokt.Rule> =
-        dataStates(snapshot.snapshot, oneCrlStale, at).getValue(Dataset.ONECRL).rules
+        dataStates(snapshot.snapshot, oneCrlStale, at).getValue(Dataset.ONECRL).firedRules
 
     @Test
     fun `with no fetching source the OneCRL seed's STALE gate is open at once, and STALE fires`() {

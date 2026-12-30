@@ -240,7 +240,7 @@ public fun CrliteRuntime.startBundledFiles() {
 public fun CrliteRuntime.hasBundledFile(dataset: Dataset): Boolean =
     when (dataset) {
         Dataset.DENYLIST -> denylist.hasSource()
-        Dataset.DISTRUST -> distrust.hasSource()
+        Dataset.DISTRUST_AFTER -> distrust.hasSource()
         else -> false
     }
 

@@ -64,7 +64,7 @@ internal class PolicyForm(
 
 /**
  * Whether `exemptAnchors` covers [this] rule when its outcome is `REJECT` (spec §4 `exemptAnchors`): exemptable, not
- * `EVIDENCE` (an M2 `ONECRL` or M4 `DISTRUST` exemption is always explicit, so an M1 call never widens to evidence on
+ * `EVIDENCE` (an M2 `ONECRL` or M4 `DISTRUST_AFTER` exemption is always explicit, so an M1 call never widens to evidence on
  * upgrade), and not marked "empty path" in the §8 table, where `anchorIn` can never match.
  */
 internal fun Rule.anchorExemptable(): Boolean =

@@ -284,7 +284,7 @@ class EmudhraSuiteTest {
                 val (verdict, line) = revokt.verdict(listOf(leaf, g3b.emsign, g3b.aaa))
                 val what = "${policy.label()} ${sha256(leaf.encoded).take(8)}"
                 assertIs<Verdict.Rejected>(verdict, what)
-                assertEquals(Rule.NOT_DER, verdict.rule, what)
+                assertEquals(Rule.NOT_DER, verdict.rejectingRule, what)
                 assertEquals(PathStatus.NOT_DER, verdict.path.status, what)
                 assertTrue("derClause=TIME" in line, "$what: $line")
                 assertEquals(emptyList(), verdict.hits, "$what: not walked, so L1/L2 test nothing")
@@ -339,10 +339,10 @@ class EmudhraSuiteTest {
         records: Pair<String, String>,
     ) {
         assertIs<Verdict.Rejected>(verdict, what)
-        assertEquals(Rule.DENYLIST, verdict.rule, what)
+        assertEquals(Rule.DENYLIST, verdict.rejectingRule, what)
         assertEquals(PathStatus.PARSE_FAILED, verdict.path.status, what)
         assertEquals(PathReason.PRODUCER_UNKEYABLE, verdict.path.reason, what)
-        assertEquals(evidence, verdict.rules.intersect(EVIDENCE), what)
+        assertEquals(evidence, verdict.firedRules.intersect(EVIDENCE), what)
         assertEquals(emptyList(), verdict.path.issuerSpkiSha256s, "$what: no key queried")
         val anchor = hex(assertNotNull(verdict.path.anchorSha256, what))
         assertTrue(anchor in g3b.roots.map { sha256(it.encoded) }, what)
@@ -413,8 +413,8 @@ class EmudhraSuiteTest {
                     val (verdict, line) = revokt.verdict(chain)
                     val what = "${policy.label()} ${cn(s.intermediate.subject)} (${chain.size} presented)"
                     assertIs<Verdict.Rejected>(verdict, what)
-                    assertEquals(Rule.ONECRL, verdict.rule, what)
-                    assertEquals(setOf(Rule.ONECRL), verdict.rules, what)
+                    assertEquals(Rule.ONECRL, verdict.rejectingRule, what)
+                    assertEquals(setOf(Rule.ONECRL), verdict.firedRules, what)
                     assertEquals(PathStatus.FOUND, verdict.path.status, what)
                     assertTrue("terminalKind=ANCHOR" in line, "$what: $line")
                     assertEquals(
@@ -443,16 +443,16 @@ class EmudhraSuiteTest {
             val what = "${policy.label()}: $line"
             assertEquals(PathStatus.NO_ISSUER, verdict.path.status, what)
             assertEquals(PathReason.PLATFORM_ONLY, verdict.path.reason, what)
-            assertEquals(setOf(Rule.NO_ISSUER), verdict.rules, what)
+            assertEquals(setOf(Rule.NO_ISSUER), verdict.firedRules, what)
             assertNull(verdict.path.anchorSha256, "$what: an empty reported path")
             assertTrue("reportedPathSha256s=[]" in line, "$what: an empty reported path")
             assertEquals(emptyList(), verdict.hits, "$what: L1/L2 test nothing")
             assertEquals(0, engine.queries.get(), "$what: no CRLite query")
             val crlite = assertNotNull(verdict.dataStates[Dataset.CRLITE], what)
             assertNotNull(crlite.generationId, what)
-            assertEquals(emptySet(), crlite.rules, "$what: CRLite data present, no data rule")
+            assertEquals(emptySet(), crlite.firedRules, "$what: CRLite data present, no data rule")
             if (policy == RevoktPolicy.STRICT) {
-                assertEquals(Rule.NO_ISSUER, assertIs<Verdict.Rejected>(verdict, what).rule)
+                assertEquals(Rule.NO_ISSUER, assertIs<Verdict.Rejected>(verdict, what).rejectingRule)
             } else {
                 assertIs<Verdict.Accepted>(verdict, what)
             }
@@ -467,7 +467,7 @@ class EmudhraSuiteTest {
             val (completed, completedLine) = holding.verdict(listOf(s.leaf))
             assertEquals(PathStatus.FOUND, completed.path.status, completedLine)
             assertTrue("terminalKind=ANCHOR" in completedLine, completedLine)
-            assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(completed, completedLine).rule)
+            assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(completed, completedLine).rejectingRule)
         }
     }
 
@@ -480,8 +480,8 @@ class EmudhraSuiteTest {
             val (verdict, line) = revokt.verdict(listOf(s.leaf, s.intermediate.certificate))
             val what = "${policy.label()}: $line"
             assertEquals(PathStatus.FOUND, verdict.path.status, what)
-            assertEquals(setOf(Rule.ISSUER_UNKNOWN_TO_MOZILLA), verdict.rules, what)
-            assertFalse(Rule.NOT_ENROLLED in verdict.rules, what)
+            assertEquals(setOf(Rule.ISSUER_UNKNOWN_TO_MOZILLA), verdict.firedRules, what)
+            assertFalse(Rule.NOT_ENROLLED in verdict.firedRules, what)
             assertTrue(engine.queries.get() > 0, what)
             assertEquals(
                 preload.first,
@@ -489,7 +489,7 @@ class EmudhraSuiteTest {
                 "$what: the split read the served preload",
             )
             if (policy == RevoktPolicy.STRICT) {
-                assertEquals(Rule.ISSUER_UNKNOWN_TO_MOZILLA, assertIs<Verdict.Rejected>(verdict, what).rule)
+                assertEquals(Rule.ISSUER_UNKNOWN_TO_MOZILLA, assertIs<Verdict.Rejected>(verdict, what).rejectingRule)
             } else {
                 assertIs<Verdict.Accepted>(verdict, what)
             }
@@ -506,10 +506,10 @@ class EmudhraSuiteTest {
             val (enrolled, enrolledLine) = holding.verdict(listOf(s.leaf, s.intermediate.certificate))
             val held = "${policy.label()} (issuer preloaded): $enrolledLine"
             assertEquals(PathStatus.FOUND, enrolled.path.status, held)
-            assertEquals(setOf(Rule.NOT_ENROLLED), enrolled.rules, held)
+            assertEquals(setOf(Rule.NOT_ENROLLED), enrolled.firedRules, held)
             assertEquals(servedId, enrolled.dataStates[Dataset.INTERMEDIATES]?.generationId, held)
             if (policy == RevoktPolicy.STRICT) {
-                assertEquals(Rule.NOT_ENROLLED, assertIs<Verdict.Rejected>(enrolled, held).rule)
+                assertEquals(Rule.NOT_ENROLLED, assertIs<Verdict.Rejected>(enrolled, held).rejectingRule)
             } else {
                 assertIs<Verdict.Accepted>(enrolled, held)
             }
@@ -536,8 +536,8 @@ class EmudhraSuiteTest {
             val (verdict, line) = revokt.verdict(listOf(leaf, a.certificate, b.certificate))
             val what = "${policy.label()}: $line"
             assertEquals(PathStatus.FOUND, verdict.path.status, what)
-            assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(verdict, what).rule)
-            assertEquals(setOf(Rule.ONECRL), verdict.rules, what)
+            assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(verdict, what).rejectingRule)
+            assertEquals(setOf(Rule.ONECRL), verdict.firedRules, what)
             assertTrue("pathsFound=2" in line, what)
             assertEquals(
                 setOf(

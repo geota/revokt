@@ -105,7 +105,7 @@ class DenylistStartTest {
                 .toInstant()
                 .toEpochMilli()
         assertEquals(midnight, data.sourceTimestampMillis)
-        assertEquals(emptySet(), data.rules, "the denylist fires no data rule")
+        assertEquals(emptySet(), data.firedRules, "the denylist fires no data rule")
         assertEquals(emptyList(), state.denylistWarnings())
     }
 
@@ -178,7 +178,7 @@ class DenylistStartTest {
             instance.start()
         }
         assertTrue(instance.state.value.ready)
-        assertFalse(Rule.NO_DATA in assertNotNull(instance.state.value.dataStates[Dataset.DENYLIST]).rules)
+        assertFalse(Rule.NO_DATA in assertNotNull(instance.state.value.dataStates[Dataset.DENYLIST]).firedRules)
         assertEquals(
             listOf(DiagnosticCode.NO_FETCHING_SOURCE),
             instance.validate(Enforcement.ENFORCE).filter { it.dataset == Dataset.DENYLIST }.map { it.code },
@@ -324,7 +324,7 @@ class DenylistStartTest {
         val data = assertNotNull(instance.state.value.dataStates[Dataset.DENYLIST])
         assertNull(data.generationId)
         assertFalse(data.pending)
-        assertEquals(setOf(Rule.NO_DATA), data.rules)
+        assertEquals(setOf(Rule.NO_DATA), data.firedRules)
     }
 
     @Test
@@ -358,7 +358,7 @@ class DenylistStartTest {
                     .recordId(null)
                     .build()
             val verdict = assertIs<Verdict.Rejected>(instance.evaluate(chain))
-            assertEquals(Rule.DENYLIST, verdict.rule)
+            assertEquals(Rule.DENYLIST, verdict.rejectingRule)
             assertEquals(listOf(expected), verdict.findings.filterIsInstance<Finding.PathHit>())
             instance.resetStateBlocking()
             val after = assertIs<Verdict.Rejected>(instance.evaluate(chain))

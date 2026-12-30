@@ -87,7 +87,7 @@ open class ExemptionFixtures : GuideFixtures() {
         revokt: Revokt,
         chain: List<X509Certificate>,
         host: String,
-    ): Rule? = refusal(revokt, chain, host)?.rule
+    ): Rule? = refusal(revokt, chain, host)?.rejectingRule
 
     /** The verdict that refuses that handshake; null when it completes. */
     internal fun refusal(

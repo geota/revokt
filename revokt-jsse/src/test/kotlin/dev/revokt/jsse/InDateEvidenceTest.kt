@@ -68,7 +68,7 @@ class InDateEvidenceTest : EvidenceFixtures() {
                 for ((at, chain) in stale) {
                     assertTrue(accepts(platform, chain), at)
                     val v = assertIs<Verdict.Rejected>(revokt.evaluate(chain, null, platform), "$rule, $at")
-                    assertEquals(setOf(rule), v.rules, at)
+                    assertEquals(setOf(rule), v.firedRules, at)
                     assertContentEquals(sha256(root.certificate.encoded), v.path.anchorSha256, at)
                 }
                 // In date it is a second path the platform could take, and clean.
@@ -94,7 +94,10 @@ class InDateEvidenceTest : EvidenceFixtures() {
     fun `a listed CA the walker refuses is not hidden by a path out of date`() {
         for (rule in listOf(Rule.ONECRL, Rule.CRLSET)) {
             started(rule, standIn.last()).use { revokt ->
-                assertEquals(setOf(rule), assertIs<Verdict.Rejected>(revokt.evaluate(standIn, null, platform)).rules)
+                assertEquals(
+                    setOf(rule),
+                    assertIs<Verdict.Rejected>(revokt.evaluate(standIn, null, platform)).firedRules,
+                )
                 assertRefused(listOf(revokt.sslContext(platform)), Case("$rule", standIn, PathStatus.FOUND), platform)
             }
         }
@@ -115,7 +118,7 @@ class InDateEvidenceTest : EvidenceFixtures() {
                     assertTrue(accepts(platform, chain), at)
                     assertEquals(
                         setOf(rule),
-                        assertIs<Verdict.Rejected>(revokt.evaluate(chain, null, platform), at).rules,
+                        assertIs<Verdict.Rejected>(revokt.evaluate(chain, null, platform), at).firedRules,
                     )
                     assertRefused(listOf(revokt.sslContext(platform)), Case(at, chain, PathStatus.FOUND), platform)
                 }

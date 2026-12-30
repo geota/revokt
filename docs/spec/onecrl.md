@@ -17,7 +17,7 @@ rustls-webpki 0.103.17 (references.md, "M2: OneCRL, the denylist and the path la
 | `DENYLIST` | the `revokt-denylist` data artifact (§3) | `ARTIFACT_DATE` | `DENYLIST` (`EVIDENCE`, `DENYLIST`, false) | L1 |
 | `ONECRL` | Remote Settings `security-state/onecrl` (§2), and its seed | `LAST_VERIFIED_POLL` | `ONECRL` (`EVIDENCE`, `ONECRL`, true) | L2 |
 | `CRLSET` | [crlset.md](crlset.md) | `NOT_AFTER` | `CRLSET` (`EVIDENCE`, `CRLSET`, false) | L2 |
-| `DISTRUST` | the `revokt-denylist` data artifact (§3 "The distrust dates") | `ARTIFACT_DATE` | `DISTRUST` (`EVIDENCE`, `DISTRUST`, true), `DISTRUST_UNCHECKED` (`UNEVALUABLE`, `DISTRUST`, true), core §4.2 | L5 |
+| `DISTRUST_AFTER` | the `revokt-denylist` data artifact (§3 "The distrust dates") | `ARTIFACT_DATE` | `DISTRUST_AFTER` (`EVIDENCE`, `DISTRUST_AFTER`, true), `DISTRUST_AFTER_UNCHECKED` (`UNEVALUABLE`, `DISTRUST_AFTER`, true), core §4.2 | L5 |
 
 `Rule.PRECEDENCE` holds the first three in the order `REVOKED`, `DENYLIST`, `ONECRL`, `CRLSET` at the head of the evidence group,
 and each maps to `BasicReason.REVOKED` (§4; the §9 `Rule` test, `RuleGoldenTest`). Neither preset puts `DENYLIST` or `ONECRL`
@@ -79,7 +79,7 @@ of `ONECRL`** for spec §4's configuration diagnostics and its sole-seed rule, a
 required `ONECRL` beside a `seedFormat` 1 seed fails `start()` under `ENFORCE` with `NO_DATA` rejecting; with `ONECRL` required under `ENFORCE`
 and `NO_DATA` rejecting, the part loads inside `start()` when the `ONECRL` store holds no `live` that passes Load's steps
 1 and 2, and one that leaves no `ONECRL` generation throws `SEED_UNREADABLE`; `SEED_PAST_REJECT_THRESHOLD` reads the
-part's seed generation against `ONECRL`'s `rejectStaleAfter` (spec §4 V and S bullets; `OneCrlSoleSeedTest`,
+part's seed generation against `ONECRL`'s `fireStaleAfter` (spec §4 V and S bullets; `OneCrlSoleSeedTest`,
 `OneCrlSeedSourceTest`). A seed's `ONECRL` generation keeps `freshness`
 `LAST_VERIFIED_POLL`, with `fromSeed` true and `seedFormat` 2: a seed load is no poll, so the seed's install writes
 `datasetVerifiedPollAtMillis` as the OneCRL part's signed `<ts>`, the one time the seed carries (a load that does not
@@ -187,7 +187,7 @@ workflow's last job fails, naming the reason, for a person to look. With no prev
 fails, and so does one that would keep dates whose NSS licence is no longer the pinned one, as after a re-pin: the maintainer
 changed the pin and has to look.
 
-The loader reads the file as it does the denylist's ("Loading" below applies, with `dataset = DISTRUST`), each file on its own: one absent, unread
+The loader reads the file as it does the denylist's ("Loading" below applies, with `dataset = DISTRUST_AFTER`), each file on its own: one absent, unread
 or refused leaves the other loaded. Beside the members and their forms, it refuses an empty `anchors` and a `distrustAfter` that is not
 an integer from 1 to 253402300799. A jar older than the dates has no such file, which is no warning. The dates do not expire: a file
 stays in force for as long as the app ships it.

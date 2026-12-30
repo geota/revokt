@@ -55,17 +55,17 @@ class PolicyValidationTest {
     fun `STALE_REJECTS_WITHOUT_THRESHOLD when STALE rejects and no dataset has a reject threshold`() {
         val warning = listOf(Seen(DiagnosticCode.STALE_REJECTS_WITHOUT_THRESHOLD, Severity.WARNING, Rule.STALE))
         assertAlways(warning, default().rule(Rule.STALE, Outcome.REJECT).build())
-        assertAlways(warning, strict().rejectStaleAfterMillis(Dataset.CRLITE, null).build())
+        assertAlways(warning, strict().fireStaleAfterMillis(Dataset.CRLITE, null).build())
         assertAlways(
             emptyList(),
             default()
                 .rule(Rule.STALE, Outcome.REJECT)
-                .rejectStaleAfterMillis(
+                .fireStaleAfterMillis(
                     Dataset.CRLITE,
                     1L shl 40,
                 ).build(),
         )
-        assertAlways(emptyList(), default().rejectStaleAfterMillis(Dataset.CRLITE, 1L shl 40).build())
+        assertAlways(emptyList(), default().fireStaleAfterMillis(Dataset.CRLITE, 1L shl 40).build())
     }
 
     @Test

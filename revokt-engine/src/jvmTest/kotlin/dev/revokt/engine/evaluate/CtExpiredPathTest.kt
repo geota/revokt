@@ -91,9 +91,12 @@ class CtExpiredPathTest {
         assertNull(ct(assertIs<Verdict.Accepted>(evaluate(i, added = true))))
         val expired = evaluate(old, added = true)
         assertEquals(finding(CtStatus.TLS_SCTS_NOT_OBSERVED), ct(expired))
-        assertEquals(Rule.CT_UNVERIFIED, assertIs<Verdict.Rejected>(expired).rule)
+        assertEquals(Rule.CT_UNVERIFIED, assertIs<Verdict.Rejected>(expired).rejectingRule)
         assertEquals(root.bytesHash, expired.path.anchorSha256?.toByteString(), "the verdict still names it")
-        assertEquals(Rule.CT, assertIs<Verdict.Rejected>(evaluate(old, added = true, tls = ByteString.EMPTY)).rule)
+        assertEquals(
+            Rule.CT_NOT_MET,
+            assertIs<Verdict.Rejected>(evaluate(old, added = true, tls = ByteString.EMPTY)).rejectingRule,
+        )
     }
 
     /** [presented] with CT's source alone: no L1/L2 data, condition or dates. Null [logs] is no source. */
@@ -231,9 +234,9 @@ class CtExpiredPathTest {
         )) {
             val e = evaluated(origins)
             assertEquals(path(leaf, p256, root), e.detail().reportedPathSha256s)
-            // Tested in full on the path found: no POLICY_UNCHECKED, as the expired one alone would give.
-            val rules = if (rested == null) emptySet() else setOf(Rule.POLICY, Rule.CT_UNVERIFIED)
-            assertEquals(rules, e.verdict.rules)
+            // Tested in full on the path found: no DISTRUST_CONDITION_UNCHECKED, as the expired one alone would give.
+            val rules = if (rested == null) emptySet() else setOf(Rule.DISTRUST_CONDITION, Rule.CT_UNVERIFIED)
+            assertEquals(rules, e.verdict.firedRules)
             assertEquals(finding(CtStatus.TLS_SCTS_NOT_OBSERVED).takeIf { rested != null }, ct(e.verdict))
             val onPath =
                 e.verdict.findings
@@ -275,7 +278,7 @@ class CtExpiredPathTest {
                 assertEquals(end, open.detail().rewalkEnd)
                 assertIs<Verdict.Accepted>(open.verdict, "$end")
                 val strict = search(listOf(bad) + issuers, RevoktPolicy.STRICT, added = listOf(root), logs = list)
-                assertEquals(setOf(rule), assertIs<Verdict.Rejected>(strict.verdict).rules)
+                assertEquals(setOf(rule), assertIs<Verdict.Rejected>(strict.verdict).firedRules)
                 for (after in listOf(open, strict)) {
                     assertEquals(PathStatus.FOUND, after.verdict.path.status)
                     assertEquals(before.detail().reportedPathSha256s, after.detail().reportedPathSha256s)
@@ -285,7 +288,7 @@ class CtExpiredPathTest {
         // With L1 data beside the list a hit could be hidden, so a spent budget counts as it does without the list.
         val oneCrl = Dataset.ONECRL to checkNotNull(onecrl(cw.root("Listed")).datasets[Dataset.ONECRL])
         val spent = search(listOf(bad) + spending, RevoktPolicy.DEFAULT, others = arrayOf(oneCrl))
-        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), assertIs<Verdict.Rejected>(spent.verdict).rules)
+        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), assertIs<Verdict.Rejected>(spent.verdict).firedRules)
     }
 
     @Test
@@ -293,7 +296,7 @@ class CtExpiredPathTest {
         val anchored = Exemption.anchorIn(listOf(root.bytesHash.toByteArray()))
         val ended = CtFixtures.logs(null)
         for ((rule, state) in mapOf(
-            Rule.CT to (logs to ByteString.EMPTY),
+            Rule.CT_NOT_MET to (logs to ByteString.EMPTY),
             Rule.CT_UNVERIFIED to (logs to null),
             Rule.CT_LIST_UNUSABLE to (ended to null),
         )) {
@@ -306,7 +309,7 @@ class CtExpiredPathTest {
             val current = assertIs<Verdict.Accepted>(evaluate(i, added = false, policy, list, tls), "$rule")
             assertEquals(listOf(rule), current.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
             val expired = evaluate(old, added = false, policy, list, tls)
-            assertEquals(rule, assertIs<Verdict.Rejected>(expired, "$rule").rule)
+            assertEquals(rule, assertIs<Verdict.Rejected>(expired, "$rule").rejectingRule)
         }
         val all =
             RevoktPolicy.STRICT
@@ -321,7 +324,7 @@ class CtExpiredPathTest {
     fun `an exemption by host lifts each CT rule on a path out of date for that host alone`() {
         val named = Exemption.hostIn(listOf("private.example"))
         for ((rule, state) in mapOf(
-            Rule.CT to (logs to ByteString.EMPTY),
+            Rule.CT_NOT_MET to (logs to ByteString.EMPTY),
             Rule.CT_UNVERIFIED to (logs to null),
             Rule.CT_LIST_UNUSABLE to (CtFixtures.logs(null) to null),
         )) {
@@ -334,7 +337,7 @@ class CtExpiredPathTest {
             assertIs<Verdict.Accepted>(evaluate(old, added = false, policy, list, tls, "private.example"), "$rule")
             for (host in listOf("other.example", null)) {
                 val v = evaluate(old, added = false, policy, list, tls, host)
-                assertEquals(rule, assertIs<Verdict.Rejected>(v, "$rule, $host").rule)
+                assertEquals(rule, assertIs<Verdict.Rejected>(v, "$rule, $host").rejectingRule)
             }
         }
     }
@@ -363,8 +366,8 @@ class CtExpiredPathTest {
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, e.verdict.path.status)
         assertEquals(path(bad, i, root), e.detail().reportedPathSha256s)
         assertEquals(finding(CtStatus.NOT_MET), ct(e.verdict))
-        assertEquals(setOf(Rule.CT, Rule.PATH_BUDGET_EXCEEDED), e.verdict.rules)
-        assertEquals(Rule.CT, assertIs<Verdict.Rejected>(e.verdict).rule)
+        assertEquals(setOf(Rule.CT_NOT_MET, Rule.PATH_BUDGET_EXCEEDED), e.verdict.firedRules)
+        assertEquals(Rule.CT_NOT_MET, assertIs<Verdict.Rejected>(e.verdict).rejectingRule)
     }
 
     /** OneCRL that lists [listed] and throws on the issuer in date. */
@@ -396,7 +399,7 @@ class CtExpiredPathTest {
             assertEquals(finding(CtStatus.TLS_SCTS_NOT_OBSERVED), ct(e.verdict))
             val rules =
                 setOf(Rule.CT_UNVERIFIED, Rule.ENGINE_ERROR) + listOfNotNull(Rule.ONECRL.takeIf { listed.any() })
-            assertEquals(rules, assertIs<Verdict.Rejected>(e.verdict).rules)
+            assertEquals(rules, assertIs<Verdict.Rejected>(e.verdict).firedRules)
             // No exemption runs after a throw.
             assertEquals(emptyList(), e.verdict.findings.filterIsInstance<Finding.Exempted>())
         }

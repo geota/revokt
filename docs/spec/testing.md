@@ -78,11 +78,11 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
 
 ```kotlin
 @RevoktTestingApi object TestOutputs {
-    @JvmStatic fun accepted(path: Finding.Path): AcceptedBuilder               // rules, findings, elapsedNanos, crlite, dataStates
-    @JvmStatic fun rejected(rule: Rule, path: Finding.Path): RejectedBuilder   // the same setters; rules starts as {rule}
+    @JvmStatic fun accepted(path: Finding.Path): AcceptedBuilder               // firedRules, findings, elapsedNanos, crlite, dataStates
+    @JvmStatic fun rejected(rule: Rule, path: Finding.Path): RejectedBuilder   // the same setters; firedRules starts as {rule}
     @JvmStatic fun path(status: PathStatus, source: ChainSource): PathBuilder  // reason, issuerSpkiSha256s, anchorSha256
     @JvmStatic fun crlite(result: CrliteQueryResult): CrliteBuilder            // issuerSpkiSha256, coverageEndMillis
-    @JvmStatic fun dataState(dataset: Dataset): DataStateBuilder               // generationId, freshness, fromSeed, sourceTimestampMillis, ageMillis, pending, seedFormat, stale, rules
+    @JvmStatic fun dataState(dataset: Dataset): DataStateBuilder               // generationId, freshness, fromSeed, sourceTimestampMillis, ageMillis, pending, seedFormat, stale, firedRules
     @JvmStatic fun unsupportedAlgorithm(oid: String, where: Layer, outcomeDepended: Boolean): Finding.UnsupportedAlgorithm
     @JvmStatic @JvmOverloads fun verifierError(oid: String, message: String, where: Layer = Layer.PATH): Finding.VerifierError
     @JvmStatic @JvmOverloads fun ct(status: CtStatus, unjudged: Set<CtUnjudged> = emptySet()): Finding.Ct   // [M3] §5.7
@@ -117,7 +117,7 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
   (`TestOutputsTest`). Its path's `anchorSha256` counts as the root the path ends at, so a `CompiledExemption` (core §4.3) can be asked about it.
 - **Checks.** A factory or `build()` throws `IllegalArgumentException` exactly where revokt's own builder does
   (`TestOutputsTest`):
-  - `Rejected`: `rule` not in `rules`, or a `Finding.Exempted` for `rule`;
+  - `Rejected`: `rejectingRule` not in `firedRules`, or a `Finding.Exempted` for `rejectingRule`;
   - `Finding.Path`: a `reason` set unless `status` is `NO_ISSUER`, `PARSE_FAILED` or `PATH_BUDGET_EXCEEDED`, missing
     when it is one, or whose own status is another;
   - `AlgorithmIdMismatch`: a negative `certIndex`;

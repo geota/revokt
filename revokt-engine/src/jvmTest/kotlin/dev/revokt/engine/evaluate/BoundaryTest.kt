@@ -77,14 +77,14 @@ class BoundaryTest {
         )) {
             val v = Run(presented, decide = throwing(t)).evaluate().verdict
             assertIs<Verdict.Accepted>(v, "$t under DEFAULT")
-            assertEquals(setOf(Rule.ENGINE_ERROR), v.rules, "$t")
+            assertEquals(setOf(Rule.ENGINE_ERROR), v.firedRules, "$t")
             assertEquals(PathStatus.NOT_WALKED, v.path.status, "$t")
             val error = engineErrors(v).single()
             assertEquals(EngineErrorProducer.BOUNDARY, error.producer, "$t")
             assertNull(error.engineName, "$t")
             assertEquals("caught $t", error.message)
             val strict = Run(presented, RevoktPolicy.STRICT, decide = throwing(t)).evaluate().verdict
-            assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(strict).rule, "$t under STRICT")
+            assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(strict).rejectingRule, "$t under STRICT")
         }
     }
 
@@ -96,8 +96,8 @@ class BoundaryTest {
             }
         val run = Run(presented, engine = engine) { decision(PathStatus.FOUND, key(1), key(2), key(3)) }
         val v = run.evaluate().verdict
-        assertEquals(setOf(Rule.REVOKED, Rule.ENGINE_ERROR), v.rules)
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.REVOKED, Rule.ENGINE_ERROR), v.firedRules)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(PathStatus.FOUND, v.path.status, "the walk ran")
         assertEquals(listOf(CrliteQueryResult.REVOKED), v.findings.filterIsInstance<Finding.Crlite>().map { it.result })
         assertEquals(CrliteQueryResult.REVOKED, v.crlite?.result)
@@ -108,7 +108,7 @@ class BoundaryTest {
     @Test
     fun `a throwing engine is the boundary's error, and the path the walk reached is kept`() {
         val v = Run.of(honest, engine = StubEngine { throw IllegalArgumentException("no") }).evaluate().verdict
-        assertEquals(setOf(Rule.ENGINE_ERROR), v.rules)
+        assertEquals(setOf(Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(PathStatus.FOUND, v.path.status)
         assertNull(v.crlite)
         assertIs<Verdict.Accepted>(v)
@@ -124,9 +124,9 @@ class BoundaryTest {
                 system,
                 decide = throwing(IllegalStateException()),
             ).evaluate().verdict
-        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.STALE), v.rules)
-        assertEquals(setOf(Rule.STALE), v.dataStates.getValue(Dataset.CRLITE).rules)
-        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.STALE), v.firedRules)
+        assertEquals(setOf(Rule.STALE), v.dataStates.getValue(Dataset.CRLITE).firedRules)
+        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(v).rejectingRule)
     }
 
     @Test
@@ -139,8 +139,8 @@ class BoundaryTest {
             }.evaluate().verdict
         assertEquals(0, decided)
         assertEquals(PathStatus.NOT_WALKED, v.path.status)
-        assertEquals(setOf(Rule.NO_DATA, Rule.ENGINE_ERROR), v.rules)
-        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.NO_DATA, Rule.ENGINE_ERROR), v.firedRules)
+        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rejectingRule)
         val old =
             Run(
                 presented,
@@ -151,7 +151,7 @@ class BoundaryTest {
                 error("unreachable")
             }.evaluate().verdict
         assertNull(old.dataStates.getValue(Dataset.CRLITE).ageMillis)
-        assertEquals(setOf(Rule.ENGINE_ERROR), old.rules, "no age, so no STALE")
+        assertEquals(setOf(Rule.ENGINE_ERROR), old.firedRules, "no age, so no STALE")
     }
 
     @Test
@@ -172,7 +172,7 @@ class BoundaryTest {
                 decide = throwing(IllegalStateException()),
             ).evaluate().verdict
         assertEquals(0, calls)
-        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rejectingRule)
         val stale =
             RevoktPolicy.STRICT
                 .newBuilder()
@@ -183,7 +183,7 @@ class BoundaryTest {
         val old = snapshot(generation(31 * DAY))
         val failingEngine = Run.of(honest, stale, old, StubEngine { error("x") }).evaluate().verdict
         assertEquals(0, calls)
-        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.STALE), failingEngine.rules)
+        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.STALE), failingEngine.firedRules)
         assertEquals(emptyList(), failingEngine.findings.filterIsInstance<Finding.Exempted>())
     }
 
@@ -210,8 +210,8 @@ class BoundaryTest {
                 },
             ).verdict
         assertEquals(1, built)
-        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.NOT_ENROLLED), v.rules)
-        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.NOT_ENROLLED), v.firedRules)
+        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(emptyList(), v.findings.filterIsInstance<Finding.Exempted>())
         assertTrue(engineErrors(v).single().message.startsWith("caught java.lang.IllegalStateException: chain bug"))
     }

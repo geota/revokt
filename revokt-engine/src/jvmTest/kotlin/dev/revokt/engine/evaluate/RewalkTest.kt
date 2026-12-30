@@ -74,7 +74,7 @@ class RewalkTest {
         val evaluated = Run.of(c.fixture(), snapshot = onecrl(c.h.intermediate)).evaluate()
         val v = evaluated.verdict
         assertIs<Verdict.Accepted>(v)
-        assertEquals(emptySet(), v.rules)
+        assertEquals(emptySet(), v.firedRules)
         assertEquals(c.b.bytesHash, ByteString.of(*v.path.anchorSha256!!), "Verdict.path is the clean path")
         assertEquals(listOf(hit(Rule.ONECRL, c.h.intermediate, false)), hits(v))
         val detail = evaluated.detail()
@@ -106,7 +106,7 @@ class RewalkTest {
         val c = CrossSigned()
         val evaluated = Run.of(c.fixture(), snapshot = onecrl(c.h.root, c.b)).evaluate()
         val v = evaluated.verdict
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(c.h.root.bytesHash, ByteString.of(*v.path.anchorSha256!!), "the first path with a hit")
         assertEquals(listOf(hit(Rule.ONECRL, c.h.root, true), hit(Rule.ONECRL, c.b, false)), hits(v))
         assertEquals(RewalkEnd.COMPLETE, evaluated.detail().rewalkEnd)
@@ -117,7 +117,7 @@ class RewalkTest {
     fun `walker (pl4) a hit on the leaf runs no re-walk`() {
         val c = CrossSigned()
         val evaluated = Run.of(c.fixture(), snapshot = onecrl(c.h.leaf)).evaluate()
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluated.verdict).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluated.verdict).rejectingRule)
         assertNull(evaluated.detail().rewalkEnd)
         assertEquals(1, evaluated.detail().pathsFound)
     }
@@ -158,12 +158,12 @@ class RewalkTest {
         assertNull(alone.detail().rewalkEnd)
         // Every path hit: still MIXED, since the walk found I_B's path besides the platform's.
         val both = Run(f.presented, snapshot = onecrl(c.h.intermediate, c.iB), decide = decideStepFour()).evaluate()
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(both.verdict).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(both.verdict).rejectingRule)
         assertEquals(ChainSource.MIXED, both.verdict.path.source)
         // A re-walk that finds only the platform's path again leaves the source PLATFORM: no path came from the walk.
         val presented = listOf(c.h.leaf.der, c.h.intermediate.der)
         val again = Run(presented, snapshot = onecrl(c.h.intermediate), decide = decideStepFour(presented)).evaluate()
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(again.verdict).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(again.verdict).rejectingRule)
         assertEquals(ChainSource.PLATFORM, again.verdict.path.source)
         assertEquals(RewalkEnd.COMPLETE, again.detail().rewalkEnd)
         assertEquals(1, again.detail().pathsFound)
@@ -176,9 +176,9 @@ class RewalkTest {
         val f = c.fixture(*decoys.toTypedArray())
         val evaluated = harness(f, snapshot = onecrl(c.h.intermediate)).evaluate()
         val v = evaluated.verdict
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(PathStatus.FOUND, v.path.status, "a spent re-walk never demotes the first walk's Found")
-        assertTrue(Rule.PATH_BUDGET_EXCEEDED !in v.rules)
+        assertTrue(Rule.PATH_BUDGET_EXCEEDED !in v.firedRules)
         val detail = evaluated.detail()
         assertEquals(RewalkEnd.BUDGET, detail.rewalkEnd)
         assertEquals(1, detail.pathsFound)
@@ -193,7 +193,7 @@ class RewalkTest {
         // exploration and B the 257th, one past MAX_EXPLORED.
         val past = c.fixture(*c.h.junk(RevoktLimits.MAX_EXPLORED - 3).toTypedArray())
         val spent = harness(past, snapshot = onecrl(c.h.intermediate)).evaluate()
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(spent.verdict).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(spent.verdict).rejectingRule)
         assertEquals(RewalkEnd.BUDGET, spent.detail().rewalkEnd)
     }
 
@@ -233,7 +233,7 @@ class RewalkTest {
         // (y3)'s shape with the hit on the intermediate on the ANCHOR path rather than on its anchor.
         val r = Retired()
         val evaluated = Run.of(r.fixture(), snapshot = onecrl(r.h.intermediate)).evaluate()
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluated.verdict).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluated.verdict).rejectingRule)
         assertEquals(TerminalKind.ANCHOR, evaluated.detail().terminalKind)
         assertEquals(2, evaluated.detail().pathsFound)
     }
@@ -243,7 +243,7 @@ class RewalkTest {
         val r = Retired()
         val evaluated = Run.of(r.fixture(), snapshot = onecrl(r.h.root)).evaluate()
         val v = evaluated.verdict
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(hashes(r.h.leaf, r.h.intermediate, r.h.root), evaluated.detail().reportedPathSha256s)
         assertEquals(TerminalKind.ANCHOR, evaluated.detail().terminalKind)
         assertEquals(2, evaluated.detail().pathsFound, "the re-walk yields the PRELOAD path")
@@ -260,8 +260,12 @@ class RewalkTest {
         val v = evaluated.verdict
         assertEquals(listOf(r.h.intermediate.keyHash, r.iB.keyHash), keys(v))
         assertEquals(keys(v), engine.queries.map { ByteString.of(*it.issuerSpkiHash) }, "step 7 queries each")
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule, "a PRELOAD path's key is queried for L3")
-        assertEquals(setOf(Rule.REVOKED, Rule.ONECRL), v.rules)
+        assertEquals(
+            Rule.REVOKED,
+            assertIs<Verdict.Rejected>(v).rejectingRule,
+            "a PRELOAD path's key is queried for L3",
+        )
+        assertEquals(setOf(Rule.REVOKED, Rule.ONECRL), v.firedRules)
     }
 
     /** (pl9)'s world: I's certificates I_n each under its own preload certificate P_n, under roots nowhere. */
@@ -296,7 +300,7 @@ class RewalkTest {
         val evaluated = Run.of(w.fixture(), snapshot = onecrl(w.i[0])).evaluate()
         val v = evaluated.verdict
         assertIs<Verdict.Accepted>(v)
-        assertEquals(emptySet(), v.rules)
+        assertEquals(emptySet(), v.firedRules)
         val detail = evaluated.detail()
         assertEquals(hashes(w.h.leaf, w.i[1], w.p[1]), detail.reportedPathSha256s)
         assertEquals(TerminalKind.PRELOAD, detail.terminalKind)
@@ -312,7 +316,7 @@ class RewalkTest {
         assertEquals(3, later.detail().pathsFound)
         // Every PRELOAD path listed: ONECRL fires over the first.
         val all = Run.of(three.fixture(), snapshot = onecrl(*three.i.toTypedArray())).evaluate()
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(all.verdict).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(all.verdict).rejectingRule)
         assertEquals(hashes(three.h.leaf, three.i[0], three.p[0]), all.detail().reportedPathSha256s)
         assertEquals(3, all.detail().pathsFound)
         // Only I_1 listed among three: the re-walk stops at I_2's path and never completes I_3's.
@@ -387,7 +391,7 @@ class RewalkTest {
                 preload = listOf(w.p[0].der, q.der),
             )
         val evaluated = Run.of(f, snapshot = onecrl(q)).evaluate()
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluated.verdict).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluated.verdict).rejectingRule)
         assertEquals(hashes(w.h.leaf, w.i[0], w.p[0], q), evaluated.detail().reportedPathSha256s)
         assertEquals(1, evaluated.detail().pathsFound)
         assertEquals(RewalkEnd.COMPLETE, evaluated.detail().rewalkEnd)
@@ -432,8 +436,8 @@ class RewalkTest {
             val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
             val evaluated = Run.of(f, policy, snapshot, engine).evaluate()
             val v = evaluated.verdict
-            assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
-            assertEquals(setOf(Rule.DENYLIST, Rule.PARSE_FAILED), v.rules)
+            assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rejectingRule)
+            assertEquals(setOf(Rule.DENYLIST, Rule.PARSE_FAILED), v.firedRules)
             assertEquals(PathStatus.PARSE_FAILED, v.path.status)
             assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
             assertEquals(KeyabilityClause.EXTENSION, evaluated.detail().keyabilityClause)
@@ -454,7 +458,7 @@ class RewalkTest {
         assertIs<Verdict.Accepted>(allowed)
         assertEquals(listOf(Rule.ONECRL), allowed.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
         val strict = Run.of(f, exempt(RevoktPolicy.STRICT), listed).evaluate().verdict
-        assertEquals(Rule.PARSE_FAILED, assertIs<Verdict.Rejected>(strict).rule)
+        assertEquals(Rule.PARSE_FAILED, assertIs<Verdict.Rejected>(strict).rejectingRule)
     }
 
     @Test
@@ -481,7 +485,7 @@ class RewalkTest {
                 ).evaluate()
         val v = evaluated.verdict
         assertIs<Verdict.Accepted>(v, "DEFAULT allows PARSE_FAILED on the clean path")
-        assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
+        assertEquals(setOf(Rule.PARSE_FAILED), v.firedRules)
         assertEquals(b.bytesHash, ByteString.of(*assertNotNull(v.path.anchorSha256)))
         assertEquals(2, evaluated.detail().pathsFound)
         assertEquals(emptyList(), keys(v), "never queried")
@@ -496,8 +500,8 @@ class RewalkTest {
         val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
         val rig = EvaluatorRig(f, generation = layers(Dataset.DENYLIST to listing(h.intermediate)), engine = engine)
         val v = rig.evaluate(EvaluationRequest.Builder().verifiedPath(h.path.map { it.der }).build())
-        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.DENYLIST, Rule.PARSE_FAILED), v.rules)
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.PARSE_FAILED), v.firedRules)
         assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
         assertEquals(ChainSource.PLATFORM, v.path.source)
         assertEquals(h.root.bytesHash, ByteString.of(*assertNotNull(v.path.anchorSha256)))
@@ -514,10 +518,10 @@ class RewalkTest {
         val snapshot = layers(Dataset.DENYLIST to listing())
         val evaluated = Run.of(f, snapshot = snapshot).evaluate()
         assertIs<Verdict.Accepted>(evaluated.verdict)
-        assertEquals(setOf(Rule.PARSE_FAILED), evaluated.verdict.rules)
+        assertEquals(setOf(Rule.PARSE_FAILED), evaluated.verdict.firedRules)
         assertEquals(1, evaluated.detail().pathsFound)
         val strict = Run.of(f, RevoktPolicy.STRICT, snapshot).evaluate().verdict
-        assertEquals(Rule.PARSE_FAILED, assertIs<Verdict.Rejected>(strict).rule)
+        assertEquals(Rule.PARSE_FAILED, assertIs<Verdict.Rejected>(strict).rejectingRule)
         // No candidate for its issuer: PARSE_FAILED, never NO_ISSUER, the walker's reason kept.
         val alone = h.fixture("pu2", "alone", listOf(h.leaf), ExpectedWalk.notFound(NoIssuerReason.NO_CANDIDATE))
         val lone = Run.of(alone, snapshot = snapshot).evaluate()
@@ -530,7 +534,7 @@ class RewalkTest {
                 .filterIsInstance<Finding.FallbackNotUsed>()
                 .size,
         )
-        assertTrue(Rule.NO_ISSUER !in lone.verdict.rules)
+        assertTrue(Rule.NO_ISSUER !in lone.verdict.firedRules)
     }
 
     @Test
@@ -562,7 +566,7 @@ class RewalkTest {
             }
         val g = h.fixture("pu3", "not DER", listOf(notDer, h.intermediate), ExpectedWalk.found(h.path))
         val v = Run.of(g, snapshot = layers(Dataset.DENYLIST to listing(h.intermediate))).evaluate()
-        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v.verdict).rule)
+        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v.verdict).rejectingRule)
         assertEquals(emptyList(), hits(v.verdict))
         assertEquals(0, v.detail().walkStats.candidatesExplored)
     }

@@ -39,10 +39,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * `POLICY` (spec §4.1 "On a path", §4 "Path aggregation"): which certificates a condition distrusts on which path,
+ * `DISTRUST_CONDITION` (spec §4.1 "On a path", §4 "Path aggregation"): which certificates a condition distrusts on which path,
  * which path it leaves reported, and that a server cannot choose its way past it.
  */
-class PolicyPathTest {
+class ConditionPathTest {
     private val cw = ConditionWorld()
     private val presets = listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)
 
@@ -51,13 +51,13 @@ class PolicyPathTest {
         at: String = "",
     ): Verdict.Rejected {
         val v = assertIs<Verdict.Rejected>(verdict, at)
-        assertEquals(rules.toSet(), v.rules, at)
-        assertEquals(rules.first(), v.rule, at)
+        assertEquals(rules.toSet(), v.firedRules, at)
+        assertEquals(rules.first(), v.rejectingRule, at)
         return v
     }
 
     private fun Evaluated.accepted(vararg path: FixtureCert): Verdict {
-        assertEquals(emptySet(), assertIs<Verdict.Accepted>(verdict).rules)
+        assertEquals(emptySet(), assertIs<Verdict.Accepted>(verdict).firedRules)
         assertEquals(hashes(*path), detail().reportedPathSha256s)
         return verdict
     }
@@ -95,9 +95,9 @@ class PolicyPathTest {
                     val added = if (row.added) listOf(root) else emptyList()
                     val e = cw.run(listOf(leaf, i), listOf(root), policy, added).evaluate()
                     if (hit.isEmpty()) {
-                        assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict, at).rules, at)
+                        assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict, at).firedRules, at)
                     } else {
-                        e.rejectedBy(Rule.POLICY, at = at)
+                        e.rejectedBy(Rule.DISTRUST_CONDITION, at = at)
                     }
                     assertEquals(hit.map { distrusted(path[it], it > 0) }, distrusted(e.verdict), at)
                 }
@@ -114,10 +114,10 @@ class PolicyPathTest {
             RevoktPolicy.DEFAULT
                 .distrusting(P256_ISSUERS)
                 .newBuilder()
-                .rule(Rule.POLICY, Outcome.ALLOW)
+                .rule(Rule.DISTRUST_CONDITION, Outcome.ALLOW)
                 .build()
         val v = cw.run(listOf(leaf, i), listOf(root), allowing).evaluate().verdict
-        assertEquals(setOf(Rule.POLICY), assertIs<Verdict.Accepted>(v).rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION), assertIs<Verdict.Accepted>(v).firedRules)
         assertEquals(listOf(distrusted(root, true)), distrusted(v))
         for (preset in presets) {
             assertNull(preset.distrustCondition)
@@ -141,7 +141,7 @@ class PolicyPathTest {
         val b2 = cw.root("B2", cw.p256())
         val i2 = cw.cross(i, b2)
         val both = cw.run(listOf(leaf, i, i2), listOf(a, b2), policy).evaluate()
-        both.rejectedBy(Rule.POLICY)
+        both.rejectedBy(Rule.DISTRUST_CONDITION)
         assertEquals(hashes(leaf, i, a), both.detail().reportedPathSha256s)
         assertEquals(
             listOf(distrusted(a, true), distrusted(b2, isIssuer = true, onReportedPath = false)),
@@ -177,7 +177,7 @@ class PolicyPathTest {
             AnchorOrigins.NONE,
             cw.origins(anchors, listOf(own), complete = false),
         )) {
-            evaluated(origins).rejectedBy(Rule.POLICY, at = "$origins")
+            evaluated(origins).rejectedBy(Rule.DISTRUST_CONDITION, at = "$origins")
         }
     }
 
@@ -192,13 +192,13 @@ class PolicyPathTest {
         for (condition in listOf(P256_ANYWHERE, P256_LEAF)) {
             val e =
                 cw.run(presented, listOf(a, own), RevoktPolicy.DEFAULT.distrusting(condition), listOf(own)).evaluate()
-            e.rejectedBy(Rule.POLICY)
+            e.rejectedBy(Rule.DISTRUST_CONDITION)
             assertNull(e.detail().rewalkEnd, "$condition")
         }
         val policy = RevoktPolicy.DEFAULT.distrusting(P256_LEAF_SYSTEM)
         val v = cw.run(presented, listOf(a, own), policy, listOf(own)).evaluate().accepted(leaf, iOwn, own)
         assertEquals(listOf(distrusted(leaf, isIssuer = false, onReportedPath = false)), distrusted(v))
-        cw.run(presented, listOf(a, own), policy).evaluate().rejectedBy(Rule.POLICY)
+        cw.run(presented, listOf(a, own), policy).evaluate().rejectedBy(Rule.DISTRUST_CONDITION)
     }
 
     @Test
@@ -216,12 +216,12 @@ class PolicyPathTest {
         fun hits(e: Evaluated) = distrusted(e.verdict).map { it.certSha256.toByteString() }
         // The intermediate's key is in both its certificates; a root's is on one path alone.
         val issuer = evaluated(i)
-        issuer.rejectedBy(Rule.POLICY)
+        issuer.rejectedBy(Rule.DISTRUST_CONDITION)
         assertEquals(listOf(i.bytesHash, iB.bytesHash), hits(issuer))
         val end = evaluated(leaf)
-        end.rejectedBy(Rule.POLICY)
+        end.rejectedBy(Rule.DISTRUST_CONDITION)
         assertNull(end.detail().rewalkEnd, "the leaf is on every path")
-        evaluated(a, b).rejectedBy(Rule.POLICY)
+        evaluated(a, b).rejectedBy(Rule.DISTRUST_CONDITION)
         val lifted = evaluated(a)
         lifted.accepted(leaf, iB, b)
         assertEquals(listOf(a.bytesHash), hits(lifted))
@@ -235,7 +235,7 @@ class PolicyPathTest {
         fun evaluated(condition: DistrustCondition) =
             cw.run(listOf(self), listOf(self), RevoktPolicy.DEFAULT.distrusting(condition)).evaluate()
         evaluated(P256_ISSUERS).accepted(self)
-        val v = evaluated(P256_LEAF).rejectedBy(Rule.POLICY)
+        val v = evaluated(P256_LEAF).rejectedBy(Rule.DISTRUST_CONDITION)
         assertEquals(listOf(distrusted(self, isIssuer = false)), distrusted(v))
     }
 
@@ -252,7 +252,7 @@ class PolicyPathTest {
         val policy = RevoktPolicy.DEFAULT.distrusting(P256_ISSUERS)
         for (presented in listOf(listOf(leaf, old, iP, p), listOf(leaf, iP, p, old))) {
             val e = cw.run(presented, listOf(a, b), policy).evaluate()
-            e.rejectedBy(Rule.POLICY)
+            e.rejectedBy(Rule.DISTRUST_CONDITION)
             assertEquals(hashes(leaf, iP, p, a), e.detail().reportedPathSha256s, "the path in date")
         }
         // Without the condition the same chain passes, by the path in date.
@@ -274,7 +274,7 @@ class PolicyPathTest {
         val e =
             Run(f.presented, policy, layers(), origins = cw.origins(listOf(a, b))) { WalkerHarness.decide(f, null) }
                 .evaluate()
-        e.rejectedBy(Rule.POLICY)
+        e.rejectedBy(Rule.DISTRUST_CONDITION)
         assertEquals(RewalkEnd.BUDGET, e.detail().rewalkEnd)
         assertEquals(PathStatus.FOUND, e.verdict.path.status)
         assertTrue(decoys.size > RevoktLimits.MAX_EXPLORED)
@@ -290,7 +290,7 @@ class PolicyPathTest {
         cw.run(listOf(leaf, spare, i), listOf(a), policy).evaluate().accepted(leaf, i, a)
         val p = cw.ca("P", a, cw.p256())
         val under = cw.leaf(p)
-        cw.run(listOf(under, i, p, spare), listOf(a), policy).evaluate().rejectedBy(Rule.POLICY)
+        cw.run(listOf(under, i, p, spare), listOf(a), policy).evaluate().rejectedBy(Rule.DISTRUST_CONDITION)
     }
 
     @Test
@@ -303,16 +303,16 @@ class PolicyPathTest {
         val policy = RevoktPolicy.DEFAULT.distrusting(P256_ISSUERS)
         // A's path is distrusted and B's is listed: A's stands, and OneCRL's hit elsewhere fires nothing.
         val split = cw.run(listOf(leaf, i, iB), listOf(a, b), policy, snapshot = listed(iB)).evaluate()
-        split.rejectedBy(Rule.POLICY)
+        split.rejectedBy(Rule.DISTRUST_CONDITION)
         assertEquals(listOf(hit(Rule.ONECRL, iB, false)), hits(split.verdict))
         // Both on one path: both fire, OneCRL first.
         cw
             .run(listOf(leaf, i), listOf(a, b), policy, snapshot = listed(i))
             .evaluate()
-            .rejectedBy(Rule.ONECRL, Rule.POLICY)
+            .rejectedBy(Rule.ONECRL, Rule.DISTRUST_CONDITION)
         // A listed leaf is on every path, so nothing is searched.
         val leafListed = cw.run(listOf(leaf, i, iB), listOf(a, b), policy, snapshot = listed(leaf)).evaluate()
-        leafListed.rejectedBy(Rule.ONECRL, Rule.POLICY)
+        leafListed.rejectedBy(Rule.ONECRL, Rule.DISTRUST_CONDITION)
         assertNull(leafListed.detail().rewalkEnd)
     }
 
@@ -334,7 +334,7 @@ class PolicyPathTest {
     }
 
     @Test
-    fun `an exemption by anchor lifts POLICY on a path in date and sees no anchor on one that is not`() {
+    fun `an exemption by anchor lifts DISTRUST_CONDITION on a path in date and sees no anchor on one that is not`() {
         val a = cw.root("A", cw.p256())
         val i = cw.ca("I", a)
         val leaf = cw.leaf(i)
@@ -344,22 +344,30 @@ class PolicyPathTest {
             RevoktPolicy.DEFAULT
                 .distrusting(P256_ISSUERS)
                 .newBuilder()
-                .exempt(Rule.POLICY) { c -> anchored.isExempt(c).also { seen += c.path.anchorSha256 != null } }
+                .exempt(
+                    Rule.DISTRUST_CONDITION,
+                ) { c -> anchored.isExempt(c).also { seen += c.path.anchorSha256 != null } }
                 .build()
         val v = cw.run(listOf(leaf, i), listOf(a), policy).evaluate().verdict
-        assertEquals(setOf(Rule.POLICY), assertIs<Verdict.Accepted>(v).rules)
-        assertEquals(listOf(Rule.POLICY), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
+        assertEquals(setOf(Rule.DISTRUST_CONDITION), assertIs<Verdict.Accepted>(v).firedRules)
+        assertEquals(listOf(Rule.DISTRUST_CONDITION), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
         val old = cw.expired { cw.cross(i, a) }
         // Its own unchecked rule fires beside it; allowed here, so the exemption alone decides.
-        val lenient = policy.newBuilder().rule(Rule.POLICY_UNCHECKED, Outcome.ALLOW).build()
-        cw.run(listOf(leaf, old), listOf(a), lenient).evaluate().rejectedBy(Rule.POLICY, Rule.POLICY_UNCHECKED)
+        val lenient = policy.newBuilder().rule(Rule.DISTRUST_CONDITION_UNCHECKED, Outcome.ALLOW).build()
+        cw
+            .run(
+                listOf(leaf, old),
+                listOf(a),
+                lenient,
+            ).evaluate()
+            .rejectedBy(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED)
         assertEquals(listOf(true, false), seen)
         // exemptAnchors covers no evidence rule.
         val anchors = RevoktPolicy.STRICT.newBuilder().exemptAnchors(listOf(a.bytesHash.toByteArray()))
         cw
             .run(listOf(leaf, i), listOf(a), anchors.distrustWhen(P256_ISSUERS).build())
             .evaluate()
-            .rejectedBy(Rule.POLICY)
+            .rejectedBy(Rule.DISTRUST_CONDITION)
     }
 
     @Test
@@ -408,7 +416,7 @@ class PolicyPathTest {
         val hit = distrusted(a, isIssuer = true, key = null, restedOnUnknown = true)
         for (condition in listOf(P256_ISSUERS, P256_ANYWHERE)) {
             val alone = evaluated(condition, under)
-            alone.rejectedBy(Rule.POLICY)
+            alone.rejectedBy(Rule.DISTRUST_CONDITION)
             assertEquals(listOf(hit), distrusted(alone.verdict), "the finding names the certificate")
             val lifted = evaluated(condition, under, i)
             lifted.accepted(leaf, i, b)

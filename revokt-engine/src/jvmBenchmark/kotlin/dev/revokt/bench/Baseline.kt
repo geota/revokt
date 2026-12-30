@@ -73,7 +73,13 @@ internal fun countVerifications(): Map<Triple<String, String, String>, Counted> 
                             ?.reportedPathSha256s
                             ?.size
                             ?.minus(1)
-                    return Counted(v, depth, verdict.path.status, verdict.crlite?.result?.name, verdict.rule == null)
+                    return Counted(
+                        v,
+                        depth,
+                        verdict.path.status,
+                        verdict.crlite?.result?.name,
+                        verdict.rejectingRule == null,
+                    )
                 }
                 val first = counted { world.freshEvaluator().evaluate(request) }
                 val firstDepth = checkNotNull(first.depth) { "$host: the first contact walked no path" }

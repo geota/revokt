@@ -26,16 +26,16 @@ public class RevoktStatus private constructor(
     /** Verdicts applied. */
     public val evaluations: Long = builder.evaluations
 
-    /** `Rejected` verdicts by `Verdict.rule`, under `ENFORCE` only. */
+    /** `Rejected` verdicts by `Verdict.rejectingRule`, under `ENFORCE` only. */
     public val rejects: Map<Rule, Long> = filled(builder.rejects, Rule.entries)
 
-    /** `Rejected` verdicts by `Verdict.rule`, under `OBSERVE` only: what `ENFORCE` would have rejected. */
+    /** `Rejected` verdicts by `Verdict.rejectingRule`, under `OBSERVE` only: what `ENFORCE` would have rejected. */
     public val wouldRejects: Map<Rule, Long> = filled(builder.wouldRejects, Rule.entries)
 
     /** The shadow policy's `Rejected` verdicts by rule, under `ENFORCE` and `OBSERVE`. */
     public val shadowWouldRejects: Map<Rule, Long> = filled(builder.shadowWouldRejects, Rule.entries)
 
-    /** Each rule in `Verdict.rules`, whatever its outcome, exempted ones included. */
+    /** Each rule in `Verdict.firedRules`, whatever its outcome, exempted ones included. */
     public val fired: Map<Rule, Long> = filled(builder.fired, Rule.entries)
 
     /** Each `Finding.Exempted` rule. */

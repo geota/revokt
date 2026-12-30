@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.LongAdder
  *
  * - [apply] counts one verdict, once per trust-manager handshake that reached flow step 3, after step 3a and never
  *   inside an evaluation: `Evaluator.evaluate` counts nothing (B32). `rejects` advances under `ENFORCE` only and
- *   `wouldRejects` under `OBSERVE` only, both on `Verdict.rule`; `shadowWouldRejects` under both, on the shadow
+ *   `wouldRejects` under `OBSERVE` only, both on `Verdict.rejectingRule`; `shadowWouldRejects` under both, on the shadow
  *   verdict's rule, and nothing else from the shadow verdict.
  * - [unevaluated] counts a handshake that returned after flow step 1 without reaching step 2; monotonic since
  *   `build()`, and the one group [freeze] leaves live.
@@ -77,7 +77,7 @@ public class StatusCounters internal constructor() {
     ) {
         val verdict = evaluation.verdict
         evaluations.increment()
-        verdict.rule?.let {
+        verdict.rejectingRule?.let {
             when (enforcement) {
                 Enforcement.ENFORCE -> rejects.incrementAndGet(it.ordinal)
 
@@ -89,16 +89,16 @@ public class StatusCounters internal constructor() {
         }
         // The shadow counts its rejects under ENFORCE and OBSERVE alike, and touches no other counter.
         if (enforcement != Enforcement.OFF) {
-            evaluation.shadowVerdict?.rule?.let { shadowWouldRejects.incrementAndGet(it.ordinal) }
+            evaluation.shadowVerdict?.rejectingRule?.let { shadowWouldRejects.incrementAndGet(it.ordinal) }
         }
-        verdict.rules.forEach { fired.incrementAndGet(it.ordinal) }
+        verdict.firedRules.forEach { fired.incrementAndGet(it.ordinal) }
         findings(verdict)
         dataStates(verdict)
         // noIssuer and parseFailed, by the reported reason: a path of that status always fires its rule, so each sums
         // to its fired count. One array over every PathReason; RevoktStatus keeps each map to its status's reasons.
         verdict.path.reason?.let { reasons.incrementAndGet(it.ordinal) }
         // Step 8's exit (B177) replaces an unkeyable leaf's status and keeps its rule, so its reason is counted here.
-        if (Rule.PARSE_FAILED in verdict.rules && verdict.path.status != PathStatus.PARSE_FAILED) {
+        if (Rule.PARSE_FAILED in verdict.firedRules && verdict.path.status != PathStatus.PARSE_FAILED) {
             reasons.incrementAndGet(PathReason.PRODUCER_UNKEYABLE.ordinal)
         }
         chainSources.incrementAndGet(verdict.path.source.ordinal)
@@ -125,7 +125,7 @@ public class StatusCounters internal constructor() {
      */
     private fun dataStates(verdict: Verdict) {
         for ((dataset, state) in verdict.dataStates) {
-            if (Rule.NO_DATA in state.rules) noData.incrementAndGet(dataset.ordinal)
+            if (Rule.NO_DATA in state.firedRules) noData.incrementAndGet(dataset.ordinal)
             if (state.stale) stale.incrementAndGet(dataset.ordinal)
             if (state.pending) pendingEvaluations.incrementAndGet(dataset.ordinal)
         }

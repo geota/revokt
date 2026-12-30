@@ -29,7 +29,7 @@ class ExemptionTest {
         Finding.DataState
             .Builder()
             .dataset(Dataset.CRLITE)
-            .rules(rules)
+            .firedRules(rules)
             .build()
 
     private val chain =

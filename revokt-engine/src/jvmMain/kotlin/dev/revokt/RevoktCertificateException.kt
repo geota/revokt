@@ -24,9 +24,9 @@ public class RevoktCertificateException(
 }
 
 private fun message(verdict: Verdict.Rejected): String =
-    "revokt rejected the chain: ${verdict.rule} (path ${verdict.path.status}" +
+    "revokt rejected the chain: ${verdict.rejectingRule} (path ${verdict.path.status}" +
         (verdict.path.reason?.let { "($it)" } ?: "") + ")"
 
 /** The cause: no certificate path, so index -1, as `CertPathValidatorException`'s constructor requires then. */
 private fun cause(verdict: Verdict.Rejected): CertPathValidatorException =
-    CertPathValidatorException(message(verdict), null, null, -1, verdict.rule.basicReason())
+    CertPathValidatorException(message(verdict), null, null, -1, verdict.rejectingRule.basicReason())

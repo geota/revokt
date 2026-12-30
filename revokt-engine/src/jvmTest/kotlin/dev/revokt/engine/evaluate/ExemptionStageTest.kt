@@ -121,7 +121,7 @@ class ExemptionStageTest {
                     { now -> Run.decideFixture(honest, null, now) },
                     SctFixtures.Scripted(),
                 ).verdict
-            assertEquals(Rule.valueOf(result.name), assertIs<Verdict.Rejected>(v).rule, "$result")
+            assertEquals(Rule.valueOf(result.name), assertIs<Verdict.Rejected>(v).rejectingRule, "$result")
         }
         assertEquals(emptyList(), recording.seen)
     }
@@ -129,7 +129,7 @@ class ExemptionStageTest {
     @Test
     fun `no chain is built when no exemption will run`() {
         val noExemption = Run.of(honest, RevoktPolicy.STRICT, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
-        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(noExemption.evaluate().verdict).rule)
+        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(noExemption.evaluate().verdict).rejectingRule)
         assertEquals(0, noExemption.chainsBuilt)
         val onAllow =
             RevoktPolicy.STRICT
@@ -195,7 +195,7 @@ class ExemptionStageTest {
         assertTrue(chain.parsed(1))
         assertFalse(chain.parsed(2), "the parser rejected it")
         assertContentEquals(h.intermediate.keyHash.toByteArray(), chain.spkiSha256(1))
-        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(v).rejectingRule)
     }
 
     @Test
@@ -216,7 +216,7 @@ class ExemptionStageTest {
         assertFalse(chain.parsed(0))
         assertFalse(chain.parsed(1), "the evaluation stopped at the leaf")
         assertIs<Verdict.Accepted>(v)
-        assertEquals(setOf(Rule.NO_DATA, Rule.PARSE_FAILED), v.rules)
+        assertEquals(setOf(Rule.NO_DATA, Rule.PARSE_FAILED), v.firedRules)
     }
 
     @Test
@@ -228,8 +228,8 @@ class ExemptionStageTest {
                     .exempt(Rule.NO_DATA) { throw t }
                     .build()
             val v = Run.of(honest, policy, snapshot(noGeneration())).evaluate().verdict
-            assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rule, "$t")
-            assertEquals(setOf(Rule.NO_DATA, Rule.ENGINE_ERROR), v.rules, "$t")
+            assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rejectingRule, "$t")
+            assertEquals(setOf(Rule.NO_DATA, Rule.ENGINE_ERROR), v.firedRules, "$t")
             val error = engineErrors(v).single()
             assertEquals(EngineErrorProducer.EXEMPTION, error.producer)
             assertEquals("the exemption for NO_DATA threw $t", error.message)
@@ -247,8 +247,12 @@ class ExemptionStageTest {
             Run(listOf(h.leaf.der), strict, engine = engine) {
                 decision(dev.revokt.PathStatus.FOUND, key(1), key(2))
             }.evaluate().verdict
-        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.NOT_ENROLLED, Rule.NO_SCTS), v.rules)
-        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(v).rule, "ENGINE_ERROR rejects under STRICT")
+        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.NOT_ENROLLED, Rule.NO_SCTS), v.firedRules)
+        assertEquals(
+            Rule.ENGINE_ERROR,
+            assertIs<Verdict.Rejected>(v).rejectingRule,
+            "ENGINE_ERROR rejects under STRICT",
+        )
         assertEquals(listOf(Rule.NOT_ENROLLED), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
     }
 
@@ -276,7 +280,7 @@ class ExemptionStageTest {
             val v = Run.of(honest, policy, snapshot(noGeneration())).evaluate().verdict
             assertEquals(exempt, v is Verdict.Accepted, case)
             assertEquals(errors, engineErrors(v).count { it.producer == EngineErrorProducer.EXEMPTION }, case)
-            assertEquals(errors == 1, Rule.ENGINE_ERROR in v.rules, case)
+            assertEquals(errors == 1, Rule.ENGINE_ERROR in v.firedRules, case)
         }
     }
 
@@ -289,7 +293,7 @@ class ExemptionStageTest {
                 .build()
         val outage = Run.of(honest, policy, snapshot(noGeneration())).evaluate().verdict
         assertIs<Verdict.Accepted>(outage)
-        assertEquals(setOf(Rule.NO_DATA), outage.rules)
+        assertEquals(setOf(Rule.NO_DATA), outage.firedRules)
         assertEquals(listOf(Rule.NO_DATA), outage.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
         val old =
             Run.of(
@@ -300,7 +304,7 @@ class ExemptionStageTest {
             )
         val m = old.evaluate().verdict
         assertIs<Verdict.Accepted>(m)
-        assertEquals(setOf(Rule.NOT_ENROLLED, Rule.STALE), m.rules)
+        assertEquals(setOf(Rule.NOT_ENROLLED, Rule.STALE), m.firedRules)
         val otherRoot = h.w.root("R2", "Other root")
         val otherIssuer = h.w.cert("I2", h.w.name("Other intermediate"), otherRoot.subject, signer = otherRoot.key)
         val otherLeaf =
@@ -319,7 +323,7 @@ class ExemptionStageTest {
                 snapshot = listOf(h.root, otherRoot),
             )
         val r = Run.of(stranger, policy, snapshot(noGeneration())).evaluate().verdict
-        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(r).rule, "another anchor is not exempt")
+        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(r).rejectingRule, "another anchor is not exempt")
         assertEquals(dev.revokt.PathStatus.FOUND, r.path.status)
         assertEquals(setOf(Dataset.CRLITE), r.dataStates.keys)
     }

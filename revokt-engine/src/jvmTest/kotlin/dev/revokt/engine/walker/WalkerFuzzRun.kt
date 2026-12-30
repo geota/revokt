@@ -208,7 +208,7 @@ internal class WalkerFuzzRun(
             p3 = p3(walk, evaluated)
         }
         val detail = evaluated.decision.detail
-        return Outcome(detail.rewalkEnd, detail.pathsFound, Rule.ONECRL in evaluated.verdict.rules, p3)
+        return Outcome(detail.rewalkEnd, detail.pathsFound, Rule.ONECRL in evaluated.verdict.firedRules, p3)
     }
 
     /** The decision's status for this input, for the committed inputs' own assertions (`WalkerFuzzCorpusTest`). */
@@ -395,7 +395,7 @@ internal class WalkerFuzzRun(
                 "a leaf that is not strict DER decided $status, ${decision.detail.walkStats}"
             }
             ensure(d.fallbackCalls == 0) { "P5: the fallback ran for a leaf that is not strict DER" }
-            ensure(Rule.ENGINE_ERROR !in d.verdict.rules) { "P7: ENGINE_ERROR in ${d.verdict}" }
+            ensure(Rule.ENGINE_ERROR !in d.verdict.firedRules) { "P7: ENGINE_ERROR in ${d.verdict}" }
             return
         }
         ensure(decision.detail.walkStats == walk.stats) { "decide's walk differs: ${decision.detail.walkStats}" }
@@ -430,7 +430,7 @@ internal class WalkerFuzzRun(
         val expected = if (pathless && world.presented.size <= RevoktLimits.FALLBACK_MAX_PRESENTED) 1 else 0
         ensure(d.fallbackCalls == expected) { "P5: the fallback ran ${d.fallbackCalls} times, expected $expected" }
         // P7: no ENGINE_ERROR, which DEFAULT would allow.
-        ensure(Rule.ENGINE_ERROR !in d.verdict.rules) { "P7: ENGINE_ERROR in ${d.verdict}" }
+        ensure(Rule.ENGINE_ERROR !in d.verdict.firedRules) { "P7: ENGINE_ERROR in ${d.verdict}" }
         ensure(d.verdict.findings.none { it is Finding.EngineError }) { "P7: an EngineError finding: ${d.verdict}" }
     }
 
@@ -481,7 +481,7 @@ internal class WalkerFuzzRun(
         if (stepEight) {
             val clean = reference.walkCleanAnyDerByName(world.presented)
             ensure(listedIds.isNotEmpty() && clean.isEmpty()) { "P9: step 8's NOT_DER beside clean keys $clean" }
-        } else if (listedIds.isNotEmpty() && Rule.ONECRL !in d.verdict.rules) {
+        } else if (listedIds.isNotEmpty() && Rule.ONECRL !in d.verdict.firedRules) {
             ensure(reference.walkCleanAnyDer(world.presented).isNotEmpty()) {
                 "P9: a PRELOAD walk decided ${d.verdict} with no clean path of any DER"
             }
@@ -682,7 +682,7 @@ internal class WalkerFuzzRun(
         val detail = decision.detail
         if (walk is Walk.Budget || decision.path.status == PathStatus.PATH_BUDGET_EXCEEDED) return
         val reported = detail.reportedPathSha256s
-        val onecrl = Rule.ONECRL in d.verdict.rules
+        val onecrl = Rule.ONECRL in d.verdict.firedRules
         if (isListed(world.presented[0]) && reported.isNotEmpty()) {
             ensure(onecrl && detail.rewalkEnd == null) { "P9: a listed leaf decided ${d.verdict}, ${detail.rewalkEnd}" }
         }
@@ -817,10 +817,10 @@ internal class WalkerFuzzRun(
         val v = d.verdict
         if (listedIds.isEmpty()) {
             ensure((v is Verdict.Rejected) == input.revoked) { "P8: verdict $v" }
-            if (v is Verdict.Rejected) ensure(v.rule == Rule.REVOKED) { "P8: ${v.rule}" }
+            if (v is Verdict.Rejected) ensure(v.rejectingRule == Rule.REVOKED) { "P8: ${v.rejectingRule}" }
         } else {
-            ensure((Rule.REVOKED in v.rules) == input.revoked) { "P8: REVOKED against the CRLite stub: $v" }
-            val onecrl = Rule.ONECRL in v.rules
+            ensure((Rule.REVOKED in v.firedRules) == input.revoked) { "P8: REVOKED against the CRLite stub: $v" }
+            val onecrl = Rule.ONECRL in v.firedRules
             val spent = d.decision.detail.rewalkEnd == RewalkEnd.BUDGET
             val expected = reference.walkClean(world.presented).isEmpty()
             ensure(
@@ -833,8 +833,8 @@ internal class WalkerFuzzRun(
             ensure((v is Verdict.Rejected) == rejecting.isNotEmpty()) { "P8: verdict $v, rejecting $rejecting" }
             if (v is Verdict.Rejected) {
                 ensure(
-                    v.rule == rejecting.first(),
-                ) { "P8: rule ${v.rule}, want ${rejecting.first()}" }
+                    v.rejectingRule == rejecting.first(),
+                ) { "P8: rule ${v.rejectingRule}, want ${rejecting.first()}" }
             }
         }
     }
@@ -884,7 +884,7 @@ internal class WalkerFuzzRun(
     /** P8's strict-DER clause: `NOT_DER`, rejected under `DEFAULT` whatever the honest key's CRLite answer. */
     private fun rejectedNotDer(d: Decided) {
         ensure(d.decision.path.status == PathStatus.NOT_DER) { "P8: not strict DER, decided ${d.decision.path.status}" }
-        ensure(d.verdict is Verdict.Rejected && d.verdict.rule == Rule.NOT_DER) { "P8: verdict ${d.verdict}" }
+        ensure(d.verdict is Verdict.Rejected && d.verdict.rejectingRule == Rule.NOT_DER) { "P8: verdict ${d.verdict}" }
     }
 
     /** A2: `NO_ISSUER(reason)` within `FALLBACK_MAX_PRESENTED`, `PATH_BUDGET_EXCEEDED(FALLBACK_LIMIT)` above it. */
@@ -938,7 +938,9 @@ internal class WalkerFuzzRun(
 
     /** Over the certified bridge the verdict is the honest key's CRLite answer. */
     private fun bridgedVerdict(v: Verdict) =
-        ensure((v is Verdict.Rejected) == input.revoked && (v !is Verdict.Rejected || v.rule == Rule.REVOKED)) {
+        ensure(
+            (v is Verdict.Rejected) == input.revoked && (v !is Verdict.Rejected || v.rejectingRule == Rule.REVOKED),
+        ) {
             "P3: the certified bridge decided $v"
         }
 
@@ -972,7 +974,7 @@ internal class WalkerFuzzRun(
         certified.isNotEmpty() &&
             d.decision.path.status == PathStatus.NOT_DER &&
             d.verdict is Verdict.Rejected &&
-            d.verdict.rule == Rule.NOT_DER &&
+            d.verdict.rejectingRule == Rule.NOT_DER &&
             stepSixExit(PathStatus.NOT_DER, secondWalk()) { reference.walkAnyDer(world.presented).isNotEmpty() } &&
             honestRef.walkAnyDerByName(honest.presented).isEmpty()
 
@@ -985,7 +987,7 @@ internal class WalkerFuzzRun(
         val hv = h.verdict
         val mv = d.verdict
         if (hv is Verdict.Rejected) {
-            ensure(mv is Verdict.Rejected && mv.rule in P3_REJECTIONS) { "P3: honest $hv, mutated $mv" }
+            ensure(mv is Verdict.Rejected && mv.rejectingRule in P3_REJECTIONS) { "P3: honest $hv, mutated $mv" }
         }
         // From 0.4 a re-walk that spends a budget in either world is a limit too.
         val limit =
@@ -995,7 +997,7 @@ internal class WalkerFuzzRun(
                 h.decision.detail.rewalkEnd == RewalkEnd.BUDGET ||
                 d.decision.detail.rewalkEnd == RewalkEnd.BUDGET
         if (!limit && !rewrittenNotDer(mv)) {
-            ensure((mv is Verdict.Rejected) == (hv is Verdict.Rejected) && mv.rule == hv.rule) {
+            ensure((mv is Verdict.Rejected) == (hv is Verdict.Rejected) && mv.rejectingRule == hv.rejectingRule) {
                 "P3: honest $hv, mutated $mv with no limit hit"
             }
         }
@@ -1007,7 +1009,8 @@ internal class WalkerFuzzRun(
      * connection anyway, so P3's equality does not bind it.
      */
     private fun rewrittenNotDer(mv: Verdict): Boolean =
-        world.mutations.any { it is ReEncode && it.replace } && mv is Verdict.Rejected && mv.rule == Rule.NOT_DER
+        world.mutations.any { it is ReEncode && it.replace } && mv is Verdict.Rejected &&
+            mv.rejectingRule == Rule.NOT_DER
 }
 
 /** Whether [status] is the exit step 6 must take after a `PRELOAD` walk whose [second] walk ended so (B171). */

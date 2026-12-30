@@ -109,7 +109,7 @@ class FakeRevocationsTest {
         FakeRevokt.setRevoked(enforced, listOf(leaf.revoked))
         val failure = assertNotNull(server(leaf).handshake(enforced.trustManager(delegate)))
         val rejected = assertNotNull(revoktCause(failure)?.verdict)
-        assertEquals(Rule.REVOKED, rejected.rule)
+        assertEquals(Rule.REVOKED, rejected.rejectingRule)
         assertEquals(CrliteQueryResult.REVOKED, rejected.crlite?.result)
 
         val observed = started(Enforcement.OBSERVE)
@@ -117,7 +117,7 @@ class FakeRevocationsTest {
         FakeRevokt.setRevoked(observed, listOf(leaf.revoked))
         assertNull(server(leaf).handshake(observed.trustManager(delegate)))
         val verdict = assertIs<Verdict.Rejected>(events.all.single().verdict)
-        assertEquals(Rule.REVOKED, verdict.rule)
+        assertEquals(Rule.REVOKED, verdict.rejectingRule)
         assertEquals(CrliteQueryResult.REVOKED, verdict.crlite?.result)
     }
 
@@ -130,15 +130,15 @@ class FakeRevocationsTest {
         FakeRevokt.setRevoked(revokt, listOf(revoked.revoked, revokedWithScts.revoked))
 
         val plain = assertIs<Verdict.Accepted>(verdictOf(revokt, events, FakePki.leaf()))
-        assertEquals(setOf(Rule.NO_SCTS), plain.rules)
+        assertEquals(setOf(Rule.NO_SCTS), plain.firedRules)
         assertEquals(CrliteQueryResult.NO_SCTS, plain.crlite?.result)
 
         val withScts = assertIs<Verdict.Accepted>(verdictOf(revokt, events, FakePki.leaf(sct = true)))
-        assertEquals(emptySet(), withScts.rules)
+        assertEquals(emptySet(), withScts.firedRules)
         assertEquals(CrliteQueryResult.NOT_REVOKED, withScts.crlite?.result)
 
         val rejected = assertIs<Verdict.Rejected>(verdictOf(revokt, events, revokedWithScts))
-        assertEquals(Rule.REVOKED, rejected.rule)
+        assertEquals(Rule.REVOKED, rejected.rejectingRule)
         assertEquals(CrliteQueryResult.REVOKED, rejected.crlite?.result)
     }
 
@@ -240,7 +240,7 @@ class FakeRevocationsTest {
                 .newBuilder()
                 .requiredDatasets(emptySet())
                 .rule(Rule.STALE, Outcome.REJECT)
-                .rejectStaleAfter(Dataset.CRLITE, Duration.ofDays(3))
+                .fireStaleAfter(Dataset.CRLITE, Duration.ofDays(3))
                 .build()
         val revokt =
             started {
@@ -259,7 +259,7 @@ class FakeRevocationsTest {
         assertEquals(at, state.sourceTimestampMillis)
         clock.millis = at + Duration.ofDays(4).toMillis()
         val verdict = assertIs<Verdict.Rejected>(verdictOf(revokt, events, FakePki.leaf()))
-        assertEquals(Rule.STALE, verdict.rule)
+        assertEquals(Rule.STALE, verdict.rejectingRule)
     }
 
     @Test
@@ -355,7 +355,7 @@ class FakeRevocationsTest {
         FakeRevokt.setRevoked(revokt, listOf(leaf.revoked))
         val failure = assertNotNull(server(leaf).handshake(revokt.trustManager(delegate)))
         val rejected = assertNotNull(revoktCause(failure)?.verdict)
-        assertEquals(Rule.REVOKED, rejected.rule)
+        assertEquals(Rule.REVOKED, rejected.rejectingRule)
         assertEquals(CrliteQueryResult.REVOKED, rejected.crlite?.result)
         // Without the sign byte it is another serial, so the same leaf is not revoked.
         val other = started()

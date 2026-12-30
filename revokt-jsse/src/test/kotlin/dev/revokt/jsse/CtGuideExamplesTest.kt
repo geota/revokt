@@ -132,17 +132,17 @@ class CtGuideExamplesTest : CtFixtures() {
             val policies = listOf(RevoktPolicy.DEFAULT, required, RevoktPolicy.STRICT)
             for ((policy, says) in policies.zip(row.drop(2))) {
                 val verdict = found.getValue(name)(policy)
-                val fired = verdict.rules intersect NAMED
+                val fired = verdict.firedRules intersect NAMED
                 assertEquals(setOfNotNull(rule), fired, name)
                 assertEquals(says, if (fired.any { policy.outcome(it) == Outcome.REJECT }) "refused" else "works", name)
                 // STRICT has other rules, and any of them can refuse a server too.
                 if (policy != RevoktPolicy.STRICT || says == "refused") {
-                    assertEquals(says == "refused", verdict is Verdict.Rejected, "$name: ${verdict.rules}")
+                    assertEquals(says == "refused", verdict is Verdict.Rejected, "$name: ${verdict.firedRules}")
                 }
             }
         }
         val old = running(platform, listed = false, policy = required).also { it.publishLogs(70 * DAY_MILLIS) }
-        assertEquals(setOf(Rule.CT_LIST_UNUSABLE), old.asks(enough).rules intersect NAMED)
+        assertEquals(setOf(Rule.CT_LIST_UNUSABLE), old.asks(enough).firedRules intersect NAMED)
         val strict = running(platform, policy = RevoktPolicy.STRICT)
         assertIs<Verdict.Rejected>(strict.asks(private), "a private root needs more exemptions under STRICT")
     }
@@ -166,7 +166,7 @@ class CtGuideExamplesTest : CtFixtures() {
             for (ask in asked) {
                 val open = assertIs<Verdict.Accepted>(ask(four), "$rule")
                 assertNull(ctStatus(open), "$rule")
-                assertEquals(rule, assertIs<Verdict.Rejected>(ask(required)).rule)
+                assertEquals(rule, assertIs<Verdict.Rejected>(ask(required)).rejectingRule)
             }
         }
     }
@@ -196,7 +196,7 @@ class CtGuideExamplesTest : CtFixtures() {
         serving(enough) { port -> assertNull(connect(context, port)) }
         serving(without) { port ->
             val refused = assertIs<Verdict.Rejected>(verdictOf(assertNotNull(connect(context, port))))
-            assertEquals(Rule.CT_UNVERIFIED, refused.rule)
+            assertEquals(Rule.CT_UNVERIFIED, refused.rejectingRule)
         }
     }
 
@@ -206,22 +206,26 @@ class CtGuideExamplesTest : CtFixtures() {
         val path = (private + privateRoot.certificate).map { it.encoded }
         val fires =
             mapOf<Rule, (RevoktPolicy) -> Verdict>(
-                Rule.CT to { running(platform, privateRoot, policy = it).verified(path, ByteArray(0)) },
+                Rule.CT_NOT_MET to { running(platform, privateRoot, policy = it).verified(path, ByteArray(0)) },
                 Rule.CT_UNVERIFIED to { running(platform, privateRoot, policy = it).asks(private) },
                 Rule.CT_LIST_UNUSABLE to { running(platform, privateRoot, listed = false, policy = it).asks(private) },
             )
         val joined = ctExcept(privateRoot.certificate, listOf("other.example"))
         for ((rule, ask) in fires) {
-            assertEquals(rule, assertIs<Verdict.Rejected>(ask(required)).rule)
+            assertEquals(rule, assertIs<Verdict.Rejected>(ask(required)).rejectingRule)
             for (policy in listOf(ctExceptUnder(privateRoot.certificate), joined)) {
-                assertTrue(rule in assertIs<Verdict.Accepted>(ask(policy), "$rule").rules)
+                assertTrue(rule in assertIs<Verdict.Accepted>(ask(policy), "$rule").firedRules)
             }
         }
         for (listed in listOf(true, false)) {
             val policy = ctExceptUnder(privateRoot.certificate)
             assertIs<Verdict.Rejected>(running(platform, root, listed, policy).asks(without))
         }
-        val warned = running(platform, policy = joined).validate(Enforcement.ENFORCE).filter { it.rule == Rule.CT }
+        val warned =
+            running(platform, policy = joined).validate(Enforcement.ENFORCE).filter {
+                it.rule ==
+                    Rule.CT_NOT_MET
+            }
         assertEquals(listOf(DiagnosticCode.EXEMPTION_ON_EVIDENCE_RULE), warned.map { it.code })
     }
 
@@ -287,10 +291,10 @@ class CtGuideExamplesTest : CtFixtures() {
     }
 
     private companion object {
-        /** The rules that the guide's table names, and `CT`, which no trust manager gives. */
+        /** The rules that the guide's table names, and `CT_NOT_MET`, which no trust manager gives. */
         val NAMED =
             setOf(
-                Rule.CT,
+                Rule.CT_NOT_MET,
                 Rule.CT_UNVERIFIED,
                 Rule.CT_LIST_UNUSABLE,
                 Rule.NO_ISSUER,

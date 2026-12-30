@@ -49,7 +49,7 @@ class DataFindingTest {
             .pending(true)
             .seedFormat(1)
             .stale(true)
-            .rules(setOf(Rule.STALE))
+            .firedRules(setOf(Rule.STALE))
             .build()
 
     private fun engineError() =
@@ -121,7 +121,7 @@ class DataFindingTest {
                 "pending" to { pending(false) },
                 "seedFormat" to { seedFormat(null) },
                 "stale" to { stale(false) },
-                "rules" to { rules(setOf(Rule.NO_DATA, Rule.STALE)) },
+                "firedRules" to { firedRules(setOf(Rule.NO_DATA, Rule.STALE)) },
                 // dataset has one value in M1 (CRLITE), so no second value to differ by.
             )
         for ((field, change) in changed) {
@@ -138,13 +138,13 @@ class DataFindingTest {
         val d =
             dataState()
                 .newBuilder()
-                .rules(given)
+                .firedRules(given)
                 .build()
         given.clear()
-        assertEquals(listOf(Rule.NO_DATA, Rule.STALE), d.rules.toList())
-        assertTrue("rules=[NO_DATA, STALE]" in d.toString(), d.toString())
+        assertEquals(listOf(Rule.NO_DATA, Rule.STALE), d.firedRules.toList())
+        assertTrue("firedRules=[NO_DATA, STALE]" in d.toString(), d.toString())
         @Suppress("UNCHECKED_CAST") // The check is that the read-only view cannot be cast back and changed.
-        assertFailsWith<UnsupportedOperationException> { (d.rules as MutableSet<Rule>).add(Rule.REVOKED) }
+        assertFailsWith<UnsupportedOperationException> { (d.firedRules as MutableSet<Rule>).add(Rule.REVOKED) }
     }
 
     @Test
@@ -162,7 +162,7 @@ class DataFindingTest {
         assertEquals(false, d.fromSeed)
         assertEquals(false, d.pending)
         assertEquals(false, d.stale)
-        assertEquals(emptySet(), d.rules)
+        assertEquals(emptySet(), d.firedRules)
         assertEquals("dataset is not set", message { Finding.DataState.Builder().build() })
         assertEquals(
             d,
@@ -176,7 +176,7 @@ class DataFindingTest {
                 .pending(false)
                 .seedFormat(null)
                 .stale(false)
-                .rules(emptySet())
+                .firedRules(emptySet())
                 .build(),
         )
     }

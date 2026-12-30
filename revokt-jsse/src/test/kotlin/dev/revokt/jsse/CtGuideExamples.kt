@@ -22,7 +22,7 @@ import java.security.cert.X509Certificate
 // Revokt { ...; policy = RevoktPolicy.DEFAULT.requiringCt() }
 fun RevoktPolicy.requiringCt(): RevoktPolicy =
     newBuilder()
-        .rule(Rule.CT, Outcome.REJECT)
+        .rule(Rule.CT_NOT_MET, Outcome.REJECT)
         .rule(Rule.CT_UNVERIFIED, Outcome.REJECT)
         .rule(Rule.CT_LIST_UNUSABLE, Outcome.REJECT)
         .rule(Rule.NO_ISSUER, Outcome.REJECT)
@@ -53,7 +53,7 @@ fun ctExceptUnder(privateRoot: X509Certificate): RevoktPolicy {
     return RevoktPolicy.DEFAULT
         .requiringCt()
         .newBuilder()
-        .exempt(Rule.CT, root)
+        .exempt(Rule.CT_NOT_MET, root)
         .exempt(Rule.CT_UNVERIFIED, root)
         .exempt(Rule.CT_LIST_UNUSABLE, root)
         .build()
@@ -82,7 +82,7 @@ fun ctExcept(
     return RevoktPolicy.DEFAULT
         .requiringCt()
         .newBuilder()
-        .exempt(Rule.CT, root)
+        .exempt(Rule.CT_NOT_MET, root)
         .exempt(Rule.CT_UNVERIFIED, root or Exemption.hostIn(hosts)) // import dev.revokt.or
         .exempt(Rule.CT_LIST_UNUSABLE, root)
         .build()

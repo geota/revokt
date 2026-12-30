@@ -104,7 +104,7 @@ public final class dev/revokt/Dataset : java/lang/Enum {
 	public static final field CRLSET Ldev/revokt/Dataset;
 	public static final field CT_LOGS Ldev/revokt/Dataset;
 	public static final field DENYLIST Ldev/revokt/Dataset;
-	public static final field DISTRUST Ldev/revokt/Dataset;
+	public static final field DISTRUST_AFTER Ldev/revokt/Dataset;
 	public static final field INTERMEDIATES Ldev/revokt/Dataset;
 	public static final field ONECRL Ldev/revokt/Dataset;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
@@ -307,11 +307,11 @@ public final class dev/revokt/Finding$DataState : dev/revokt/Finding {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAgeMillis ()Ljava/lang/Long;
 	public final fun getDataset ()Ldev/revokt/Dataset;
+	public final fun getFiredRules ()Ljava/util/Set;
 	public final fun getFreshness ()Ldev/revokt/Freshness;
 	public final fun getFromSeed ()Z
 	public final fun getGenerationId ()Ljava/lang/String;
 	public final fun getPending ()Z
-	public final fun getRules ()Ljava/util/Set;
 	public final fun getSeedFormat ()Ljava/lang/Integer;
 	public final fun getSourceTimestampMillis ()Ljava/lang/Long;
 	public final fun getStale ()Z
@@ -451,7 +451,7 @@ public final class dev/revokt/Layer : java/lang/Enum {
 	public static final field CRLSET Ldev/revokt/Layer;
 	public static final field CT Ldev/revokt/Layer;
 	public static final field DENYLIST Ldev/revokt/Layer;
-	public static final field DISTRUST Ldev/revokt/Layer;
+	public static final field DISTRUST_AFTER Ldev/revokt/Layer;
 	public static final field ONECRL Ldev/revokt/Layer;
 	public static final field PATH Ldev/revokt/Layer;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
@@ -678,8 +678,8 @@ public final class dev/revokt/RevoktPolicy$Builder {
 	public final fun distrustWhen (Ldev/revokt/DistrustCondition;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun exempt (Ldev/revokt/Rule;Ldev/revokt/Exemption;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun exemptAnchors (Ljava/util/Collection;)Ldev/revokt/RevoktPolicy$Builder;
-	public final fun rejectStaleAfter (Ldev/revokt/Dataset;Ljava/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
-	public final fun rejectStaleAfterMillis (Ldev/revokt/Dataset;Ljava/lang/Long;)Ldev/revokt/RevoktPolicy$Builder;
+	public final fun fireStaleAfter (Ldev/revokt/Dataset;Ljava/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
+	public final fun fireStaleAfterMillis (Ldev/revokt/Dataset;Ljava/lang/Long;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun requiredDatasets (Ljava/util/Set;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun rule (Ldev/revokt/Rule;Ldev/revokt/Outcome;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun signedSourceFailingAfter (Ljava/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
@@ -691,7 +691,7 @@ public final class dev/revokt/RevoktPolicy$Companion {
 }
 
 public final class dev/revokt/RevoktPolicyDurations {
-	public static final synthetic fun rejectStaleAfter-moChb0s (Ldev/revokt/RevoktPolicy$Builder;Ldev/revokt/Dataset;Lkotlin/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
+	public static final synthetic fun fireStaleAfter-moChb0s (Ldev/revokt/RevoktPolicy$Builder;Ldev/revokt/Dataset;Lkotlin/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
 	public static final synthetic fun signedSourceFailingAfter-HG0u8IE (Ldev/revokt/RevoktPolicy$Builder;J)Ldev/revokt/RevoktPolicy$Builder;
 }
 
@@ -769,13 +769,15 @@ public final class dev/revokt/RevoktWarning {
 
 public final class dev/revokt/Rule : java/lang/Enum {
 	public static final field CRLSET Ldev/revokt/Rule;
-	public static final field CT Ldev/revokt/Rule;
 	public static final field CT_LIST_UNUSABLE Ldev/revokt/Rule;
+	public static final field CT_NOT_MET Ldev/revokt/Rule;
 	public static final field CT_UNVERIFIED Ldev/revokt/Rule;
 	public static final field Companion Ldev/revokt/Rule$Companion;
 	public static final field DENYLIST Ldev/revokt/Rule;
-	public static final field DISTRUST Ldev/revokt/Rule;
-	public static final field DISTRUST_UNCHECKED Ldev/revokt/Rule;
+	public static final field DISTRUST_AFTER Ldev/revokt/Rule;
+	public static final field DISTRUST_AFTER_UNCHECKED Ldev/revokt/Rule;
+	public static final field DISTRUST_CONDITION Ldev/revokt/Rule;
+	public static final field DISTRUST_CONDITION_UNCHECKED Ldev/revokt/Rule;
 	public static final field ENGINE_ERROR Ldev/revokt/Rule;
 	public static final field ISSUER_UNKNOWN_TO_MOZILLA Ldev/revokt/Rule;
 	public static final field MTC_UNCHECKED Ldev/revokt/Rule;
@@ -788,8 +790,6 @@ public final class dev/revokt/Rule : java/lang/Enum {
 	public static final field ONECRL Ldev/revokt/Rule;
 	public static final field PARSE_FAILED Ldev/revokt/Rule;
 	public static final field PATH_BUDGET_EXCEEDED Ldev/revokt/Rule;
-	public static final field POLICY Ldev/revokt/Rule;
-	public static final field POLICY_UNCHECKED Ldev/revokt/Rule;
 	public static final field PRECEDENCE Ljava/util/List;
 	public static final field REVOKED Ldev/revokt/Rule;
 	public static final field STALE Ldev/revokt/Rule;
@@ -851,12 +851,12 @@ public final class dev/revokt/Staleness {
 	public static final field Companion Ldev/revokt/Staleness$Companion;
 	public synthetic fun <init> (JLjava/lang/Long;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getRejectStaleAfterMillis ()Ljava/lang/Long;
+	public final fun fireStaleAfter ()Ljava/time/Duration;
+	public final fun getFireStaleAfterMillis ()Ljava/lang/Long;
 	public final fun getStaleAfterMillis ()J
 	public fun hashCode ()I
 	public static final fun of (Ljava/time/Duration;Ljava/time/Duration;)Ldev/revokt/Staleness;
 	public static final fun ofMillis (JLjava/lang/Long;)Ldev/revokt/Staleness;
-	public final fun rejectStaleAfter ()Ljava/time/Duration;
 	public final fun staleAfter ()Ljava/time/Duration;
 	public fun toString ()Ljava/lang/String;
 }
@@ -971,9 +971,9 @@ public abstract interface class dev/revokt/Verdict {
 	public abstract fun getDataStates ()Ljava/util/Map;
 	public abstract fun getElapsedNanos ()J
 	public abstract fun getFindings ()Ljava/util/List;
+	public abstract fun getFiredRules ()Ljava/util/Set;
 	public abstract fun getPath ()Ldev/revokt/Finding$Path;
-	public abstract fun getRule ()Ldev/revokt/Rule;
-	public abstract fun getRules ()Ljava/util/Set;
+	public abstract fun getRejectingRule ()Ldev/revokt/Rule;
 }
 
 public final class dev/revokt/Verdict$Accepted : dev/revokt/Verdict {
@@ -983,9 +983,9 @@ public final class dev/revokt/Verdict$Accepted : dev/revokt/Verdict {
 	public fun getDataStates ()Ljava/util/Map;
 	public fun getElapsedNanos ()J
 	public fun getFindings ()Ljava/util/List;
+	public fun getFiredRules ()Ljava/util/Set;
 	public fun getPath ()Ldev/revokt/Finding$Path;
-	public fun getRule ()Ldev/revokt/Rule;
-	public fun getRules ()Ljava/util/Set;
+	public fun getRejectingRule ()Ldev/revokt/Rule;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -997,9 +997,9 @@ public final class dev/revokt/Verdict$Rejected : dev/revokt/Verdict {
 	public fun getDataStates ()Ljava/util/Map;
 	public fun getElapsedNanos ()J
 	public fun getFindings ()Ljava/util/List;
+	public fun getFiredRules ()Ljava/util/Set;
 	public fun getPath ()Ldev/revokt/Finding$Path;
-	public fun getRule ()Ldev/revokt/Rule;
-	public fun getRules ()Ljava/util/Set;
+	public fun getRejectingRule ()Ldev/revokt/Rule;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

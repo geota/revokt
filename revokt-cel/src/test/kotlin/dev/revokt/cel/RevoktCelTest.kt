@@ -63,7 +63,7 @@ private object Cel {
     fun program(expression: String): CelRuntime.Program = RUNTIME.createProgram(COMPILER.compile(expression).ast)
 }
 
-/** Spec §4.1 "The language": what [RevoktCel.compile] accepts, refuses and writes. */
+/** Spec §4.1 "The language": what [RevoktCel.compileDistrustCondition] accepts, refuses and writes. */
 class RevoktCelTest {
     /** One value of each fact, [hash] null for a key no expression here names. */
     private class Input(
@@ -206,13 +206,13 @@ class RevoktCelTest {
         expression: String,
         matches: (Input) -> Boolean,
     ) {
-        val table = Table(RevoktCel.compile(expression).toJson())
+        val table = Table(RevoktCel.compileDistrustCondition(expression).toJson())
         for (input in inputs) assertAnswer(matches(input), table.answer(input)) { "$expression on ${input.facts}" }
     }
 
     @Test
     fun `cel compiles the two examples`() {
-        val issuers = RevoktCel.compile("""cert.isIssuer && root.isSystem && cert.key == "EC_P256"""")
+        val issuers = RevoktCel.compileDistrustCondition("""cert.isIssuer && root.isSystem && cert.key == "EC_P256"""")
         assertEquals(
             """{"conditionFormat":1,"facts":1,""" +
                 """"expression":"cert.isIssuer && root.isSystem && cert.key == \"EC_P256\"",""" +
@@ -220,7 +220,7 @@ class RevoktCelTest {
                 """"distrusts":"10"}""",
             issuers.toJson(),
         )
-        val anywhere = RevoktCel.compile("""cert.key == "EC_P256"""")
+        val anywhere = RevoktCel.compileDistrustCondition("""cert.key == "EC_P256"""")
         assertAnswers("""cert.key == "EC_P256"""") { it.key == "EC_P256" }
         assertEquals(anywhere, DistrustCondition.parse(anywhere.toJson()))
     }
@@ -259,7 +259,7 @@ class RevoktCelTest {
         expression: String,
         tail: String,
     ) {
-        val json = RevoktCel.compile(expression).toJson()
+        val json = RevoktCel.compileDistrustCondition(expression).toJson()
         assertTrue(json.endsWith(""""axes":{$tail"}"""), "$expression: $json")
     }
 
@@ -344,7 +344,10 @@ class RevoktCelTest {
                 "host.dns in ['a.test', '$name']",
                 "dnsWithin(host.dns, '$name')",
             )) {
-                val e = assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compile(expression) }
+                val e =
+                    assertFailsWith<IllegalArgumentException>(
+                        expression,
+                    ) { RevoktCel.compileDistrustCondition(expression) }
                 assertTrue("DNS name" in e.message.orEmpty(), e.message)
             }
         }
@@ -377,24 +380,24 @@ class RevoktCelTest {
             "host.dns == 'a.example' && host.dns == 'b.example'",
             "host.dns != 'a.example' || dnsWithin(host.dns, 'example')",
         )) {
-            assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compile(expression) }
+            assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compileDistrustCondition(expression) }
         }
     }
 
     @Test
     fun `cel refuses a suffix over 250 characters, and says to compare the name`() {
         fun name(length: Int) = "${"a".repeat(63)}.".repeat(3) + "b".repeat(length - 192)
-        val longest = RevoktCel.compile("dnsWithin(host.dns, '${name(250)}')").toJson()
+        val longest = RevoktCel.compileDistrustCondition("dnsWithin(host.dns, '${name(250)}')").toJson()
         assertTrue(longest.endsWith(""""axes":{"host.dns":[["*.${name(250)}"]]},"distrusts":"8"}"""), longest)
         for (length in 251..253) {
             val e =
                 assertFailsWith<IllegalArgumentException>("$length") {
-                    RevoktCel.compile("dnsWithin(host.dns, '${name(length)}')")
+                    RevoktCel.compileDistrustCondition("dnsWithin(host.dns, '${name(length)}')")
                 }
             assertTrue("250" in e.message.orEmpty() && "==" in e.message.orEmpty(), e.message)
-            RevoktCel.compile("host.dns == '${name(length)}'")
+            RevoktCel.compileDistrustCondition("host.dns == '${name(length)}'")
         }
-        assertFailsWith<IllegalArgumentException> { RevoktCel.compile("host.dns == '${name(254)}'") }
+        assertFailsWith<IllegalArgumentException> { RevoktCel.compileDistrustCondition("host.dns == '${name(254)}'") }
     }
 
     @Test
@@ -411,7 +414,7 @@ class RevoktCelTest {
             for ((input, answer) in expected) assertAnswer(generated.value(input), answer) { "$what on ${input.facts}" }
             val condition =
                 try {
-                    RevoktCel.compile(generated.text)
+                    RevoktCel.compileDistrustCondition(generated.text)
                 } catch (_: IllegalArgumentException) {
                     null
                 }
@@ -499,7 +502,7 @@ class RevoktCelTest {
                     "leaf.notBefore > timestamp('9999-12-31T23:59:59Z')",
                 )
         for (expression in refused) {
-            assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compile(expression) }
+            assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compileDistrustCondition(expression) }
         }
     }
 
@@ -512,12 +515,13 @@ class RevoktCelTest {
             "cert.key in [\"RSA\", \"ML_DSA\"] && cert.rsaBits < 2048",
             "cert.key == \"RSA\" ? cert.isIssuer : cert.rsaBits < 2048",
         )) {
-            val e = assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compile(expression) }
+            val e =
+                assertFailsWith<IllegalArgumentException>(expression) { RevoktCel.compileDistrustCondition(expression) }
             assertTrue("cert.key == \"RSA\" &&" in e.message.orEmpty(), e.message)
         }
-        RevoktCel.compile("cert.rsaBits < 2048 && cert.key == \"RSA\"")
-        RevoktCel.compile("cert.key != \"RSA\" || cert.rsaBits < 2048")
-        RevoktCel.compile("cert.key == \"RSA\" ? cert.rsaBits < 2048 : cert.isIssuer")
+        RevoktCel.compileDistrustCondition("cert.rsaBits < 2048 && cert.key == \"RSA\"")
+        RevoktCel.compileDistrustCondition("cert.key != \"RSA\" || cert.rsaBits < 2048")
+        RevoktCel.compileDistrustCondition("cert.key == \"RSA\" ? cert.rsaBits < 2048 : cert.isIssuer")
     }
 
     @Test
@@ -526,13 +530,13 @@ class RevoktCelTest {
         val times = (0..59).joinToString(",") { "timestamp('2027-01-01T00:00:%02dZ')".format(it) }
         val lives = (1..70).joinToString(",") { "${it * 2}" }
         val both = "leaf.notBefore in [$times] && leaf.lifetimeSeconds in [$lives]"
-        RevoktCel.compile(both)
+        RevoktCel.compileDistrustCondition(both)
         for ((fact, expression) in mapOf(
             "cert.isIssuer" to "!cert.isIssuer && $both",
             "root.isSystem" to "root.isSystem == true && $both",
             "cert.key" to "cert.key == 'RSA' && $both",
         )) {
-            val e = assertFailsWith<IllegalArgumentException>(fact) { RevoktCel.compile(expression) }
+            val e = assertFailsWith<IllegalArgumentException>(fact) { RevoktCel.compileDistrustCondition(expression) }
             assertTrue(
                 "over 16384" in e.message.orEmpty() && "leaf.lifetimeSeconds has 141" in e.message.orEmpty(),
                 e.message,
@@ -557,7 +561,7 @@ class RevoktCelTest {
             val needsLength = others.values.any { alike -> alike.distinctBy { it.value }.size > 1 }
             val condition =
                 try {
-                    RevoktCel.compile(generated.text)
+                    RevoktCel.compileDistrustCondition(generated.text)
                 } catch (_: IllegalArgumentException) {
                     null
                 }
@@ -647,17 +651,25 @@ class RevoktCelTest {
                 "cert.isIssuer // \ud800",
             )
         for (expression in refused) {
-            assertFailsWith<IllegalArgumentException>(expression.take(80)) { RevoktCel.compile(expression) }
+            assertFailsWith<IllegalArgumentException>(
+                expression.take(80),
+            ) { RevoktCel.compileDistrustCondition(expression) }
         }
     }
 
     @Test
     fun `cel says what is wrong with a misspelt name`() {
-        val fact = assertFailsWith<IllegalArgumentException> { RevoktCel.compile("cert.isissuer") }
+        val fact = assertFailsWith<IllegalArgumentException> { RevoktCel.compileDistrustCondition("cert.isissuer") }
         assertTrue("isissuer" in fact.message.orEmpty() || "cert" in fact.message.orEmpty(), fact.message)
-        val name = assertFailsWith<IllegalArgumentException> { RevoktCel.compile("cert.key == \"EC_P265\"") }
+        val name =
+            assertFailsWith<IllegalArgumentException> { RevoktCel.compileDistrustCondition("cert.key == \"EC_P265\"") }
         assertTrue("EC_P265" in name.message.orEmpty() && "EC_P256" in name.message.orEmpty(), name.message)
-        val hash = assertFailsWith<IllegalArgumentException> { RevoktCel.compile("cert.spkiSha256 == \"AB\"") }
+        val hash =
+            assertFailsWith<IllegalArgumentException> {
+                RevoktCel.compileDistrustCondition(
+                    "cert.spkiSha256 == \"AB\"",
+                )
+            }
         assertTrue("64 lowercase hex" in hash.message.orEmpty(), hash.message)
     }
 
@@ -665,9 +677,9 @@ class RevoktCelTest {
     fun `cel reads 4 KiB of UTF-8 and no more`() {
         val expression = "cert.isIssuer //"
         val fits = expression + "a".repeat(4_096 - expression.length)
-        assertEquals(RevoktCel.compile("cert.isIssuer"), RevoktCel.compile(fits))
-        assertFailsWith<IllegalArgumentException> { RevoktCel.compile(fits + "a") }
-        assertFailsWith<IllegalArgumentException> { RevoktCel.compile(fits.dropLast(1) + "\u00e9") }
+        assertEquals(RevoktCel.compileDistrustCondition("cert.isIssuer"), RevoktCel.compileDistrustCondition(fits))
+        assertFailsWith<IllegalArgumentException> { RevoktCel.compileDistrustCondition(fits + "a") }
+        assertFailsWith<IllegalArgumentException> { RevoktCel.compileDistrustCondition(fits.dropLast(1) + "\u00e9") }
     }
 
     @Test
@@ -684,23 +696,34 @@ class RevoktCelTest {
             "dnsWithin(host.dns, 'a.example')" to 248,
             "(leaf.notBefore in [timestamp('2027-01-01T00:00:00Z')])" to 246,
         )) {
-            RevoktCel.compile("!".repeat(most) + compared)
-            assertFailsWith<IllegalArgumentException>(compared) { RevoktCel.compile("!".repeat(most + 1) + compared) }
+            RevoktCel.compileDistrustCondition("!".repeat(most) + compared)
+            assertFailsWith<IllegalArgumentException>(compared) {
+                RevoktCel.compileDistrustCondition("!".repeat(most + 1) + compared)
+            }
         }
         // A fact is one level.
-        assertEquals(RevoktCel.compile("!cert.isIssuer"), RevoktCel.compile("!".repeat(249) + "cert.isIssuer"))
+        assertEquals(
+            RevoktCel.compileDistrustCondition("!cert.isIssuer"),
+            RevoktCel.compileDistrustCondition("!".repeat(249) + "cert.isIssuer"),
+        )
         for (more in listOf(250, 600, 4_000)) {
-            assertFailsWith<IllegalArgumentException>("$more") { RevoktCel.compile("!".repeat(more) + "cert.isIssuer") }
+            assertFailsWith<IllegalArgumentException>("$more") {
+                RevoktCel.compileDistrustCondition("!".repeat(more) + "cert.isIssuer")
+            }
         }
         assertFailsWith<IllegalArgumentException> {
-            RevoktCel.compile("!!!(".repeat(200) + "cert.isIssuer" + ")".repeat(200))
+            RevoktCel.compileDistrustCondition("!!!(".repeat(200) + "cert.isIssuer" + ")".repeat(200))
         }
-        assertFailsWith<IllegalArgumentException> { RevoktCel.compile("cert.isIssuer" + " == true".repeat(260)) }
+        assertFailsWith<IllegalArgumentException> {
+            RevoktCel.compileDistrustCondition("cert.isIssuer" + " == true".repeat(260))
+        }
     }
 
     @Test
     fun `cel refuses an expression whose escaped JSON is over 16 KiB`() {
-        assertFailsWith<IllegalArgumentException> { RevoktCel.compile("cert.isIssuer // " + "\u0001".repeat(3_000)) }
+        assertFailsWith<IllegalArgumentException> {
+            RevoktCel.compileDistrustCondition("cert.isIssuer // " + "\u0001".repeat(3_000))
+        }
     }
 
     @Test
@@ -721,23 +744,27 @@ class RevoktCelTest {
         for (expressions in same) {
             assertEquals(
                 1,
-                expressions.map { RevoktCel.compile(it) }.toSet().size,
+                expressions.map { RevoktCel.compileDistrustCondition(it) }.toSet().size,
                 expressions[0],
             )
         }
-        val blocked = RevoktCel.compile("""cert.spkiSha256 in ["$B", "$A"]""").toJson()
+        val blocked = RevoktCel.compileDistrustCondition("""cert.spkiSha256 in ["$B", "$A"]""").toJson()
         assertTrue(blocked.endsWith(""""axes":{"cert.spkiSha256":[["$A","$B"]]},"distrusts":"8"}"""), blocked)
     }
 
     @Test
     fun `cel compiles as many key hashes as an expression can hold`() {
         val hashes = List(59) { it.toString(16).padStart(64, '0') }
-        val list = RevoktCel.compile("cert.spkiSha256 in ${hashes.joinToString(",", "[", "]") { "'$it'" }}").toJson()
+        val list =
+            RevoktCel
+                .compileDistrustCondition(
+                    "cert.spkiSha256 in ${hashes.joinToString(",", "[", "]") { "'$it'" }}",
+                ).toJson()
         assertTrue(list.endsWith(""""distrusts":"8"}"""), "a list is one group")
         // Three hashes for each algorithm a name lists.
         val names = KeyAlgorithm.entries.map { it.name }.filter { it != "UNKNOWN" }
         val each = hashes.take(30).mapIndexed { i, h -> "cert.key=='${names[i % 10]}'&&cert.spkiSha256=='$h'" }
-        val table = Table(RevoktCel.compile(each.joinToString("||")).toJson())
+        val table = Table(RevoktCel.compileDistrustCondition(each.joinToString("||")).toJson())
         assertTrue(table.answer(Input(names[7], true, true, hashes[17])))
         assertTrue(!table.answer(Input(names[7], true, true, hashes[18])))
     }
@@ -756,7 +783,7 @@ class RevoktCelTest {
             for ((input, answer) in direct) assertAnswer(generated.value(input), answer) { "$what on ${input.facts}" }
             val condition =
                 try {
-                    RevoktCel.compile(generated.text)
+                    RevoktCel.compileDistrustCondition(generated.text)
                 } catch (_: IllegalArgumentException) {
                     null
                 }

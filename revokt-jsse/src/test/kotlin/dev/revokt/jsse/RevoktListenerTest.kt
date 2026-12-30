@@ -354,7 +354,7 @@ class RevoktListenerTest {
         listener.received.awaitOrFail()
         val event = listener.events.single()
         assertEquals<Verdict?>(thrown.verdict, event.verdict)
-        assertEquals(Rule.NO_ISSUER, event.verdict.rule)
+        assertEquals(Rule.NO_ISSUER, event.verdict.rejectingRule)
         assertTrue(event.rejectedUnderEnforce)
         assertEquals(Enforcement.ENFORCE, event.enforcement)
         assertEquals("example.com", event.host)

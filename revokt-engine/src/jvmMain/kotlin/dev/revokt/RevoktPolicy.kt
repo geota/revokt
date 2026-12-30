@@ -28,7 +28,7 @@ public class RevoktPolicy private constructor(
 
     public val signedSourceFailingAfterMillis: Long = form.signedSourceFailingAfterMillis
 
-    /** Which keys on a path are distrusted (spec §4.1), or null. `POLICY` and `POLICY_UNCHECKED` fire only with one. */
+    /** Which keys on a path are distrusted (spec §4.1), or null. `DISTRUST_CONDITION` and `DISTRUST_CONDITION_UNCHECKED` fire only with one. */
     public val distrustCondition: DistrustCondition? = form.distrustCondition
 
     public fun outcome(rule: Rule): Outcome = form.outcome(rule)
@@ -67,11 +67,11 @@ public class RevoktPolicy private constructor(
 
     /**
      * Derives a policy from a preset (spec §4). Every method returns this builder; [build] runs the §4 B checks and
-     * throws `IllegalArgumentException` on the first that fails: a `rejectStaleAfter` below its `staleAfter`, and an
+     * throws `IllegalArgumentException` on the first that fails: a `fireStaleAfter` below its `staleAfter`, and an
      * exemption on a rule that is not exemptable. A duration is kept in whole milliseconds, truncated toward zero: any
      * negative one, a sub-millisecond one included, and one beyond `Long` milliseconds throw `IllegalArgumentException`,
      * as a negative millis argument does. Kotlin also has `kotlin.time.Duration` overloads as extensions, under the same
-     * rule, so an infinite one throws: a null [rejectStaleAfter] means never.
+     * rule, so an infinite one throws: a null [fireStaleAfter] means never.
      */
     public class Builder private constructor(
         from: PolicyForm,
@@ -126,21 +126,21 @@ public class RevoktPolicy private constructor(
         public fun clearStaleness(dataset: Dataset): Builder = apply { staleness.remove(dataset) }
 
         /**
-         * Sets or, with null, clears only [dataset]'s reject threshold, keeping its `staleAfter`. On a dataset with no
-         * entry, a non-null [d] creates one with `staleAfter = rejectStaleAfter` and null changes nothing.
+         * Sets or, with null, clears only [dataset]'s fire threshold, keeping its `staleAfter`. On a dataset with no
+         * entry, a non-null [d] creates one with `staleAfter = fireStaleAfter` and null changes nothing.
          */
-        public fun rejectStaleAfter(
+        public fun fireStaleAfter(
             dataset: Dataset,
             d: Duration?,
-        ): Builder = rejectStaleAfterMillis(dataset, d?.let { durationMillis("rejectStaleAfter", it) })
+        ): Builder = fireStaleAfterMillis(dataset, d?.let { durationMillis("fireStaleAfter", it) })
 
-        /** [rejectStaleAfter] in milliseconds. */
-        public fun rejectStaleAfterMillis(
+        /** [fireStaleAfter] in milliseconds. */
+        public fun fireStaleAfterMillis(
             dataset: Dataset,
             millis: Long?,
         ): Builder =
             apply {
-                require(millis == null || millis >= 0) { "rejectStaleAfter is non-negative, got $millis ms" }
+                require(millis == null || millis >= 0) { "fireStaleAfter is non-negative, got $millis ms" }
                 val entry = staleness[dataset]
                 when {
                     entry != null -> staleness[dataset] = StalenessTable(entry.staleAfterMillis, millis)
@@ -156,16 +156,17 @@ public class RevoktPolicy private constructor(
 
         /**
          * Distrusts the keys [condition] names (spec §4.1): a certificate it distrusts on the reported path fires
-         * [Rule.POLICY], and an evaluation that could not ask it about a whole path fires [Rule.POLICY_UNCHECKED]. It
-         * replaces the condition in force, which null clears; exemptions of `POLICY` stay.
+         * [Rule.DISTRUST_CONDITION], and an evaluation that could not ask it about a whole path fires
+         * [Rule.DISTRUST_CONDITION_UNCHECKED]. It replaces the condition in force, which null clears; exemptions of
+         * `DISTRUST_CONDITION` stay.
          */
         public fun distrustWhen(condition: DistrustCondition?): Builder = apply { distrustCondition = condition }
 
         public fun build(): RevoktPolicy {
             for ((dataset, s) in staleness) {
-                val reject = s.rejectStaleAfterMillis
-                require(reject == null || reject >= s.staleAfterMillis) {
-                    "$dataset: rejectStaleAfter ($reject ms) is below staleAfter (${s.staleAfterMillis} ms)"
+                val fire = s.fireStaleAfterMillis
+                require(fire == null || fire >= s.staleAfterMillis) {
+                    "$dataset: fireStaleAfter ($fire ms) is below staleAfter (${s.staleAfterMillis} ms)"
                 }
             }
             for (rule in exemptions.keys) {
@@ -209,12 +210,12 @@ public fun validatePolicy(
     enforcement: Enforcement,
 ): List<PolicyDiagnostic> = validatePolicy(policy.form, enforcement)
 
-/** [RevoktPolicy.Builder.rejectStaleAfter] over a `kotlin.time.Duration`, in whole milliseconds. */
+/** [RevoktPolicy.Builder.fireStaleAfter] over a `kotlin.time.Duration`, in whole milliseconds. */
 @JvmSynthetic
-public fun RevoktPolicy.Builder.rejectStaleAfter(
+public fun RevoktPolicy.Builder.fireStaleAfter(
     dataset: Dataset,
     d: kotlin.time.Duration?,
-): RevoktPolicy.Builder = rejectStaleAfterMillis(dataset, d?.let { durationMillis("rejectStaleAfter", it) })
+): RevoktPolicy.Builder = fireStaleAfterMillis(dataset, d?.let { durationMillis("fireStaleAfter", it) })
 
 /** [RevoktPolicy.Builder.signedSourceFailingAfter] over a `kotlin.time.Duration`, in whole milliseconds. */
 @JvmSynthetic

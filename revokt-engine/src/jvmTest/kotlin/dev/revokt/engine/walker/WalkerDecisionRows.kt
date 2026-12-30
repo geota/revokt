@@ -113,7 +113,7 @@ internal object WalkerDecisionRows {
     fun s1(): List<DecisionRow> = WalkerFixturesS1ToAj.s1().rows { found(*honestPath) }
 
     /**
-     * (s2) and (t): `Budget`, no path, fallback skipped: `Rejected` with `rule = PATH_BUDGET_EXCEEDED`, the honest key not
+     * (s2) and (t): `Budget`, no path, fallback skipped: `Rejected` with `rejectingRule = PATH_BUDGET_EXCEEDED`, the honest key not
      * evaluated (`REVOKED ⇔ honestKey ∈ issuerSpkiSha256s`, which the runner asserts for every row).
      */
     fun s2(): List<DecisionRow> = WalkerFixturesS1ToAj.s2().rows { budget(FallbackReason.SKIPPED) }
@@ -153,7 +153,7 @@ internal object WalkerDecisionRows {
     fun aa(): List<DecisionRow> = WalkerFixturesS1ToAj.aa().rows("R") { found("L", "R") }
 
     /**
-     * (ab): a `PARSE_FAILED` leaf with no CRLite generation → `rules = {PARSE_FAILED, NO_DATA}`, `rule = NO_DATA`; no
+     * (ab): a `PARSE_FAILED` leaf with no CRLite generation → `firedRules = {PARSE_FAILED, NO_DATA}`, `rejectingRule = NO_DATA`; no
      * walk, no key.
      */
     fun ab(): List<DecisionRow> {
@@ -200,8 +200,8 @@ internal object WalkerDecisionRows {
 
     /**
      * (ad): `Budget` after `MAX_EXPLORED`; the fallback finds the honest path, so `PATH_BUDGET_EXCEEDED`,
-     * `usedFallback = true`, the honest key alone, `rule = REVOKED`. Disabled: no key evaluated, `FallbackNotUsed
-     * (DISABLED)`, `rule = PATH_BUDGET_EXCEEDED`.
+     * `usedFallback = true`, the honest key alone, `rejectingRule = REVOKED`. Disabled: no key evaluated, `FallbackNotUsed
+     * (DISABLED)`, `rejectingRule = PATH_BUDGET_EXCEEDED`.
      */
     fun ad(): List<DecisionRow> =
         WalkerFixturesS1ToAj.ad().map { f ->

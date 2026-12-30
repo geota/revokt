@@ -33,7 +33,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * `DISTRUST` (spec §4.2): a root is trusted only for certificates issued up to its date, on which path that is decided,
+ * `DISTRUST_AFTER` (spec §4.2): a root is trusted only for certificates issued up to its date, on which path that is decided,
  * and that a server which chooses the certificates revokt sees cannot choose its way past it.
  */
 class DistrustPathTest {
@@ -58,13 +58,13 @@ class DistrustPathTest {
         at: String = "",
     ): Verdict.Rejected {
         val v = assertIs<Verdict.Rejected>(verdict, at)
-        assertEquals(rules.toSet(), v.rules, at)
-        assertEquals(rules.first(), v.rule, at)
+        assertEquals(rules.toSet(), v.firedRules, at)
+        assertEquals(rules.first(), v.rejectingRule, at)
         return v
     }
 
     private fun Evaluated.accepted(vararg path: FixtureCert): Verdict {
-        assertEquals(emptySet(), assertIs<Verdict.Accepted>(verdict).rules)
+        assertEquals(emptySet(), assertIs<Verdict.Accepted>(verdict).firedRules)
         assertEquals(path.map { it.bytesHash }, detail().reportedPathSha256s)
         return verdict
     }
@@ -72,20 +72,25 @@ class DistrustPathTest {
     private fun hit(
         root: FixtureCert,
         onReportedPath: Boolean = true,
-    ) = hit(Rule.DISTRUST, root, onReportedPath)
+    ) = hit(Rule.DISTRUST_AFTER, root, onReportedPath)
 
     private fun of(c: FixtureCert): PathMatchCertificate = MatchKeys.of(WalkerCerts.parse(c.der))
 
     @Test
     fun `a leaf issued after the root's date is rejected in both presets, one issued at it is not`() {
         for (policy in presets) {
-            val v = run(end, i, policy = policy).rejectedBy(Rule.DISTRUST)
+            val v = run(end, i, policy = policy).rejectedBy(Rule.DISTRUST_AFTER)
             assertEquals(listOf(hit(a)), hits(v))
             assertNull(hits(v).single().recordId)
             for (second in listOf(end.issuedAt, end.issuedAt + 1)) {
                 run(end, i, policy = policy, snapshot = layers().dated(a to second)).accepted(end, i, a)
             }
-            run(end, i, policy = policy, snapshot = layers().dated(a to end.issuedAt - 1)).rejectedBy(Rule.DISTRUST)
+            run(
+                end,
+                i,
+                policy = policy,
+                snapshot = layers().dated(a to end.issuedAt - 1),
+            ).rejectedBy(Rule.DISTRUST_AFTER)
         }
     }
 
@@ -100,7 +105,7 @@ class DistrustPathTest {
         val date = end.issuedAt * 1_000
         assertEquals(emptySet(), result(date).rules)
         for (late in listOf(date + 1, date + 500, null)) {
-            assertEquals(setOf(Rule.DISTRUST), result(late).rules, "$late")
+            assertEquals(setOf(Rule.DISTRUST_AFTER), result(late).rules, "$late")
             assertTrue(result(late).distrustTested, "$late: the test is complete")
         }
     }
@@ -116,7 +121,7 @@ class DistrustPathTest {
             val leaf = cw.w.withValidity(times) { cw.leaf(i) }
             for (policy in presets) {
                 val v = assertIs<Verdict.Rejected>(run(leaf, i, policy = policy).verdict, start)
-                assertEquals(setOf(Rule.NOT_DER), v.rules, start)
+                assertEquals(setOf(Rule.NOT_DER), v.firedRules, start)
             }
         }
     }
@@ -134,7 +139,7 @@ class DistrustPathTest {
     fun `a key is matched, so another certificate of the root is the same root`() {
         val again = cw.root("A", a.key)
         assertTrue(again.bytesHash != a.bytesHash)
-        val v = run(end, i, anchors = listOf(again)).rejectedBy(Rule.DISTRUST)
+        val v = run(end, i, anchors = listOf(again)).rejectedBy(Rule.DISTRUST_AFTER)
         assertEquals(listOf(hit(again)), hits(v))
         // A root with its name and another key is another root.
         val namesake = cw.root("A")
@@ -145,7 +150,7 @@ class DistrustPathTest {
 
     @Test
     fun `a leaf that is itself the anchor is held against its own date`() {
-        run(a).rejectedBy(Rule.DISTRUST)
+        run(a).rejectedBy(Rule.DISTRUST_AFTER)
         run(b).accepted(b)
     }
 
@@ -154,14 +159,14 @@ class DistrustPathTest {
         assertEquals(listOf(hit(a, onReportedPath = false)), hits(run(end, i, iB).accepted(end, iB, b)))
         // The walk stops at B's path, so A's is not found.
         assertEquals(emptyList(), hits(run(end, iB, i).accepted(end, iB, b)))
-        run(end, i, iB, snapshot = layers().distrusting(a, b)).rejectedBy(Rule.DISTRUST)
+        run(end, i, iB, snapshot = layers().distrusting(a, b)).rejectedBy(Rule.DISTRUST_AFTER)
     }
 
     @Test
     fun `a certificate out of date neither lifts the hit nor hides it`() {
         val old = cw.expired { cw.cross(i, b) }
         for (presented in listOf(listOf(end, i, old), listOf(end, old, i))) {
-            val v = run(*presented.toTypedArray()).rejectedBy(Rule.DISTRUST)
+            val v = run(*presented.toTypedArray()).rejectedBy(Rule.DISTRUST_AFTER)
             assertEquals(hashes(end, i, a), run(*presented.toTypedArray()).detail().reportedPathSha256s)
             assertEquals(listOf(hit(a)), hits(v))
         }
@@ -169,7 +174,7 @@ class DistrustPathTest {
         val oldRoot = cw.expired { cw.root("Old", a.key) }
         val under = cw.ca("K", oldRoot)
         val leaf = cw.leaf(under)
-        run(leaf, under, anchors = listOf(oldRoot, b)).rejectedBy(Rule.DISTRUST)
+        run(leaf, under, anchors = listOf(oldRoot, b)).rejectedBy(Rule.DISTRUST_AFTER)
     }
 
     @Test
@@ -177,7 +182,7 @@ class DistrustPathTest {
         val decoys = List(300) { cw.w.cert("J$it", i.subject, cw.w.name("Nobody $it")) }
         val f = cw.fixture(listOf(end, i) + decoys + iB, listOf(a, b))
         val e = Run(f.presented, snapshot = dated) { WalkerHarness.decide(f, null) }.evaluate()
-        e.rejectedBy(Rule.DISTRUST)
+        e.rejectedBy(Rule.DISTRUST_AFTER)
         assertEquals(RewalkEnd.BUDGET, e.detail().rewalkEnd)
         assertEquals(PathStatus.FOUND, e.verdict.path.status)
     }
@@ -187,11 +192,11 @@ class DistrustPathTest {
         val path = listOf(of(end), null, of(a))
         val tester = PathTester(PathRules(emptyMap(), dates = distrustFile(a to PAST)))
         tester.add(FoundPath(path, TerminalKind.ANCHOR))
-        assertEquals(setOf(Rule.DISTRUST), tester.result().rules)
+        assertEquals(setOf(Rule.DISTRUST_AFTER), tester.result().rules)
         assertTrue(tester.result().distrustTested)
         assertNull(tester.result().failure)
         // A copy of the honest certificate that is not strict DER, sent beside it.
-        run(end, cw.w.withOuterAlgorithm(i, DistrustPlatformTest.LOOSE), i).rejectedBy(Rule.DISTRUST)
+        run(end, cw.w.withOuterAlgorithm(i, DistrustPlatformTest.LOOSE), i).rejectedBy(Rule.DISTRUST_AFTER)
     }
 
     @Test
@@ -202,26 +207,26 @@ class DistrustPathTest {
         for (snapshot in listOf(layers(), lists)) {
             for (presented in listOf(listOf(end, loose, old), listOf(end, old, loose))) {
                 val without = run(*presented.toTypedArray(), snapshot = snapshot)
-                assertEquals(emptySet(), assertIs<Verdict.Accepted>(without.verdict).rules)
+                assertEquals(emptySet(), assertIs<Verdict.Accepted>(without.verdict).firedRules)
                 val e = run(*presented.toTypedArray(), snapshot = snapshot.distrusting(a))
-                e.rejectedBy(Rule.NOT_DER, Rule.DISTRUST_UNCHECKED)
+                e.rejectedBy(Rule.NOT_DER, Rule.DISTRUST_AFTER_UNCHECKED)
                 assertEquals(PathStatus.NOT_DER, e.verdict.path.status)
                 assertEquals(
                     listOf(hit(a, onReportedPath = false)),
                     e.verdict.findings.filterIsInstance<Finding.PathHit>(),
                 )
-                assertTrue(Rule.NOT_DER in assertNotNull(e.shadow(RevoktPolicy.STRICT.form)).rules)
+                assertTrue(Rule.NOT_DER in assertNotNull(e.shadow(RevoktPolicy.STRICT.form)).firedRules)
             }
             // Another certificate that is not strict DER leads to a root with no date, so the platform can use that.
             val looseB = cw.w.withOuterAlgorithm(iB, DistrustPlatformTest.LOOSE)
             val open = run(end, loose, old, looseB, snapshot = snapshot.distrusting(a))
-            assertEquals(setOf(Rule.DISTRUST_UNCHECKED), assertIs<Verdict.Accepted>(open.verdict).rules)
+            assertEquals(setOf(Rule.DISTRUST_AFTER_UNCHECKED), assertIs<Verdict.Accepted>(open.verdict).firedRules)
         }
         // One out of date itself is no path the platform uses.
         val oldLoose = cw.w.withOuterAlgorithm(cw.expired { cw.cross(i, a) }, DistrustPlatformTest.LOOSE)
         assertEquals(
-            setOf(Rule.DISTRUST_UNCHECKED),
-            assertIs<Verdict.Accepted>(run(end, oldLoose, old).verdict).rules,
+            setOf(Rule.DISTRUST_AFTER_UNCHECKED),
+            assertIs<Verdict.Accepted>(run(end, oldLoose, old).verdict).firedRules,
         )
     }
 
@@ -245,23 +250,23 @@ class DistrustPathTest {
             val both = Dataset.ONECRL to listing(i, iB)
             val first = run(end, i, iB, policy = policy, snapshot = layers(both).distrusting(a))
             assertEquals(hashes(end, i, a), first.detail().reportedPathSha256s)
-            assertEquals(setOf(Rule.ONECRL, Rule.DISTRUST), assertIs<Verdict.Rejected>(first.verdict).rules)
+            assertEquals(setOf(Rule.ONECRL, Rule.DISTRUST_AFTER), assertIs<Verdict.Rejected>(first.verdict).firedRules)
             // B is no dated root, so this one is accepted for what it is.
             val second = run(end, iB, i, policy = policy, snapshot = layers(both).distrusting(a))
             assertEquals(hashes(end, iB, b), second.detail().reportedPathSha256s)
-            assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Accepted>(second.verdict).rules)
+            assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Accepted>(second.verdict).firedRules)
             // A listed leaf is on every path, so nothing is searched and the first path's root is judged.
             run(end, i, iB, policy = policy, snapshot = layers(Dataset.ONECRL to listing(end)).distrusting(a))
-                .let { assertTrue(Rule.DISTRUST in assertIs<Verdict.Rejected>(it.verdict).rules) }
+                .let { assertTrue(Rule.DISTRUST_AFTER in assertIs<Verdict.Rejected>(it.verdict).firedRules) }
         }
         // Allowed itself, it still counts as a hit, and never hides OneCRL's.
         val allowed =
             RevoktPolicy.DEFAULT
                 .newBuilder()
-                .rule(Rule.DISTRUST, Outcome.ALLOW)
+                .rule(Rule.DISTRUST_AFTER, Outcome.ALLOW)
                 .build()
         run(end, i, policy = allowed, snapshot = layers(Dataset.ONECRL to listing(i)).distrusting(a))
-            .rejectedBy(Rule.ONECRL, Rule.DISTRUST)
+            .rejectedBy(Rule.ONECRL, Rule.DISTRUST_AFTER)
     }
 
     @Test
@@ -280,9 +285,9 @@ class DistrustPathTest {
         // The condition distrusts P's path, the date B's: no path passes both, in either order.
         for (presented in listOf(listOf(leaf, j, jB), listOf(leaf, jB, j))) {
             val v = assertIs<Verdict.Rejected>(both(b, presented = presented).verdict)
-            assertEquals(1, v.rules.size, "the reported path's own: ${v.rules}")
+            assertEquals(1, v.firedRules.size, "the reported path's own: ${v.firedRules}")
         }
-        both(p, presented = listOf(leaf, j)).rejectedBy(Rule.POLICY, Rule.DISTRUST)
+        both(p, presented = listOf(leaf, j)).rejectedBy(Rule.DISTRUST_CONDITION, Rule.DISTRUST_AFTER)
         both(a).accepted(leaf, jB, b)
         both(p).accepted(leaf, jB, b)
     }
@@ -293,21 +298,21 @@ class DistrustPathTest {
         val exempt =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exempt(Rule.DISTRUST, anchored)
+                .exempt(Rule.DISTRUST_AFTER, anchored)
                 .build()
         val v = run(end, i, policy = exempt).verdict
-        assertEquals(setOf(Rule.DISTRUST), assertIs<Verdict.Accepted>(v).rules)
-        assertEquals(listOf(Rule.DISTRUST), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
+        assertEquals(setOf(Rule.DISTRUST_AFTER), assertIs<Verdict.Accepted>(v).firedRules)
+        assertEquals(listOf(Rule.DISTRUST_AFTER), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
         val old = cw.expired { cw.cross(i, a) }
-        val lenient = exempt.newBuilder().rule(Rule.DISTRUST_UNCHECKED, Outcome.ALLOW).build()
-        run(end, old, policy = lenient).rejectedBy(Rule.DISTRUST, Rule.DISTRUST_UNCHECKED)
+        val lenient = exempt.newBuilder().rule(Rule.DISTRUST_AFTER_UNCHECKED, Outcome.ALLOW).build()
+        run(end, old, policy = lenient).rejectedBy(Rule.DISTRUST_AFTER, Rule.DISTRUST_AFTER_UNCHECKED)
         // exemptAnchors covers no evidence rule.
         val anchors =
             RevoktPolicy.STRICT
                 .newBuilder()
                 .exemptAnchors(listOf(a.bytesHash.toByteArray()))
                 .build()
-        run(end, i, policy = anchors).rejectedBy(Rule.DISTRUST)
+        run(end, i, policy = anchors).rejectedBy(Rule.DISTRUST_AFTER)
     }
 
     @Test
@@ -316,15 +321,19 @@ class DistrustPathTest {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
-                .rule(Rule.DISTRUST, Outcome.ALLOW)
+                .rule(Rule.DISTRUST_AFTER, Outcome.ALLOW)
                 .build()
         val e = run(end, i, policy = policy)
-        assertEquals(setOf(Rule.DISTRUST), assertIs<Verdict.Accepted>(e.verdict).rules)
+        assertEquals(setOf(Rule.DISTRUST_AFTER), assertIs<Verdict.Accepted>(e.verdict).firedRules)
         val shadow = assertIs<Verdict.Rejected>(assertNotNull(e.shadow(RevoktPolicy.STRICT.form)))
-        assertEquals(setOf(Rule.DISTRUST), shadow.rules)
+        assertEquals(setOf(Rule.DISTRUST_AFTER), shadow.firedRules)
         assertEquals(hits(e.verdict), hits(shadow))
         val conditioned = assertNotNull(e.shadow(policy.distrusting(P256_ISSUERS).form))
-        assertEquals(setOf(Rule.DISTRUST), conditioned.rules, "a path of its own is held against the dates too")
+        assertEquals(
+            setOf(Rule.DISTRUST_AFTER),
+            conditioned.firedRules,
+            "a path of its own is held against the dates too",
+        )
     }
 
     /** [cert] valid from [notBefore]. */

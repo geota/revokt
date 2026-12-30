@@ -81,7 +81,7 @@ class InDateLayerTest : NoPathFixtures() {
         rule: Rule,
         at: String = "",
     ) {
-        assertEquals(setOf(rule), assertIs<Verdict.Rejected>(e.verdict, at).rules, at)
+        assertEquals(setOf(rule), assertIs<Verdict.Rejected>(e.verdict, at).firedRules, at)
         assertEquals(PathStatus.FOUND, e.verdict.path.status, at)
     }
 
@@ -124,7 +124,7 @@ class InDateLayerTest : NoPathFixtures() {
                         Dataset.ONECRL to listing(),
                         policy = policy,
                     )
-                assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict).rules)
+                assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict).firedRules)
                 assertEquals(hashes(h.leaf, h.intermediate, h.root), e.detail().reportedPathSha256s)
                 assertEquals(RewalkEnd.COMPLETE, e.detail().rewalkEnd)
                 assertEquals(listOf(h.intermediate.keyHash), keys(e.verdict), "one key: the leaf has one issuer key")
@@ -143,7 +143,7 @@ class InDateLayerTest : NoPathFixtures() {
         val f = fixture(ders(h.leaf, expired), listOf(h.root, b), h.w.ok)
         for (policy in presets) {
             val e = Run.of(f, policy, onecrl()).evaluate()
-            assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict).rules)
+            assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict).firedRules)
             assertEquals(PathStatus.FOUND, e.verdict.path.status)
             assertEquals(hashes(h.leaf, expired, b), e.detail().reportedPathSha256s)
             assertEquals(1, e.detail().pathsFound)
@@ -151,7 +151,7 @@ class InDateLayerTest : NoPathFixtures() {
         // Its leaf-issuer key is still the one CRLite is asked about.
         val engine = StubEngine.always(CrliteQueryResult.REVOKED)
         val revoked = Run.of(f, snapshot = onecrl(), engine = engine).evaluate().verdict
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(revoked).rule)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(revoked).rejectingRule)
         assertEquals(listOf(h.intermediate.keyHash), engine.queries.map { it.issuerSpkiHash.toByteString() })
     }
 
@@ -167,7 +167,7 @@ class InDateLayerTest : NoPathFixtures() {
         // Beside a hit on a path that is out of date, each rule fires, and a certificate on it is one finding.
         val both =
             evaluate(chain, Dataset.ONECRL to listing(expired), Dataset.DENYLIST to deny(jdkOnly))
-        assertEquals(setOf(Rule.ONECRL, Rule.DENYLIST), assertIs<Verdict.Rejected>(both.verdict).rules)
+        assertEquals(setOf(Rule.ONECRL, Rule.DENYLIST), assertIs<Verdict.Rejected>(both.verdict).firedRules)
         assertEquals(
             listOf(hit(Rule.ONECRL, expired, true), hit(Rule.DENYLIST, jdkOnly, false)),
             hits(both.verdict),
@@ -177,7 +177,7 @@ class InDateLayerTest : NoPathFixtures() {
         val second = twin(FUTURE)
         val two = arrayOf(Dataset.ONECRL to listing(expired), Dataset.DENYLIST to deny(second))
         val apart = evaluate(listOf(h.leaf, expired, second), *two)
-        assertEquals(setOf(Rule.ONECRL, Rule.DENYLIST), assertIs<Verdict.Rejected>(apart.verdict).rules)
+        assertEquals(setOf(Rule.ONECRL, Rule.DENYLIST), assertIs<Verdict.Rejected>(apart.verdict).firedRules)
         // With a path in date the unused certificate is not looked at, as in (np5).
         val inDate = evaluate(chain + h.intermediate, Dataset.ONECRL to listing(jdkOnly))
         assertIs<Verdict.Accepted>(inDate.verdict)
@@ -231,7 +231,7 @@ class InDateLayerTest : NoPathFixtures() {
         vararg rules: Rule,
     ) {
         assertEquals(RewalkEnd.BUDGET, e.detail().rewalkEnd)
-        assertEquals(rules.toSet() + Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(e.verdict).rules)
+        assertEquals(rules.toSet() + Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(e.verdict).firedRules)
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, e.verdict.path.status)
         assertEquals(PathReason.EXPLORATION_BUDGET, e.verdict.path.reason)
         assertNull(e.verdict.path.anchorSha256)
@@ -256,7 +256,7 @@ class InDateLayerTest : NoPathFixtures() {
         assertSpent(Run.of(f, snapshot = onecrl(), engine = engine).evaluate(), Rule.REVOKED)
         // A path in date ends the re-walk, or stands when one was found before the budget was spent.
         val current = evaluate(listOf(h.leaf, h.intermediate) + spending.drop(1), listsI)
-        assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Rejected>(current.verdict).rules)
+        assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Rejected>(current.verdict).firedRules)
         assertEquals(RewalkEnd.BUDGET, current.detail().rewalkEnd)
         assertEquals(PathStatus.FOUND, current.verdict.path.status)
     }
@@ -297,7 +297,7 @@ class InDateLayerTest : NoPathFixtures() {
         val e = Run.of(f, snapshot = onecrl()).evaluate()
         assertEquals(RewalkEnd.COMPLETE, e.detail().rewalkEnd)
         assertEquals(21, e.detail().pathsFound)
-        assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict).rules)
+        assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict).firedRules)
         assertEquals(PathStatus.FOUND, e.verdict.path.status)
     }
 
@@ -324,8 +324,8 @@ class InDateLayerTest : NoPathFixtures() {
         for (chain in listOf(listOf(h.leaf, expired, h.intermediate), listOf(h.leaf, expired, jdkOnly))) {
             val e = evaluate(chain, leafListed, Dataset.DENYLIST to deny(chain.last()), policy = policy)
             val v = assertIs<Verdict.Rejected>(e.verdict, chain.last().label)
-            assertEquals(setOf(Rule.ONECRL, Rule.DENYLIST), v.rules)
-            assertEquals(Rule.DENYLIST, v.rule)
+            assertEquals(setOf(Rule.ONECRL, Rule.DENYLIST), v.firedRules)
+            assertEquals(Rule.DENYLIST, v.rejectingRule)
         }
         // The exemption still holds where the leaf's is the only hit, and a first path in date still ends the search.
         assertIs<Verdict.Accepted>(
@@ -368,7 +368,7 @@ class InDateLayerTest : NoPathFixtures() {
         for (spare in listOf(listOf(expired, twin(CURRENT)), listOf(twin(CURRENT), expired))) {
             val private =
                 evaluate(listOf(h.leaf) + spare, Dataset.ONECRL to listing(*spare.toTypedArray()), policy = underB)
-            assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Accepted>(private.verdict).rules)
+            assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Accepted>(private.verdict).firedRules)
         }
         // On a path in date it matches, and on one out of date for no rule, one that L1/L2 do not fire either (B288).
         val current = twin(CURRENT)
@@ -487,7 +487,7 @@ class InDateLayerTest : NoPathFixtures() {
         // Two paths out of date, a listed terminal on each and neither presented: both rules fire.
         val both = Preloaded(EXPIRED, FUTURE)
         val rejected = assertIs<Verdict.Rejected>(both.evaluate(both.p[0], denied = both.p[1]).verdict)
-        assertEquals(setOf(Rule.ONECRL, Rule.DENYLIST), rejected.rules)
+        assertEquals(setOf(Rule.ONECRL, Rule.DENYLIST), rejected.firedRules)
     }
 
     @Test
@@ -555,7 +555,7 @@ class InDateLayerTest : NoPathFixtures() {
                 assertEquals(PathStatus.NOT_DER, v.path.status)
                 assertEquals(listOf(hit(Rule.ONECRL, listed, false)), hits(v))
                 val nothing = over(p, beside)
-                assertEquals(emptySet(), assertIs<Verdict.Accepted>(nothing).rules)
+                assertEquals(emptySet(), assertIs<Verdict.Accepted>(nothing).firedRules)
                 assertEquals(PathStatus.FOUND, nothing.path.status)
             }
         }
@@ -579,7 +579,7 @@ class InDateLayerTest : NoPathFixtures() {
         val v = assertIs<Verdict.Rejected>(over(Dataset.DENYLIST to deny(hidden)))
         assertEquals(PathStatus.NOT_DER, v.path.status)
         assertEquals(listOf(hit(Rule.ONECRL, held, false), hit(Rule.DENYLIST, hidden, false)), hits(v))
-        assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Accepted>(over()).rules)
+        assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Accepted>(over()).firedRules)
     }
 
     /** The world's signature algorithm with its header in long form: read by the JDK, not strict DER. */
@@ -604,7 +604,7 @@ class InDateLayerTest : NoPathFixtures() {
                 if (path[i]?.bytesHash == expired.bytesHash) listOf("rec") else emptyList()
             }
         val e = evaluate(listOf(h.leaf, expired, h.intermediate), Dataset.ONECRL to throwing)
-        assertEquals(setOf(Rule.ONECRL, Rule.ENGINE_ERROR), assertIs<Verdict.Rejected>(e.verdict).rules)
+        assertEquals(setOf(Rule.ONECRL, Rule.ENGINE_ERROR), assertIs<Verdict.Rejected>(e.verdict).firedRules)
     }
 
     @Test
@@ -636,7 +636,7 @@ class InDateLayerTest : NoPathFixtures() {
                     emptyList()
                 }
             val e = evaluate(listOf(h.leaf, expired, jdkOnly), Dataset.ONECRL to once)
-            assertEquals(setOf(Rule.ENGINE_ERROR), e.verdict.rules, at.label)
+            assertEquals(setOf(Rule.ENGINE_ERROR), e.verdict.firedRules, at.label)
         }
     }
 

@@ -53,6 +53,6 @@ class GuideConditionsTest {
                 "company-root",
             )
         assertEquals(names, examples.map { it[0] })
-        for ((name, cel, json) in examples) assertEquals(json, RevoktCel.compile(cel).toJson(), name)
+        for ((name, cel, json) in examples) assertEquals(json, RevoktCel.compileDistrustCondition(cel).toJson(), name)
     }
 }

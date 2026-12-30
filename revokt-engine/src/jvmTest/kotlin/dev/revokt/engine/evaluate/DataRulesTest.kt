@@ -31,7 +31,7 @@ class DataRulesTest {
     private val rejectAt3Days: RevoktPolicy =
         RevoktPolicy.DEFAULT
             .newBuilder()
-            .rejectStaleAfterMillis(
+            .fireStaleAfterMillis(
                 Dataset.CRLITE,
                 3 * DAY,
             ).build()
@@ -49,7 +49,7 @@ class DataRulesTest {
         assertFalse(s.pending)
         assertNull(s.seedFormat)
         assertFalse(s.stale)
-        assertEquals(emptySet(), s.rules)
+        assertEquals(emptySet(), s.firedRules)
         val seed = state(generation(fromSeed = true))!!
         assertTrue(seed.fromSeed)
         assertEquals(1, seed.seedFormat)
@@ -57,17 +57,17 @@ class DataRulesTest {
 
     @Test
     fun `NO_DATA fires for a required dataset with no generation that is not pending, and only then`() {
-        assertEquals(setOf(Rule.NO_DATA), state(noGeneration())!!.rules)
-        assertEquals(emptySet(), state(noGeneration(pending = true))!!.rules)
+        assertEquals(setOf(Rule.NO_DATA), state(noGeneration())!!.firedRules)
+        assertEquals(emptySet(), state(noGeneration(pending = true))!!.firedRules)
         assertTrue(state(noGeneration(pending = true))!!.pending)
-        assertEquals(emptySet(), state(generation())!!.rules)
-        assertEquals(emptySet(), state(generation(fromSeed = true))!!.rules, "a seed generation is a generation")
+        assertEquals(emptySet(), state(generation())!!.firedRules)
+        assertEquals(emptySet(), state(generation(fromSeed = true))!!.firedRules, "a seed generation is a generation")
         val notRequired =
             RevoktPolicy.DEFAULT
                 .newBuilder()
                 .requiredDatasets(emptySet())
                 .build()
-        assertEquals(emptySet(), state(noGeneration(), notRequired)!!.rules)
+        assertEquals(emptySet(), state(noGeneration(), notRequired)!!.firedRules)
     }
 
     @Test
@@ -76,7 +76,7 @@ class DataRulesTest {
         assertNull(s.generationId)
         assertNull(s.ageMillis)
         assertFalse(s.pending)
-        assertEquals(setOf(Rule.NO_DATA), s.rules)
+        assertEquals(setOf(Rule.NO_DATA), s.firedRules)
     }
 
     @Test
@@ -99,7 +99,7 @@ class DataRulesTest {
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
             val states = dataStates(snapshot, policy.form, NOW)
             assertEquals(listOf(Dataset.CRLITE, Dataset.ONECRL), states.keys.toList())
-            assertEquals(emptySet(), states.values.flatMap { it.rules }.toSet())
+            assertEquals(emptySet(), states.values.flatMap { it.firedRules }.toSet())
             assertFalse(states.getValue(Dataset.ONECRL).stale, "no staleness entry")
         }
         // A policy that requires ONECRL gets NO_DATA while it has no generation, under the data rules.
@@ -109,15 +109,15 @@ class DataRulesTest {
                 .requiredDatasets(setOf(Dataset.CRLITE, Dataset.ONECRL))
                 .build()
         val noOneCrl = dataStates(snapshot(generation()), requiring.form, NOW)
-        assertEquals(setOf(Rule.NO_DATA), noOneCrl.getValue(Dataset.ONECRL).rules)
-        assertEquals(emptySet(), noOneCrl.getValue(Dataset.CRLITE).rules)
+        assertEquals(setOf(Rule.NO_DATA), noOneCrl.getValue(Dataset.ONECRL).firedRules)
+        assertEquals(emptySet(), noOneCrl.getValue(Dataset.CRLITE).firedRules)
     }
 
     @Test
-    fun `STALE fires strictly past rejectStaleAfter, and the loud flag strictly past staleAfter`() {
+    fun `STALE fires strictly past fireStaleAfter, and the loud flag strictly past staleAfter`() {
         val at = 3 * DAY
-        assertEquals(emptySet(), state(generation(ageMillis = at), rejectAt3Days)!!.rules)
-        assertEquals(setOf(Rule.STALE), state(generation(ageMillis = at + 1), rejectAt3Days)!!.rules)
+        assertEquals(emptySet(), state(generation(ageMillis = at), rejectAt3Days)!!.firedRules)
+        assertEquals(setOf(Rule.STALE), state(generation(ageMillis = at + 1), rejectAt3Days)!!.firedRules)
         val loud =
             RevoktPolicy.DEFAULT
                 .newBuilder()
@@ -125,14 +125,14 @@ class DataRulesTest {
                 .build()
         assertFalse(state(generation(ageMillis = DAY), loud)!!.stale)
         assertTrue(state(generation(ageMillis = DAY + 1), loud)!!.stale)
-        assertEquals(emptySet(), state(generation(ageMillis = 400 * DAY), loud)!!.rules, "rejectStaleAfter null")
+        assertEquals(emptySet(), state(generation(ageMillis = 400 * DAY), loud)!!.firedRules, "fireStaleAfter null")
     }
 
     @Test
     fun `DEFAULT never fires STALE, however old, and flags it past three days`() {
         val s = state(generation(ageMillis = 365 * DAY))!!
         assertTrue(s.stale)
-        assertEquals(emptySet(), s.rules)
+        assertEquals(emptySet(), s.firedRules)
         assertFalse(state(generation(ageMillis = 3 * DAY))!!.stale)
     }
 
@@ -145,23 +145,33 @@ class DataRulesTest {
                 .build()
         val s = state(generation(ageMillis = 400 * DAY), none)!!
         assertFalse(s.stale)
-        assertEquals(emptySet(), s.rules)
+        assertEquals(emptySet(), s.firedRules)
     }
 
     @Test
     fun `a seed generation fires STALE only with the persisted gate open`() {
         val old = 31 * DAY
-        assertEquals(emptySet(), state(generation(old, fromSeed = true, gateOpen = false), rejectAt3Days)!!.rules)
-        assertEquals(emptySet(), state(generation(old, fromSeed = true, gateOpen = false), RevoktPolicy.STRICT)!!.rules)
+        assertEquals(emptySet(), state(generation(old, fromSeed = true, gateOpen = false), rejectAt3Days)!!.firedRules)
+        assertEquals(
+            emptySet(),
+            state(generation(old, fromSeed = true, gateOpen = false), RevoktPolicy.STRICT)!!.firedRules,
+        )
         assertTrue(state(generation(old, fromSeed = true, gateOpen = false), RevoktPolicy.STRICT)!!.stale)
-        assertEquals(setOf(Rule.STALE), state(generation(old, fromSeed = true, gateOpen = true), rejectAt3Days)!!.rules)
-        assertEquals(setOf(Rule.STALE), state(generation(old, gateOpen = false), rejectAt3Days)!!.rules, "not a seed")
+        assertEquals(
+            setOf(Rule.STALE),
+            state(generation(old, fromSeed = true, gateOpen = true), rejectAt3Days)!!.firedRules,
+        )
+        assertEquals(
+            setOf(Rule.STALE),
+            state(generation(old, gateOpen = false), rejectAt3Days)!!.firedRules,
+            "not a seed",
+        )
     }
 
     @Test
     fun `STRICT fires STALE past 30 days`() {
-        assertEquals(emptySet(), state(generation(30 * DAY), RevoktPolicy.STRICT)!!.rules)
-        assertEquals(setOf(Rule.STALE), state(generation(30 * DAY + 1), RevoktPolicy.STRICT)!!.rules)
+        assertEquals(emptySet(), state(generation(30 * DAY), RevoktPolicy.STRICT)!!.firedRules)
+        assertEquals(setOf(Rule.STALE), state(generation(30 * DAY + 1), RevoktPolicy.STRICT)!!.firedRules)
     }
 
     @Test
@@ -169,7 +179,7 @@ class DataRulesTest {
         val s = state(generation(ageMillis = -DAY), rejectAt3Days)!!
         assertEquals(0L, s.ageMillis)
         assertFalse(s.stale)
-        assertEquals(emptySet(), s.rules)
+        assertEquals(emptySet(), s.firedRules)
     }
 
     @Test
@@ -177,8 +187,8 @@ class DataRulesTest {
         val s = state(generation(400 * DAY), RevoktPolicy.STRICT, now = null)!!
         assertNull(s.ageMillis)
         assertFalse(s.stale)
-        assertEquals(emptySet(), s.rules)
-        assertEquals(setOf(Rule.NO_DATA), state(noGeneration(), now = null)!!.rules)
+        assertEquals(emptySet(), s.firedRules)
+        assertEquals(setOf(Rule.NO_DATA), state(noGeneration(), now = null)!!.firedRules)
     }
 
     @Test
@@ -189,7 +199,7 @@ class DataRulesTest {
                 PolicyForm.of(dev.revokt.engine.policy.Preset.STRICT),
                 NOW,
             )
-        assertEquals(listOf(Rule.STALE), all.getValue(Dataset.CRLITE).rules.toList())
+        assertEquals(listOf(Rule.STALE), all.getValue(Dataset.CRLITE).firedRules.toList())
         assertEquals(listOf(Rule.NO_DATA, Rule.STALE), DATA_RULES.map { it.rule })
     }
 }

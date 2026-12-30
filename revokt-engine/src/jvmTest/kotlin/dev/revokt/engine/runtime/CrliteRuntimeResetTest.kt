@@ -172,7 +172,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
         states += evaluate(runtime)
         assertEquals(listOf<Pair<String?, Long>>(syncedId to before, syncedId to before), seen)
         assertEquals(listOf(syncedId, syncedId, seedId), states.map { it.generationId })
-        assertTrue(states.none { Rule.NO_DATA in it.rules }, "${states.map { it.rules }}")
+        assertTrue(states.none { Rule.NO_DATA in it.firedRules }, "${states.map { it.firedRules }}")
     }
 
     @Test
@@ -192,7 +192,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
         assertEquals(answer, old.prepared.query(anyQuery), "an evaluation that read the old snapshot finishes on it")
         assertEquals(emptyList(), engine.closed)
         assertEquals(setOf(StoreVersion.KEY), storage.inner.names())
-        assertTrue(Rule.NO_DATA in evaluate(runtime).rules)
+        assertTrue(Rule.NO_DATA in evaluate(runtime).firedRules)
     }
 
     @Test
@@ -249,7 +249,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
         assertEquals(syncedId, runtime.crlite().generationId)
         assertEquals(epoch, runtime.epoch())
         assertEquals(emptyList(), engine.closed)
-        assertTrue(Rule.NO_DATA !in evaluate(runtime).rules)
+        assertTrue(Rule.NO_DATA !in evaluate(runtime).firedRules)
         assertFalse(runtime.storeReadUnresolved, "the live generation is loaded: a sync applies the floor beside it")
         assertNull(runtime.skipUntilMillis(now + 2 * minute), "the first sync is due, to heal the store")
     }

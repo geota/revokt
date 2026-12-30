@@ -237,7 +237,7 @@ class ResetStateTest {
         assertSame(anchors, AnchorSnapshots.anchorMaterial(assertNotNull(tm.anchors).snapshot))
         assertEquals(seedId, revokt.crlite(after).generationId)
         assertTrue(revokt.crlite(after).fromSeed)
-        assertTrue(Rule.NO_DATA !in revokt.crlite(first).rules && Rule.NO_DATA !in revokt.crlite(after).rules)
+        assertTrue(Rule.NO_DATA !in revokt.crlite(first).firedRules && Rule.NO_DATA !in revokt.crlite(after).firedRules)
         assertTrue(Files.isRegularFile(root.resolve("store.version")))
         assertTrue(Files.exists(root.resolve(".lock")))
         // The lock is still held: a second instance on the same directory, after close(), starts as its owner.
@@ -280,7 +280,7 @@ class ResetStateTest {
         for (verdict in listOf(during.get(), afterwards)) {
             val crlite = revokt.crlite(assertNotNull(verdict))
             assertEquals(seedId, crlite.generationId)
-            assertTrue(Rule.NO_DATA !in crlite.rules, "${crlite.rules}")
+            assertTrue(Rule.NO_DATA !in crlite.firedRules, "${crlite.firedRules}")
         }
         assertEquals(0, revokt.status().wouldRejects.getValue(Rule.NO_DATA))
     }
@@ -370,7 +370,7 @@ class ResetStateTest {
         assertIs<IOException>(assertIs<IllegalStateException>(e.cause).cause)
         assertEquals(seedId, revokt.crliteId(), "the live generation is kept")
         val verdict = revokt.evaluate(chain)
-        assertTrue(Rule.NO_DATA !in revokt.crlite(verdict).rules)
+        assertTrue(Rule.NO_DATA !in revokt.crlite(verdict).firedRules)
         assertEquals(failures + 1, revokt.status().storeFailures)
         assertTrue(backend.names().none { it.endsWith("/current") }, "the pointer went before the blobs")
         assertTrue(backend.names().contains("store.version"))
@@ -404,7 +404,7 @@ class ResetStateTest {
                 assertSame(thrown, cause, what)
                 assertEquals(exposed, ref.snapshot.crlite !== before, what)
                 assertEquals(if (exposed) 0 else 1, engine.discards.get(), what)
-                val rules = revokt.evaluate(chain).rules
+                val rules = revokt.evaluate(chain).firedRules
                 assertTrue(Rule.NO_DATA !in rules && Rule.ENGINE_ERROR !in rules, "$what: $rules")
                 revokt.close()
             }
@@ -434,7 +434,7 @@ class ResetStateTest {
         assertFalse(inFlight.fromSeed, "the synced generation stays published during the reset")
         val after = revokt.crlite(revokt.evaluate(chain))
         assertTrue(after.fromSeed, "the seed is served once the reset swapped")
-        assertTrue(listOf(before, inFlight, after).none { Rule.NO_DATA in it.rules })
+        assertTrue(listOf(before, inFlight, after).none { Rule.NO_DATA in it.firedRules })
     }
 
     @Test

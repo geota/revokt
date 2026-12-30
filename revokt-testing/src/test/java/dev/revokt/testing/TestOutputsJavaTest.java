@@ -77,7 +77,7 @@ class TestOutputsJavaTest {
                 .pending(false)
                 .seedFormat(null)
                 .stale(true)
-                .rules(Set.of(Rule.STALE))
+                .firedRules(Set.of(Rule.STALE))
                 .build();
         List<Finding> findings = List.of(
                 TestOutputs.unsupportedAlgorithm("1.2.3", Layer.PATH, true),
@@ -90,20 +90,20 @@ class TestOutputsJavaTest {
                 TestOutputs.pathHit(Rule.ONECRL, Dataset.ONECRL, new byte[32], true, "record-1"),
                 TestOutputs.pathHit(Rule.DENYLIST, Dataset.DENYLIST, new byte[32], false));
         Verdict.Accepted accepted = TestOutputs.accepted(path)
-                .rules(Set.of(Rule.NO_SCTS))
+                .firedRules(Set.of(Rule.NO_SCTS))
                 .findings(findings)
                 .elapsedNanos(3L)
                 .crlite(crlite)
                 .dataStates(Map.of(Dataset.CRLITE, state))
                 .build();
         Verdict.Rejected rejected = TestOutputs.rejected(Rule.REVOKED, path)
-                .rules(Set.of(Rule.REVOKED, Rule.STALE))
+                .firedRules(Set.of(Rule.REVOKED, Rule.STALE))
                 .findings(Collections.emptyList())
                 .elapsedNanos(4L)
                 .crlite(crlite)
                 .dataStates(Map.of(Dataset.CRLITE, state))
                 .build();
-        assertEquals(Rule.REVOKED, rejected.getRule());
+        assertEquals(Rule.REVOKED, rejected.getRejectingRule());
         assertEquals(9, accepted.getFindings().size());
 
         X509Certificate leaf = FakePki.INSTANCE.leaf(FakePki.INSTANCE.nextSerial(), false, FakePki.INSTANCE.getCa())

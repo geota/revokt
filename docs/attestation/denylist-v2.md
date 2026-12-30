@@ -10,7 +10,7 @@ Sigstore, alongside an SLSA build provenance attestation of the same jar.
 The predicate repeats facts the jar already holds, so a reader can audit a denylist without unpacking it. Nothing
 signs the inputs: a Chromium commit, a crates.io index checksum and an NSS commit are pinned, not signed. This attestation
 is the denylist's whole authenticity, which revokt does not check at run time; the denylist can only add `DENYLIST`
-hits, and the distrust dates `DISTRUST` hits (onecrl.md §3, spec §10). Anyone can rebuild `/revokt/denylist.json` and
+hits, and the distrust dates `DISTRUST_AFTER` hits (onecrl.md §3, spec §10). Anyone can rebuild `/revokt/denylist.json` and
 `/revokt/distrust.json` from the inputs they name and compare them byte for byte (B152).
 
 ## Fields

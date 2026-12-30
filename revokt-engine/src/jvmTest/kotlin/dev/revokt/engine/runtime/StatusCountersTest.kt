@@ -55,7 +55,7 @@ class StatusCountersTest {
         Finding.DataState
             .Builder()
             .dataset(dataset)
-            .rules(rules)
+            .firedRules(rules)
             .stale(stale)
             .pending(pending)
             .build()
@@ -83,8 +83,8 @@ class StatusCountersTest {
     ): Verdict =
         Verdict.Rejected
             .Builder()
-            .rule(rule)
-            .rules(rules)
+            .rejectingRule(rule)
+            .firedRules(rules)
             .findings(listOf(path) + findings)
             .path(path)
             .dataStates(dataStates)
@@ -98,7 +98,7 @@ class StatusCountersTest {
     ): Verdict =
         Verdict.Accepted
             .Builder()
-            .rules(rules)
+            .firedRules(rules)
             .findings(listOf(path) + findings)
             .path(path)
             .dataStates(dataStates)
@@ -251,7 +251,7 @@ class StatusCountersTest {
         assertEquals(1, s.parseFailed.getValue(PathReason.PRODUCER_UNKEYABLE))
         assertEquals(s.fired.getValue(Rule.PARSE_FAILED), s.parseFailed.values.sum())
         assertEquals(1, s.fired.getValue(Rule.NOT_DER))
-        assertEquals(1, s.rejects.getValue(Rule.PARSE_FAILED), "rejects follow Verdict.rule")
+        assertEquals(1, s.rejects.getValue(Rule.PARSE_FAILED), "rejects follow Verdict.rejectingRule")
     }
 
     @Test

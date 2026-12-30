@@ -119,8 +119,8 @@ open class NoPathFixtures {
         vararg listed: FixtureCert,
     ) {
         val v = assertIs<Verdict.Rejected>(e.verdict)
-        assertEquals(rule, v.rule)
-        assertEquals(setOf(rule, Rule.valueOf(status.name)), v.rules)
+        assertEquals(rule, v.rejectingRule)
+        assertEquals(setOf(rule, Rule.valueOf(status.name)), v.firedRules)
         assertEquals(status, v.path.status)
         assertEquals(reason, v.path.reason)
         assertNull(v.path.anchorSha256)

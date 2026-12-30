@@ -112,7 +112,7 @@ class PrivateCaGuideTest : ExemptionFixtures() {
     ) {
         val name = "$row, $options"
         val failure = handshake(asking(options), listOf(rows.getValue(row), issuing.certificate))
-        val refused = failure?.cause<RevoktCertificateException>()?.verdict?.rule
+        val refused = failure?.cause<RevoktCertificateException>()?.verdict?.rejectingRule
         if (says == "works") {
             assertEquals(Rule.NO_SCTS.takeIf { policy === RevoktPolicy.STRICT }, refused, name)
             assertEquals(refused == null, failure == null, "$name: $failure")

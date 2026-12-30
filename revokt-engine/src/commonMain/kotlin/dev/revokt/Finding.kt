@@ -214,7 +214,7 @@ public abstract class Finding private constructor() {
         public val stale: Boolean = builder.stale
 
         /** The data rules that fired for this dataset (`NO_DATA`, `STALE`), in `Rule.PRECEDENCE` order. */
-        public val rules: Set<Rule> = builder.rules
+        public val firedRules: Set<Rule> = builder.firedRules
 
         /** A builder holding this finding's values. */
         internal fun newBuilder(): Builder =
@@ -228,7 +228,7 @@ public abstract class Finding private constructor() {
                 .pending(pending)
                 .seedFormat(seedFormat)
                 .stale(stale)
-                .rules(rules)
+                .firedRules(firedRules)
 
         /** Every field, named, in declaration order: equality, hashing and [toString] all read this one list. */
         private fun fields(): List<Pair<String, Any?>> =
@@ -242,7 +242,7 @@ public abstract class Finding private constructor() {
                 "pending" to pending,
                 "seedFormat" to seedFormat,
                 "stale" to stale,
-                "rules" to rules,
+                "firedRules" to firedRules,
             )
 
         override fun equals(other: Any?): Boolean = other is DataState && fields() == other.fields()
@@ -274,7 +274,7 @@ public abstract class Finding private constructor() {
                 private set
             internal var stale: Boolean = false
                 private set
-            internal var rules: Set<Rule> = emptySet()
+            internal var firedRules: Set<Rule> = emptySet()
                 private set
 
             public fun dataset(dataset: Dataset): Builder = apply { this.dataset = dataset }
@@ -296,8 +296,8 @@ public abstract class Finding private constructor() {
             public fun stale(stale: Boolean): Builder = apply { this.stale = stale }
 
             /** Replaces the fired rules with a read-only copy of [rules], in `Rule.PRECEDENCE` order. */
-            public fun rules(rules: Set<Rule>): Builder =
-                apply { this.rules = buildSet { Rule.PRECEDENCE.filterTo(this) { it in rules } } }
+            public fun firedRules(rules: Set<Rule>): Builder =
+                apply { firedRules = buildSet { Rule.PRECEDENCE.filterTo(this) { it in rules } } }
 
             public fun build(): DataState = DataState(this)
         }
@@ -401,7 +401,7 @@ public abstract class Finding private constructor() {
         // The constructor takes its Builder, so the accessor Kotlin emits for the nested Builder keeps one signature as
         // fields are added (the class is growable).
 
-        /** The path-level evidence rule the hit is for: `DENYLIST`, `ONECRL`, `CRLSET` or `DISTRUST`. */
+        /** The path-level evidence rule the hit is for: `DENYLIST`, `ONECRL`, `CRLSET` or `DISTRUST_AFTER`. */
         public val rule: Rule = requireNotNull(builder.rule) { "rule is not set" }
 
         /** The dataset whose generation hit. */
@@ -414,7 +414,7 @@ public abstract class Finding private constructor() {
 
         /**
          * The record that hit: the OneCRL record's `id`, the part of the CRLSet that matched (crlset.md), null for the
-         * denylist and for `DISTRUST`.
+         * denylist and for `DISTRUST_AFTER`.
          */
         public val recordId: String? = builder.recordId
 

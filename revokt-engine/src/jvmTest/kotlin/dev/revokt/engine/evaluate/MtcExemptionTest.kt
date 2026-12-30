@@ -33,8 +33,8 @@ class MtcExemptionTest {
         for (route in PlatformRoute.entries) {
             val rig = mtcRig(listOf(BoringMtc.ca, other.ca.der), policy)
             val v = assertIs<Verdict.Accepted>(route.evaluate(rig, BoringMtc.path), "$route")
-            assertEquals(setOf(Rule.MTC_UNCHECKED), v.rules)
-            assertEquals(Rule.MTC_UNCHECKED, assertIs<Verdict.Rejected>(route.evaluate(rig, other.path)).rule)
+            assertEquals(setOf(Rule.MTC_UNCHECKED), v.firedRules)
+            assertEquals(Rule.MTC_UNCHECKED, assertIs<Verdict.Rejected>(route.evaluate(rig, other.path)).rejectingRule)
         }
     }
 
@@ -44,7 +44,7 @@ class MtcExemptionTest {
         for (route in PlatformRoute.entries) {
             val rig = mtcRig(listOf(BoringMtc.ca), policy, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
             val v = assertIs<Verdict.Rejected>(route.evaluate(rig, BoringMtc.path), "$route")
-            assertEquals(setOf(Rule.MTC_UNCHECKED), v.rules)
+            assertEquals(setOf(Rule.MTC_UNCHECKED), v.firedRules)
         }
     }
 
@@ -62,7 +62,7 @@ class MtcExemptionTest {
             for (route in PlatformRoute.entries) {
                 val rig = mtcRig(listOf(m.ca.der), policy, onecrl(m.ca))
                 val v = assertIs<Verdict.Accepted>(route.evaluate(rig, m.path), "$route")
-                assertEquals(setOf(Rule.ONECRL, Rule.MTC_UNCHECKED), v.rules)
+                assertEquals(setOf(Rule.ONECRL, Rule.MTC_UNCHECKED), v.firedRules)
             }
         }
     }
