@@ -77,6 +77,9 @@ openssl x509 -in root.pem -outform DER | openssl dgst -sha256
 It is the hash of the whole certificate, not of its key as in [Distrusting a kind of key](distrusting-keys.md). When your company renews its root,
 the hash changes: list both with `root.certSha256 in ["<old>", "<new>"]` before the servers move.
 
+An exemption does not tell you whether your CA has revoked a certificate. On the JVM, the JDK can ask it:
+[Asking a private CA](private-ca.md).
+
 An `OkHttpClient` wired by hand with `sslContext()`, or with OkHttp's own `hostnameVerifier` set again, [shares connections](../../README.md#what-to-know-before-you-ship): a second host
 then gets the first one's verdict.
 

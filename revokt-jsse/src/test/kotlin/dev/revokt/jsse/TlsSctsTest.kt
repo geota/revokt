@@ -12,21 +12,15 @@ import dev.revokt.Rule
 import dev.revokt.Verdict
 import org.conscrypt.Conscrypt
 import org.junit.jupiter.api.Timeout
-import java.io.IOException
-import java.net.InetAddress
 import java.net.Socket
-import java.security.KeyStore
 import java.security.cert.X509Certificate
-import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLException
-import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSession
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509ExtendedTrustManager
 import javax.net.ssl.X509TrustManager
-import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -104,45 +98,7 @@ class TlsSctsTest : CtFixtures() {
     private fun conscryptServer(
         scts: ByteArray?,
         block: (Int) -> Unit,
-    ) {
-        val store = KeyStore.getInstance("PKCS12").apply { load(null) }
-        store.setKeyEntry("leaf", leafKeys.private, CharArray(0), chain.toTypedArray())
-        val keys =
-            KeyManagerFactory
-                .getInstance(
-                    KeyManagerFactory.getDefaultAlgorithm(),
-                ).apply { init(store, CharArray(0)) }
-        val context =
-            SSLContext
-                .getInstance(
-                    "TLS",
-                    Conscrypt.newProvider(),
-                ).apply { init(keys.keyManagers, null, null) }
-        val factory = context.serverSocketFactory
-        scts?.let { settings(factory).call("setSCTExtension", ByteArray::class.java, it) }
-        val loopback = InetAddress.getByName("localhost")
-        (factory.createServerSocket(0, 50, loopback) as SSLServerSocket).use { server ->
-            val accepting =
-                thread(isDaemon = true) {
-                    while (!server.isClosed) {
-                        try {
-                            (server.accept() as SSLSocket).use {
-                                it.soTimeout = TIMEOUT_MILLIS
-                                it.startHandshake()
-                                it.outputStream.write(1)
-                                it.outputStream.flush()
-                                it.inputStream.read()
-                            }
-                        } catch (_: IOException) {
-                            // A refused handshake, or the closed server.
-                        }
-                    }
-                }
-            block(server.localPort)
-            server.close()
-            accepting.join(TIMEOUT_MILLIS.toLong())
-        }
-    }
+    ) = servingWithConscrypt(chain, "setSCTExtension", scts, block)
 
     private class Seen(
         val presented: List<ByteArray>,
