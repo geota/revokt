@@ -190,7 +190,8 @@ internal class CandidateIndex private constructor(
     /**
      * One group (certificates sharing a raw subject, a canonical subject or an SKI), sorted by bytesHash, with its
      * family-compatible-first order precomputed at build for every signature class it can meet: an unknown signature
-     * (the group as it is), RSA, EC, and for EdDSA, ML-DSA and SLH-DSA each key OID in the group plus "none matches".
+     * (the group as it is), RSA, EC, and for EdDSA, ML-DSA, SLH-DSA and composite ML-DSA each key OID in the group plus
+     * "none matches".
      */
     private class Group(
         private val all: List<Cert>,

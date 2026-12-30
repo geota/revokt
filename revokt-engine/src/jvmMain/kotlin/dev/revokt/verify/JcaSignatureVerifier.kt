@@ -37,7 +37,7 @@ import java.util.Collections
  * preference order.
  *
  * - The tables: the signature OIDs RSA PKCS#1 v1.5 with SHA-2, `id-RSASSA-PSS`, ECDSA with SHA-2, Ed25519/448,
- *   ML-DSA-44/65/87 (RFC 9881), the 12 SLH-DSA sets and the composite ML-DSA OIDs (draft-ietf-lamps-pq-composite-sigs);
+ *   ML-DSA-44/65/87 (RFC 9881), the 12 SLH-DSA sets and the composite ML-DSA OIDs (RFC 10073);
  *   the key OIDs `rsaEncryption`, `id-RSASSA-PSS`, `id-ecPublicKey` and the same-OID keys; the named curves P-224,
  *   P-256, P-384, P-521 and brainpoolP256r1/384r1/512r1.
  * - [unsupportedOids] is the startup probe over those tables against the provider, run once at construction: a
