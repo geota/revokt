@@ -4,6 +4,7 @@
 package dev.revokt.jsse
 
 import dev.revokt.Enforcement
+import dev.revokt.Exemption
 import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
@@ -93,7 +94,7 @@ class PrivateCaGuideTest : ExemptionFixtures() {
         val exempt =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exemptAnchors(listOf(sha256(privateRoot.certificate.encoded)))
+                .exempt(Rule.NO_SCTS, Exemption.anchorCertIn(listOf(sha256(privateRoot.certificate.encoded))))
                 .build()
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT, exempt)) {
             // An instance for each cell: the number of delegates is limited.

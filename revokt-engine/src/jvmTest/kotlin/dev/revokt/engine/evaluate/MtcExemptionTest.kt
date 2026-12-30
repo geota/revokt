@@ -27,8 +27,8 @@ class MtcExemptionTest {
             .build()
 
     @Test
-    fun `exemptAnchors over a private MTC CA accepts its certificates, and no other CA's`() {
-        val policy = strict { exemptAnchors(listOf(ca)) }
+    fun `MTC_UNCHECKED exempted under a private MTC CA accepts its certificates, and no other CA's`() {
+        val policy = strict { exempt(Rule.MTC_UNCHECKED, Exemption.anchorCertIn(listOf(ca))) }
         val other = MtcWorld()
         for (route in PlatformRoute.entries) {
             val rig = mtcRig(listOf(BoringMtc.ca, other.ca.der), policy)
@@ -53,7 +53,7 @@ class MtcExemptionTest {
         // A path revokt built, out of date, shows an exemption of ONECRL no anchor (onecrl.md §4 "In date").
         for (dates in listOf(IN_DATE, OUT_OF_DATE)) {
             val m = MtcWorld(caValidity = dates, leafValidity = dates)
-            val anchor = Exemption.anchorIn(listOf(m.ca.bytesHash.toByteArray()))
+            val anchor = Exemption.anchorCertIn(listOf(m.ca.bytesHash.toByteArray()))
             val policy =
                 RevoktPolicy.DEFAULT
                     .newBuilder()

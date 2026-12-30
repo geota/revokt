@@ -146,7 +146,7 @@ class RevoktLifecycleObserverTest {
                 ran.countDown()
                 error("no instance in this row")
             }
-        // The production executor: two observers, as two observeLifecycle calls make.
+        // The production executor: two observers, as two syncOnForeground calls make.
         RevoktLifecycleObserver(provider).onStart(owner)
         RevoktLifecycleObserver(provider).onStart(owner)
         assertEquals("onStart returned while the provider is still held", 2L, ran.count)
@@ -386,7 +386,7 @@ class RevoktLifecycleObserverTest {
     private fun mainQueueIdle(): Boolean = Looper.getMainLooper().queue.isIdle
 
     @Test
-    fun `observeLifecycle on the main thread registers at once, and the process's onStart reaches the provider`() {
+    fun `syncOnForeground on the main thread registers at once, and the process's onStart reaches the provider`() {
         val called = CountDownLatch(1)
         val provider = Revokt.Provider { called.countDown().let { error("no instance in this row") } }
         val (counts, observer) =
@@ -408,7 +408,7 @@ class RevoktLifecycleObserverTest {
     }
 
     @Test
-    fun `observeLifecycle off the main thread posts its registration to the main looper`() {
+    fun `syncOnForeground off the main thread posts its registration to the main looper`() {
         val gate = CountDownLatch(1)
         // The main thread is held, so a posted registration cannot run before the queue below is read.
         val held = holdMain(gate)

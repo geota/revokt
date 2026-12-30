@@ -67,7 +67,7 @@ class ConditionAttackRouteTest {
                     exempt?.let {
                         exempt(
                             PolicyRule.DISTRUST_CONDITION,
-                            Exemption.anchorIn(listOf(sha256(it.encoded))),
+                            Exemption.anchorCertIn(listOf(sha256(it.encoded))),
                         )
                     }
                 }.build()

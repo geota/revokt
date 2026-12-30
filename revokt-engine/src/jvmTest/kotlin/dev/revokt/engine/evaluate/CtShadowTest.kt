@@ -116,10 +116,10 @@ class CtShadowTest {
             val shadow = assertNotNull(evaluated.shadow(conditioned.form))
             assertEquals(
                 a.bytesHash,
-                evaluated.verdict.path.anchorSha256
+                evaluated.verdict.path.anchorCertSha256
                     ?.toByteString(),
             )
-            assertEquals(b.bytesHash, shadow.path.anchorSha256?.toByteString())
+            assertEquals(b.bytesHash, shadow.path.anchorCertSha256?.toByteString())
             assertEquals(finding(CtStatus.MET), ct(shadow))
             assertEquals(calls, verifier.calls.size, second.label)
             assertEquals(
@@ -149,7 +149,7 @@ class CtShadowTest {
         // The first path fails CT under its issuer key, and the second would be excused: the first is reported all the same.
         for (list in listOf(logs, CtFixtures.logs(null))) {
             val v = evaluated(bad, otherKey, RevoktPolicy.STRICT, added = listOf(b), list = list).verdict
-            assertEquals(a.bytesHash, v.path.anchorSha256?.toByteString())
+            assertEquals(a.bytesHash, v.path.anchorCertSha256?.toByteString())
             assertIs<Verdict.Rejected>(v)
         }
     }

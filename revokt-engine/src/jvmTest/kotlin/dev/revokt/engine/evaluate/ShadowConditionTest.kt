@@ -46,7 +46,7 @@ class ShadowConditionTest {
         engine: StubEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
     ): Run = cw.run(presented, listOf(a, b), enforced, engine = engine)
 
-    private fun anchor(v: Verdict): ByteString? = v.path.anchorSha256?.toByteString()
+    private fun anchor(v: Verdict): ByteString? = v.path.anchorCertSha256?.toByteString()
 
     @Test
     fun `each policy reports its own path, as if it were the enforced one`() {

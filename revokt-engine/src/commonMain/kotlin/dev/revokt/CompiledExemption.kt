@@ -51,7 +51,7 @@ public class CompiledExemption private constructor(
 
     /** The hash of the root the path ends at; null where there is none, the path is out of date, or it is not known to be one. */
     private fun ExemptionContext.root(): String? =
-        path.anchorSha256
+        path.anchorCertSha256
             ?.takeIf { rootPlaced() }
             ?.toByteString()
             ?.hex()

@@ -260,7 +260,7 @@ class TestOutputsTest {
         val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).build()
         assertNull(path.reason)
         assertEquals(emptyList(), path.issuerSpkiSha256s)
-        assertNull(path.anchorSha256)
+        assertNull(path.anchorCertSha256)
         val accepted = TestOutputs.accepted(path).build()
         assertEquals(emptySet(), accepted.firedRules)
         assertEquals(emptyList(), accepted.findings)
@@ -333,20 +333,6 @@ class TestOutputsTest {
     }
 
     @Test
-    fun `an event is enforced exactly for a Rejected verdict under ENFORCE`() {
-        val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).build()
-        for (verdict in listOf(TestOutputs.accepted(path).build(), TestOutputs.rejected(Rule.REVOKED, path).build())) {
-            for (enforcement in Enforcement.entries) {
-                val event = TestOutputs.revoktEvent(1, 2, ByteArray(32), verdict, enforcement).build()
-                assertEquals(
-                    verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE,
-                    event.rejectedUnderEnforce,
-                )
-            }
-        }
-    }
-
-    @Test
     fun `an ExemptionContext host is normalised, and a chain keeps a certificate that does not parse`() {
         val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).build()
         val context = TestOutputs.exemptionContext(Rule.NO_ISSUER, chainOf(), path, 5).host("Foo.Example.").build()
@@ -378,7 +364,7 @@ class TestOutputsTest {
             )
         for ((byte, lifts) in listOf(0x0a to true, 0x0b to false, null to false)) {
             val anchor = byte?.let { b -> ByteArray(32) { b.toByte() } }
-            val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).anchorSha256(anchor).build()
+            val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).anchorCertSha256(anchor).build()
             val context = TestOutputs.exemptionContext(Rule.NO_SCTS, chainOf(), path, 5).build()
             assertEquals(lifts, exemption.isExempt(context), "$byte")
         }
@@ -605,12 +591,12 @@ class TestOutputsTest {
                     PathStatus.FOUND,
                     ChainSource.RECONSTRUCTED,
                 ).issuerSpkiSha256s(keys)
-                .anchorSha256(key)
+                .anchorCertSha256(key)
         keys.clear()
         key[0] = 9
         val path = pathBuilder.build()
         assertContentEquals(ByteArray(32) { 1 }, path.issuerSpkiSha256s.single())
-        assertContentEquals(ByteArray(32) { 1 }, path.anchorSha256)
+        assertContentEquals(ByteArray(32) { 1 }, path.anchorCertSha256)
 
         val rules = mutableSetOf(Rule.NO_SCTS)
         val findings = mutableListOf<Finding>(TestOutputs.exempted(Rule.NO_SCTS))
@@ -772,7 +758,7 @@ class TestOutputsTest {
                 .path(p.status, p.source)
                 .reason(p.reason)
                 .issuerSpkiSha256s(p.issuerSpkiSha256s)
-                .anchorSha256(p.anchorSha256)
+                .anchorCertSha256(p.anchorCertSha256)
                 .build()
 
         fun rebuild(c: Finding.Crlite): Finding.Crlite =

@@ -10,6 +10,10 @@ import okio.ByteString.Companion.toByteString
  * One verdict of a handshake or of `Revokt.evaluate` (spec §4 `RevoktEvent`, §5.1 flow step 3b), as a `RevoktListener`
  * receives it: emitted on every verdict computed under `ENFORCE` or `OBSERVE`, never by `Evaluator.evaluate`. An output type: a
  * value with a private constructor and an internal builder, equal by content; the `ByteArray` getters return copies.
+ *
+ * The verdict was enforced when `verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE`: a handshake then fails
+ * with a `RevoktCertificateException`. An event of `Revokt.evaluate` is no blocked connection: that method returns the
+ * verdict, and nothing in the event tells the two apart.
  */
 public class RevoktEvent private constructor(
     builder: Builder,
@@ -50,13 +54,6 @@ public class RevoktEvent private constructor(
     /** The enforcement the evaluation read, once (spec §4 `revokt.enforcement`). */
     public val enforcement: Enforcement = requireNotNull(builder.enforcement) { "enforcement is not set" }
 
-    /**
-     * True exactly when [verdict] is `Rejected` and [enforcement] is `ENFORCE`. A handshake throws
-     * `RevoktCertificateException` for such a verdict. `Revokt.evaluate` returns it; what that method throws is about a
-     * chain the platform rejects, or a call that has no verdict.
-     */
-    public val rejectedUnderEnforce: Boolean = verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE
-
     /** Every field, named, in declaration order: equality, hashing and [toString] all read this one list. */
     private fun fields(): List<Pair<String, Any?>> =
         listOf(
@@ -69,7 +66,6 @@ public class RevoktEvent private constructor(
             "verdict" to verdict,
             "shadowVerdict" to shadowVerdict,
             "enforcement" to enforcement,
-            "rejectedUnderEnforce" to rejectedUnderEnforce,
         )
 
     override fun equals(other: Any?): Boolean = other is RevoktEvent && fields() == other.fields()

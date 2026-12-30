@@ -48,8 +48,8 @@ class EvaluatorRuleModelTest {
         generation: DatasetGeneration? = generation(),
     ): Verdict = EvaluatorRig(honest, policy, snapshot(generation), StubEngine.always(crlite)).presented(chain)
 
-    private fun anchorIn(vararg anchors: FixtureCert): Exemption =
-        Exemption.anchorIn(anchors.map { it.bytesHash.toByteArray() })
+    private fun anchorCertIn(vararg anchors: FixtureCert): Exemption =
+        Exemption.anchorCertIn(anchors.map { it.bytesHash.toByteArray() })
 
     @Test
     fun `Verdict rule is the first fired, non-exempted REJECT rule`() {
@@ -61,12 +61,12 @@ class EvaluatorRuleModelTest {
         val exempting =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exempt(Rule.NO_SCTS, anchorIn(h.root))
+                .exempt(Rule.NO_SCTS, anchorCertIn(h.root))
                 .build()
         val v = verdictOf(exempting, CrliteQueryResult.NO_SCTS, old)
         assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(listOf(Rule.NO_SCTS), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
-        val both = exempting.newBuilder().exempt(Rule.STALE, anchorIn(h.root)).build()
+        val both = exempting.newBuilder().exempt(Rule.STALE, anchorCertIn(h.root)).build()
         val accepted = verdictOf(both, CrliteQueryResult.NO_SCTS, old)
         assertIs<Verdict.Accepted>(accepted)
         assertNull(accepted.rejectingRule)
@@ -128,7 +128,7 @@ class EvaluatorRuleModelTest {
     }
 
     @Test
-    fun `fireStaleAfter(CRLITE, 3 d) rejects STALE, and an anchorIn exemption accepts it`() {
+    fun `fireStaleAfter(CRLITE, 3 d) rejects STALE, and an anchorCertIn exemption accepts it`() {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
@@ -142,7 +142,7 @@ class EvaluatorRuleModelTest {
             val v = verdictOf(policy, generation = gen)
             assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rejectingRule, case)
             assertEquals(setOf(Rule.STALE), v.dataStates.getValue(Dataset.CRLITE).firedRules, case)
-            val exempt = policy.newBuilder().exempt(Rule.STALE, anchorIn(h.root)).build()
+            val exempt = policy.newBuilder().exempt(Rule.STALE, anchorCertIn(h.root)).build()
             val e = verdictOf(exempt, generation = gen)
             assertIs<Verdict.Accepted>(e, case)
             assertEquals(listOf(Rule.STALE), e.findings.filterIsInstance<Finding.Exempted>().map { it.rule }, case)

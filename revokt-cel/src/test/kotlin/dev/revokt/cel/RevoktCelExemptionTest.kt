@@ -214,7 +214,7 @@ class RevoktCelExemptionTest {
                         .status(if (platformOnly) PathStatus.NO_ISSUER else PathStatus.FOUND)
                         .source(ChainSource.RECONSTRUCTED)
                         .reason(PathReason.PLATFORM_ONLY.takeIf { platformOnly })
-                        .anchorSha256(HexFormat.of().parseHex(root))
+                        .anchorCertSha256(HexFormat.of().parseHex(root))
                         .build(),
                 ).host(host)
                 .nowMillis(0)

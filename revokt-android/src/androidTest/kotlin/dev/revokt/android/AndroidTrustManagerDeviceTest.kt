@@ -374,7 +374,7 @@ class AndroidTrustManagerDeviceTest {
         val (verdict, line) = handshake(preloaded(intermediate.certificate), delegate, arrayOf(leaf.certificate), BASE)
         assertEquals(line, PathStatus.FOUND, verdict.path.status)
         assertTrue(line, "terminalKind=ANCHOR" in line)
-        assertArrayEquals(sha256(root.certificate), verdict.path.anchorSha256)
+        assertArrayEquals(sha256(root.certificate), verdict.path.anchorCertSha256)
         // Before any install the same chain is the named residual.
         val (before, beforeLine) = handshake(preloaded(), delegate, arrayOf(leaf.certificate), BASE)
         assertEquals(beforeLine, PathStatus.NO_ISSUER, before.path.status)
@@ -393,7 +393,7 @@ class AndroidTrustManagerDeviceTest {
         val (verdict, line) = handshake(preloaded(cross), delegate, chain, BASE)
         assertEquals(line, PathStatus.FOUND, verdict.path.status)
         assertTrue(line, "terminalKind=ANCHOR" in line)
-        assertArrayEquals(sha256(current.certificate), verdict.path.anchorSha256)
+        assertArrayEquals(sha256(current.certificate), verdict.path.anchorCertSha256)
         val (before, beforeLine) = handshake(preloaded(), delegate, chain, BASE)
         assertEquals(beforeLine, PathReason.PLATFORM_ONLY, before.path.reason)
     }
@@ -412,7 +412,7 @@ class AndroidTrustManagerDeviceTest {
         val (verdict, line) = handshake(preloaded(unrelated.certificate), delegate, arrayOf(leaf.certificate), BASE)
         assertEquals(line, PathStatus.NO_ISSUER, verdict.path.status)
         assertEquals(line, PathReason.PLATFORM_ONLY, verdict.path.reason)
-        assertNull(verdict.path.anchorSha256)
+        assertNull(verdict.path.anchorCertSha256)
     }
 
     @Test
@@ -423,7 +423,7 @@ class AndroidTrustManagerDeviceTest {
         val (verdict, line) = handshake(preloaded(public.certificate), CtGapDelegate(app, setOf(OWN)), leaf.array, OWN)
         assertEquals(line, PathStatus.FOUND, verdict.path.status)
         assertTrue(line, "terminalKind=PRELOAD" in line)
-        assertNull("a PRELOAD path has no anchor", verdict.path.anchorSha256)
+        assertNull("a PRELOAD path has no anchor", verdict.path.anchorCertSha256)
     }
 
     /** Whether [type] declares the 5-arg `checkServerTrusted` publicly, non-publicly, or not at all (as reflection sees it). */

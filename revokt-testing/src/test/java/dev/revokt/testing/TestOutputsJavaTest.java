@@ -62,7 +62,7 @@ class TestOutputsJavaTest {
         Finding.Path path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED)
                 .reason(null)
                 .issuerSpkiSha256s(List.of(KEY))
-                .anchorSha256(KEY)
+                .anchorCertSha256(KEY)
                 .build();
         Finding.Crlite crlite = TestOutputs.crlite(CrliteQueryResult.REVOKED)
                 .issuerSpkiSha256(KEY)
@@ -142,7 +142,7 @@ class TestOutputsJavaTest {
                 .leafSerial(new byte[] {1})
                 .shadowVerdict(accepted)
                 .build();
-        assertTrue(event.getRejectedUnderEnforce());
+        assertEquals(Enforcement.ENFORCE, event.getEnforcement());
 
         RevoktCounters counters = TestOutputs.revoktCounters()
                 .evaluations(1L)

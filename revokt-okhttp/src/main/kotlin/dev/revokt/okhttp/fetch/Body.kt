@@ -54,7 +54,7 @@ internal fun decoded(
         val described =
             name.equals("Content-Encoding", ignoreCase = true) || name.equals("Content-Length", ignoreCase = true)
         // After inflating, the two headers describe bytes the caller never sees.
-        if (!(inflate && described)) builder.header(name, headers.value(i))
+        if (!(inflate && described)) builder.addHeader(name, headers.value(i))
     }
     val source = response.body?.source() ?: return builder.build()
     // A 304 or 204 that names gzip has no body to inflate.

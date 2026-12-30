@@ -48,6 +48,7 @@ private const val AUTH_TYPE = "UNKNOWN"
  *   `StrictMode.allowThreadDiskReads()` as [anchors] is; null when the store cannot be read or has none.
  * - `canonicalSubject` is the interface default, `X500Principal.getName(CANONICAL)`.
  */
+@RevoktInternalApi
 public class AndroidPlatformTrust : PlatformTrust {
     private val delegate: X509TrustManager by lazy {
         val algorithm = TrustManagerFactory.getDefaultAlgorithm()
@@ -117,7 +118,6 @@ public class AndroidPlatformTrust : PlatformTrust {
         return issuers?.toList().orEmpty()
     }
 
-    @OptIn(RevoktInternalApi::class)
     override fun systemAnchors(): SystemAnchors? {
         val previous = StrictMode.allowThreadDiskReads()
         return try {

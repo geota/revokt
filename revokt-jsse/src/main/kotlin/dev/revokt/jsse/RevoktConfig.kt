@@ -232,12 +232,11 @@ private fun requirePlatformTrust(builder: Revokt.Builder) {
     val trust = builder.platformTrust
     val android = AndroidRuntime.isAndroidPlatformTrust(trust)
     require(android || !AndroidRuntime.isAndroid) {
-        "PLATFORM_TRUST_MISMATCH: this is an Android runtime and platformTrust is " +
-            "${trust.javaClass.name}: use AndroidPlatformTrust() from revokt-android, the default when " +
-            "revokt-android is on the class path (spec §4)"
+        "PLATFORM_TRUST_MISMATCH: this is an Android runtime, and revokt would read its trust store through " +
+            "${trust.javaClass.name}: add revokt-android to the app, which revokt then finds by itself (spec §4)"
     }
     require(!android || builder.storage != null) {
-        "STORAGE_UNSET: AndroidPlatformTrust with no storage: set storage = " +
+        "STORAGE_UNSET: on Android the store needs a place: set storage = " +
             "AndroidStorage.noBackup(context, name) or deviceProtected(context, name), or RevoktStorage.inMemory() " +
             "explicitly (spec §3, §4)"
     }

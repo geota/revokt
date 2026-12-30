@@ -234,7 +234,7 @@ class DistrustPathTest {
     fun `an allowed or exempt hit of another rule does not pick a path past the date`() {
         // The path to A is listed and dated, B's is listed alone. Neither is clean, so the first found is reported, and it
         // answers with every hit of its own.
-        val anchorB = Exemption.anchorIn(listOf(b.bytesHash.toByteArray()))
+        val anchorB = Exemption.anchorCertIn(listOf(b.bytesHash.toByteArray()))
         val policies =
             listOf(
                 RevoktPolicy.DEFAULT
@@ -294,7 +294,7 @@ class DistrustPathTest {
 
     @Test
     fun `an exemption by anchor lifts the hit on a path in date and sees no anchor on one that is not`() {
-        val anchored = Exemption.anchorIn(listOf(a.bytesHash.toByteArray()))
+        val anchored = Exemption.anchorCertIn(listOf(a.bytesHash.toByteArray()))
         val exempt =
             RevoktPolicy.STRICT
                 .newBuilder()
@@ -306,13 +306,6 @@ class DistrustPathTest {
         val old = cw.expired { cw.cross(i, a) }
         val lenient = exempt.newBuilder().rule(Rule.DISTRUST_AFTER_UNCHECKED, Outcome.ALLOW).build()
         run(end, old, policy = lenient).rejectedBy(Rule.DISTRUST_AFTER, Rule.DISTRUST_AFTER_UNCHECKED)
-        // exemptAnchors covers no evidence rule.
-        val anchors =
-            RevoktPolicy.STRICT
-                .newBuilder()
-                .exemptAnchors(listOf(a.bytesHash.toByteArray()))
-                .build()
-        run(end, i, policy = anchors).rejectedBy(Rule.DISTRUST_AFTER)
     }
 
     @Test

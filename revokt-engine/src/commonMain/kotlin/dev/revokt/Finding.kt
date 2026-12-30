@@ -38,7 +38,7 @@ public abstract class Finding private constructor() {
 
         private val issuerSpkis: List<ByteString> = builder.issuerSpkiSha256s
 
-        private val anchor: ByteString? = builder.anchorSha256
+        private val anchor: ByteString? = builder.anchorCertSha256
 
         init {
             val explained =
@@ -59,7 +59,7 @@ public abstract class Finding private constructor() {
         public val issuerSpkiSha256s: List<ByteArray> get() = issuerSpkis.map { it.toByteArray() }
 
         /** The SHA-256 of the reported path's anchor DER; null when the reported path is empty. A fresh copy. */
-        public val anchorSha256: ByteArray? get() = anchor?.toByteArray()
+        public val anchorCertSha256: ByteArray? get() = anchor?.toByteArray()
 
         /** A builder holding this finding's values. */
         internal fun newBuilder(): Builder =
@@ -68,7 +68,7 @@ public abstract class Finding private constructor() {
                 .source(source)
                 .reason(reason)
                 .issuerSpkiSha256s(issuerSpkiSha256s)
-                .anchorSha256(anchorSha256)
+                .anchorCertSha256(anchorCertSha256)
 
         /** Every field, named, in declaration order: equality, hashing and [toString] all read this one list. */
         private fun fields(): List<Pair<String, Any?>> =
@@ -77,7 +77,7 @@ public abstract class Finding private constructor() {
                 "source" to source,
                 "reason" to reason,
                 "issuerSpkiSha256s" to issuerSpkis,
-                "anchorSha256" to anchor,
+                "anchorCertSha256" to anchor,
             )
 
         override fun equals(other: Any?): Boolean = other is Path && fields() == other.fields()
@@ -98,7 +98,7 @@ public abstract class Finding private constructor() {
                 private set
             internal var issuerSpkiSha256s: List<ByteString> = emptyList()
                 private set
-            internal var anchorSha256: ByteString? = null
+            internal var anchorCertSha256: ByteString? = null
                 private set
 
             public fun status(status: PathStatus): Builder = apply { this.status = status }
@@ -111,7 +111,8 @@ public abstract class Finding private constructor() {
             public fun issuerSpkiSha256s(sha256s: List<ByteArray>): Builder =
                 apply { issuerSpkiSha256s = sha256s.map { it.toByteString() } }
 
-            public fun anchorSha256(sha256: ByteArray?): Builder = apply { anchorSha256 = sha256?.toByteString() }
+            public fun anchorCertSha256(sha256: ByteArray?): Builder =
+                apply { anchorCertSha256 = sha256?.toByteString() }
 
             public fun build(): Path = Path(this)
         }

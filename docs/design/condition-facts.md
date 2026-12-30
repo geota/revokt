@@ -39,7 +39,7 @@ file. "Spec" is [the spec](../spec/revokt-spec.md), and its §4.2 is M4's.
 | `path.platformOnly` | bool | no | yes | the path's reason is `PLATFORM_ONLY` |
 
 **Key hashes.** A hash names one encoding of a key. The same key encoded in another way has another hash, so list each known one.
-A condition blocks a root's key, however often its certificate is reissued. An exemption trusts one certificate, as `anchorIn`
+A condition blocks a root's key, however often its certificate is reissued. An exemption trusts one certificate, as `anchorCertIn`
 does, so a renewed root needs a new decision.
 
 **`cert.rsaBits`** covers the three RSA identifiers of `KeyAlgorithmReader`. No reader today does: `StrictDer` checks two of them
@@ -186,7 +186,7 @@ that an app can load as data:
 |---|---|
 | `host.dns == "a.example"` | `hostIn` |
 | `dnsWithin(host.dns, "corp.example")` | `hostSuffixIn` |
-| `root.certSha256 == "<hash>"` | `anchorIn` |
+| `root.certSha256 == "<hash>"` | `anchorCertIn` |
 | `path.platformOnly` | `platformOnly()` |
 
 | Case | Rules | Expression |
@@ -212,10 +212,10 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
 - **It must name something.** `compileExemption` and `parse` refuse one that lifts a rule for a host and a root that are both not
   listed, whatever the path's reason. That refuses `path.platformOnly` alone, `host.dns != "a.example"` and `root.certSha256 !=
   "<hash>"`.
-- **Its root is one M4 can place, for every rule.** `anchorIn` takes the path's last certificate as it is, for all but M4's
+- **Its root is one M4 can place, for every rule.** `anchorCertIn` takes the path's last certificate as it is, for all but M4's
   rules. So the engine must hand a compiled exemption the placement, which `ExemptionContext` does not show. The cost: an intermediate that a
   `<domain-config>` trusts for one host cannot be exempted by `root.certSha256`, only by host.
-- It reads the same `ExemptionContext` as `anchorIn`, already filtered for its rule. Where that shows no root, the root is unknown:
+- It reads the same `ExemptionContext` as `anchorCertIn`, already filtered for its rule. Where that shows no root, the root is unknown:
   an empty path, one that ends at a preload certificate, a path out of date, and the other cases spec §4.2 hides it in.
 - What can be exempted does not change. `DISTRUST_CONDITION_UNCHECKED`, `REVOKED`, `DENYLIST` and `CRLSET` cannot. An exemption of `DISTRUST_CONDITION`
   still lifts the whole condition, so an exception for one root belongs in the condition (§1, last row).

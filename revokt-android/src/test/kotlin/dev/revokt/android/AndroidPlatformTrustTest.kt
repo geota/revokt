@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+@file:OptIn(RevoktInternalApi::class)
+
 package dev.revokt.android
 
 import android.os.StrictMode
@@ -10,6 +12,7 @@ import dev.revokt.Enforcement
 import dev.revokt.Exemption
 import dev.revokt.LogLevel
 import dev.revokt.PkixPathBuilderFallback
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
 import dev.revokt.Rule

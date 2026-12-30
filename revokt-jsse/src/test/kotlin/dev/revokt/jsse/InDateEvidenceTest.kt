@@ -69,7 +69,7 @@ class InDateEvidenceTest : EvidenceFixtures() {
                     assertTrue(accepts(platform, chain), at)
                     val v = assertIs<Verdict.Rejected>(revokt.evaluate(chain, null, platform), "$rule, $at")
                     assertEquals(setOf(rule), v.firedRules, at)
-                    assertContentEquals(sha256(root.certificate.encoded), v.path.anchorSha256, at)
+                    assertContentEquals(sha256(root.certificate.encoded), v.path.anchorCertSha256, at)
                 }
                 // In date it is a second path the platform could take, and clean.
                 for ((at, chain) in chains(twin(issuing, CURRENT))) {

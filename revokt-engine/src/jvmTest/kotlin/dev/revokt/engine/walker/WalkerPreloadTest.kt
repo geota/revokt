@@ -123,7 +123,7 @@ class WalkerPreloadTest {
             val d = WalkerHarness.decide(row, fallback, platformOnly = true, harness = false)
             assertEquals(PathStatus.FOUND, d.path.status)
             assertNull(d.path.reason)
-            assertNull(d.path.anchorSha256, "a PRELOAD path has no anchor")
+            assertNull(d.path.anchorCertSha256, "a PRELOAD path has no anchor")
             assertEquals(TerminalKind.PRELOAD, d.detail.terminalKind)
             assertEquals(1, d.detail.pathsFound)
             assertNull(d.detail.walkerReason, "the walk was Found")

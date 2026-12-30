@@ -20,7 +20,7 @@ class MyWorkApp :
         super.onCreate()
         revokt = Revokt { sources { seed(SeedSource.none()) } }
         // region android-work
-        // In onCreate, instead of RevoktAndroid.observeLifecycle(this): the same observer, and a sync every 6 h.
+        // In onCreate, instead of RevoktAndroid.syncOnForeground(this): the same observer, and a sync every 6 h.
         RevoktWork.install(this, this)
         // endregion android-work
     }

@@ -94,9 +94,9 @@ class FetchSeamTest {
             FetchResponse
                 .Builder()
                 .status(200)
-                .header("ETag", "\"1\"")
-                .header("Set-Cookie", "a=1")
-                .header("Set-Cookie", "b=2")
+                .addHeader("ETag", "\"1\"")
+                .addHeader("Set-Cookie", "a=1")
+                .addHeader("Set-Cookie", "b=2")
                 .body(body)
                 .build()
         val of = FetchResponse.of(200, headers, body)
@@ -139,7 +139,7 @@ class FetchSeamTest {
         assertEquals(emptyMap(), r.headers)
         assertFailsWith<IllegalArgumentException> { FetchResponse.Builder().build() }
         assertNotEquals(r, r.newBuilder().status(200).build())
-        assertNotEquals(r, r.newBuilder().header("Retry-After", "1").build())
+        assertNotEquals(r, r.newBuilder().addHeader("Retry-After", "1").build())
         assertNotEquals(r, r.newBuilder().body(byteArrayOf(0)).build())
         assertNotEquals<Any>(r, 304)
         // A body can be a whole filter: it prints as its size.

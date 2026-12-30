@@ -35,7 +35,7 @@
 }
 
 # The §5.2 lifecycle observer (android.md "The lifecycle observer"): kept by name with its callback only where the class
-# is live, so an app that never calls observeLifecycle drops it, and MinifiedConsumerTest still resolves it by name in
+# is live, so an app that never calls syncOnForeground drops it, and MinifiedConsumerTest still resolves it by name in
 # one that does. AndroidX Lifecycle is compileOnly (spec §3), so an app without it must not fail R8 on the observer's
 # references to it.
 -if class dev.revokt.android.RevoktLifecycleObserver

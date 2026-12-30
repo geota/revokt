@@ -61,7 +61,7 @@ fun enforce(
 // region exempt
 fun RevoktPolicy.trusting(privateRoot: X509Certificate): RevoktPolicy {
     val sha256 = MessageDigest.getInstance("SHA-256").digest(privateRoot.encoded)
-    return newBuilder().exempt(Rule.DISTRUST_CONDITION, Exemption.anchorIn(listOf(sha256))).build()
+    return newBuilder().exempt(Rule.DISTRUST_CONDITION, Exemption.anchorCertIn(listOf(sha256))).build()
 }
 // endregion exempt
 

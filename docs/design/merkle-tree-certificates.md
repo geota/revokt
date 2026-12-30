@@ -179,8 +179,8 @@ it ships.
 | MTC today | `PARSE_FAILED(PRODUCER_UNKEYABLE)` | allow | reject, **not** exemptable |
 | MTC after step A | `MTC_UNCHECKED` | allow | reject, exemptable |
 
-`exemptAnchors(...)`, which the spec recommends for an enterprise CA under `STRICT` (spec §8), covers it, so it works for a
-private MTC CA with no change.
+The recipe that the spec recommends for an enterprise CA under `STRICT` (spec §8) exempts it, so it works for a
+private MTC CA.
 
 **This moves one existing rejection.** A custom policy built on `DEFAULT` that rejects `PARSE_FAILED` rejects MTCs today and
 would accept them after step A, unless it also rejects `MTC_UNCHECKED`. The change comes from code, not from downloaded data,
@@ -332,7 +332,7 @@ Step A:
   `verifiedPath`.
 - `MtcPathTest` "the leaf's algorithm alone is not enough", and the same for the anchor's extension alone.
 - `MtcRevocationTest`: denylist, OneCRL and CRLSet hits on the leaf and on the CA.
-- `MtcExemptionTest`: `exemptAnchors` over a private MTC CA under `STRICT`.
+- `MtcExemptionTest`: `MTC_UNCHECKED` exempted under a private MTC CA in `STRICT`.
 - An emulator probe, `MtcPlatformDeviceTest`, that records whether the image accepts an MTC from a CA the test installs (§8).
   **It is the trigger for step B.**
 

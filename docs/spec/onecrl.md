@@ -381,11 +381,10 @@ still rejected, as at step 6. An issuer the parser cannot read is dropped (§5.1
 path that ends at a preloaded intermediate and drops a certificate that is not DER, so it rejects such a chain in either
 form (B171).
 
-**Exemptions.** `ONECRL` is exemptable by any predicate passed to an explicit `exempt()`; `anchorIn` on
-`Verdict.path`'s anchor is the enterprise-CA example, not a limit. `exemptAnchors` never covers it, since it skips
-evidence rules (§4; `RevoktPolicyTest`). With no path there is no anchor, so `anchorIn` never matches. When
-`Verdict.path` is not in date ("In date"), by revokt's own clock, revokt takes it for a path that is not the platform's, so an exemption of any rule, `exemptAnchors`' included, sees it without its
-anchor and `anchorIn` does not match either: a server could otherwise present an expired certificate the exempt anchor
+**Exemptions.** `ONECRL` is exemptable by any predicate passed to an explicit `exempt()`; `anchorCertIn` on
+`Verdict.path`'s anchor is the enterprise-CA example, not a limit (§4; `RevoktPolicyTest`). With no path there is no anchor, so `anchorCertIn` never matches. When
+`Verdict.path` is not in date ("In date"), by revokt's own clock, revokt takes it for a path that is not the platform's, so an exemption of any rule sees it without its
+anchor and `anchorCertIn` does not match either: a server could otherwise present an expired certificate the exempt anchor
 issued beside a chain to another anchor (`AnchorInDateTest`). `Verdict.path` itself keeps the anchor. What it costs, and only on a path the walk or the re-walk built with a certificate above the leaf and below the anchor that has expired, is not yet valid or
 has no dates the parser read ("In date"; this rule hides no anchor of the paths taken as they are, so `MTC_UNCHECKED` never fires on one that does not):
 - An exemption that names the anchor stops there. With a wrong clock that is so when the clock puts such a certificate outside its dates.

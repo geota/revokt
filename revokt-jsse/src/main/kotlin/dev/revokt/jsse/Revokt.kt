@@ -1332,7 +1332,7 @@ public class Revokt private constructor(
 
     /**
      * Supplies the instance a background trigger syncs (spec §4 `Revokt.Provider`): the §5.2 lifecycle observer
-     * (`RevoktAndroid.observeLifecycle`) and the WorkManager worker call [revokt] at each run. It may return a `CREATED`
+     * (`RevoktAndroid.syncOnForeground`) and the WorkManager worker call [revokt] at each run. It may return a `CREATED`
      * instance, which the trigger starts itself, or a `STARTED` one; a direct `sync()` in `CREATED` or after [close]
      * throws [IllegalStateException]. It must return the same instance on every call, the app's one per store: a new
      * instance per call fails to start on a persistent store, which one started instance already holds, and on
@@ -1425,13 +1425,15 @@ public class Revokt private constructor(
         private var trust: PlatformTrust? = null
 
         /**
-         * The platform's TLS stack as revokt reads it (spec §3, §4, §5.2, §5.3). Default: auto-detected at the first read
+         * The platform's TLS stack as revokt reads it (spec §3, §4, §5.2, §5.3). An app passes its own trust manager to
+         * [Revokt.trustManager] or [Revokt.sslContext] instead. Default: auto-detected at the first read
          * or at [build], `AndroidPlatformTrust()` on an Android runtime (`android.os.Build` resolving with
          * `Build.VERSION.SDK_INT > 0`), else `JvmPlatformTrust()`. On an Android runtime [build] throws
          * `IllegalArgumentException` naming `PLATFORM_TRUST_MISMATCH` for any other, the default included when
          * revokt-android is not on the class path, and `STORAGE_UNSET` when [storage] is not set.
          */
         @get:JvmSynthetic @set:JvmSynthetic
+        @RevoktInternalApi
         public var platformTrust: PlatformTrust
             get() = trust ?: AndroidRuntime.detect().also { trust = it }
             set(value) {
@@ -1482,8 +1484,7 @@ public class Revokt private constructor(
 
         /**
          * The transport every fetching source fetches through (spec §3 `HttpFetcher`, §4 `http`). Default: chosen at the
-         * first read or at [build] from [platformTrust], and again after a [platformTrust] change; with `AndroidPlatformTrust`, `OkHttpFetcher` over a fresh
-         * `OkHttpClient()` when revokt-okhttp resolves by class name, else `AndroidHttpFetcher()` from revokt-android;
+         * first read or at [build]: on Android, `OkHttpFetcher` over a fresh `OkHttpClient()` when revokt-okhttp resolves by class name, else `AndroidHttpFetcher()` from revokt-android;
          * otherwise `JdkHttpFetcher()`.
          */
         @get:JvmSynthetic @set:JvmSynthetic
@@ -1536,6 +1537,7 @@ public class Revokt private constructor(
         public fun storage(storage: RevoktStorage): Builder = apply { this.storage = storage }
 
         /** The platform trust (Kotlin: the `platformTrust` property); see it for the default and the rules. */
+        @RevoktInternalApi
         public fun platformTrust(platformTrust: PlatformTrust): Builder = apply { this.platformTrust = platformTrust }
 
         /**
@@ -1645,7 +1647,7 @@ public class Revokt private constructor(
          * - the PKIX fallback is disabled while the policy's `NO_ISSUER` outcome is `ALLOW`;
          * - the [http] fetcher refuses its own client, as `OkHttpFetcher` does over a base client whose
          *   `hostnameVerifier` is not OkHttp's default;
-         * - on Android, [platformTrust] is not `AndroidPlatformTrust` (`PLATFORM_TRUST_MISMATCH`), [storage] is not set
+         * - on Android, revokt-android is not on the class path (`PLATFORM_TRUST_MISMATCH`), [storage] is not set
          *   (`STORAGE_UNSET`), or the [http] fetcher is a `KtorHttpFetcher` on the CIO engine (`CIO_ON_ANDROID`);
          * - the injected revocation engine already went into another `Revokt`.
          *

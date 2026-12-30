@@ -230,7 +230,7 @@ formats it can read.
   walker failure all leave it set, with the exception below. For revocation, `DEFAULT` allows what it cannot
   evaluate, which is right when a missing answer usually means an honest server. Here a forger chooses the chain's shape.
 - It is an exception to goal 3, which the consumer opts into. An app that prefers to connect sets its outcome to allow.
-- It is not exemptable at first, because `exemptAnchors` would cover it silently. `false` to `true` stays possible later.
+- It is not exemptable at first, so that no exemption covers it by accident. `false` to `true` stays possible later.
 - An operator whose private CA is hit exempts `DISTRUST_CONDITION` by anchor or host. **The exemption covers the whole condition**, on that
   anchor or host. A condition with `root.isSystem` leaves out only roots known to be `ADDED`; where the platform does not
   say, a private CA needs the exemption.

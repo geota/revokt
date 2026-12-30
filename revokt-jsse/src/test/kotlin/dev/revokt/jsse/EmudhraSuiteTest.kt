@@ -288,7 +288,7 @@ class EmudhraSuiteTest {
                 assertEquals(PathStatus.NOT_DER, verdict.path.status, what)
                 assertTrue("derClause=TIME" in line, "$what: $line")
                 assertEquals(emptyList(), verdict.hits, "$what: not walked, so L1/L2 test nothing")
-                assertNull(verdict.path.anchorSha256, what)
+                assertNull(verdict.path.anchorCertSha256, what)
             }
             assertEquals(0, engine.queries.get(), "no CRLite query")
         }
@@ -344,7 +344,7 @@ class EmudhraSuiteTest {
         assertEquals(PathReason.PRODUCER_UNKEYABLE, verdict.path.reason, what)
         assertEquals(evidence, verdict.firedRules.intersect(EVIDENCE), what)
         assertEquals(emptyList(), verdict.path.issuerSpkiSha256s, "$what: no key queried")
-        val anchor = hex(assertNotNull(verdict.path.anchorSha256, what))
+        val anchor = hex(assertNotNull(verdict.path.anchorCertSha256, what))
         assertTrue(anchor in g3b.roots.map { sha256(it.encoded) }, what)
         // Every hit is on one of G3B's certificates, on both paths, each layer with its record.
         val hits = verdict.hits
@@ -419,7 +419,7 @@ class EmudhraSuiteTest {
                     assertTrue("terminalKind=ANCHOR" in line, "$what: $line")
                     assertEquals(
                         sha256(s.root.certificate.encoded),
-                        hex(assertNotNull(verdict.path.anchorSha256)),
+                        hex(assertNotNull(verdict.path.anchorCertSha256)),
                         what,
                     )
                     val hit = verdict.hits.single()
@@ -444,7 +444,7 @@ class EmudhraSuiteTest {
             assertEquals(PathStatus.NO_ISSUER, verdict.path.status, what)
             assertEquals(PathReason.PLATFORM_ONLY, verdict.path.reason, what)
             assertEquals(setOf(Rule.NO_ISSUER), verdict.firedRules, what)
-            assertNull(verdict.path.anchorSha256, "$what: an empty reported path")
+            assertNull(verdict.path.anchorCertSha256, "$what: an empty reported path")
             assertTrue("reportedPathSha256s=[]" in line, "$what: an empty reported path")
             assertEquals(emptyList(), verdict.hits, "$what: L1/L2 test nothing")
             assertEquals(0, engine.queries.get(), "$what: no CRLite query")

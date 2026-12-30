@@ -19,24 +19,15 @@ import kotlin.test.assertTrue
 class AnchorInDateTest : ExemptionFixtures() {
     private val exempt = listOf(sha256(privateRoot.certificate.encoded))
 
-    /** Each rule that `exemptAnchors` covers and a path the walker found can fire, but CT's, which `CtExpiredPathTest` has. */
+    /** Each rule of the spec §8 recipe that a path the walker found can fire, but CT's, which `CtExpiredPathTest` has. */
     private val rules =
         listOf(Rule.NO_SCTS, Rule.NOT_ENROLLED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.NO_DATA, Rule.STALE)
 
-    /** `STRICT` with the exempt root in each of the two helpers, by the helper's name. */
-    private fun helpers(rule: Rule): Map<String, RevoktPolicy> =
-        mapOf(
-            "anchorIn" to
-                RevoktPolicy.STRICT
-                    .newBuilder()
-                    .exempt(rule, Exemption.anchorIn(exempt))
-                    .build(),
-            "exemptAnchors" to
-                RevoktPolicy.STRICT
-                    .newBuilder()
-                    .exemptAnchors(exempt)
-                    .build(),
-        )
+    private fun exempting(rule: Rule): RevoktPolicy =
+        RevoktPolicy.STRICT
+            .newBuilder()
+            .exempt(rule, Exemption.anchorCertIn(exempt))
+            .build()
 
     /** Whether the attacker's server is let through; the company's own always is, and the public CA's without the trick never. */
     private fun lifts(
@@ -52,7 +43,7 @@ class AnchorInDateTest : ExemptionFixtures() {
             assertEquals(rule, refused.rejectingRule, what)
             // The search, which the feed's CT log list starts, reports the platform's path; without it the expired one stands.
             val reported = if (feed) otherRoot else privateRoot
-            assertEquals(hash(reported), refused.path.anchorSha256?.let(::hex), what)
+            assertEquals(hash(reported), refused.path.anchorCertSha256?.let(::hex), what)
             false
         }
 
@@ -61,10 +52,8 @@ class AnchorInDateTest : ExemptionFixtures() {
         assertTrue(accepts(trusted, attack))
         val lifted =
             rules.flatMap { rule ->
-                helpers(rule).flatMap { (name, policy) ->
-                    listOf(true, false).map { "$name, $rule, feed: $it" to it }.filter { (what, feed) ->
-                        lifts(rule, policy, feed, what)
-                    }
+                listOf(true, false).map { "$rule, feed: $it" to it }.filter { (what, feed) ->
+                    lifts(rule, exempting(rule), feed, what)
                 }
             }
         assertEquals(emptyList(), lifted)

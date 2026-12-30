@@ -77,7 +77,7 @@ class CompiledExemptionTest {
         return when (random.nextInt(4)) {
             0 -> Paired(Exemption.hostIn(listOf(name))) { host == name }
             1 -> Paired(Exemption.hostSuffixIn(listOf(name))) { within(name) }
-            2 -> Paired(Exemption.anchorIn(listOf(hash.decodeHex().toByteArray()))) { root == hash }
+            2 -> Paired(Exemption.anchorCertIn(listOf(hash.decodeHex().toByteArray()))) { root == hash }
             else -> Paired(Exemption.platformOnly()) { platformOnly }
         }
     }
@@ -182,7 +182,9 @@ class CompiledExemptionTest {
             assertEquals(listOf(false, false, true), answers(root, placed), "$root $placed")
             assertEquals(listOf(false, false, false), answers(root, placed, "b.example"), "$root $placed")
         }
-        assertTrue(Exemption.anchorIn(listOf(A.decodeHex().toByteArray())).isExempt(context(root = A, placed = false)))
+        assertTrue(
+            Exemption.anchorCertIn(listOf(A.decodeHex().toByteArray())).isExempt(context(root = A, placed = false)),
+        )
     }
 
     @Test

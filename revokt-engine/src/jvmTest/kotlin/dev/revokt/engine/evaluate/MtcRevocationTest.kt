@@ -116,7 +116,7 @@ class MtcRevocationTest {
                     val rig = mtcRig(listOf(m.ca.der), generation = layers(Dataset.DENYLIST to hit), engine = engine)
                     val v = route.evaluate(rig, m.path)
                     assertEquals(emptyList(), engine.queries)
-                    assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString())
+                    assertEquals(m.ca.bytesHash, v.path.anchorCertSha256?.toByteString())
                     return v
                 }
                 val expected = setOfNotNull(Rule.MTC_UNCHECKED, Rule.DENYLIST.takeIf { listed != null })
@@ -181,7 +181,7 @@ class MtcRevocationTest {
                 stepFour(m, listOf(m.leaf, m.ca), listOf(m.ca, other), listOf(m.leaf, issuer), listed = m.ca, engine)
             assertIs<Verdict.Accepted>(v)
             assertEquals(ChainSource.MIXED, v.path.source)
-            assertEquals(other.bytesHash, v.path.anchorSha256?.toByteString())
+            assertEquals(other.bytesHash, v.path.anchorCertSha256?.toByteString())
             if (keyable) {
                 assertEquals(PathStatus.FOUND, v.path.status)
                 assertEquals(emptySet(), v.firedRules)
@@ -214,7 +214,7 @@ class MtcRevocationTest {
                     engine,
                 )
             assertIs<Verdict.Accepted>(v)
-            assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString())
+            assertEquals(m.ca.bytesHash, v.path.anchorCertSha256?.toByteString())
             if (keyable) {
                 assertEquals(emptySet(), v.firedRules)
                 assertEquals(listOf(m.ca.keyHash, issuer.keyHash), keys(v))

@@ -339,14 +339,14 @@ class ConditionPathTest {
         val i = cw.ca("I", a)
         val leaf = cw.leaf(i)
         val seen = ArrayList<Boolean>()
-        val anchored = Exemption.anchorIn(listOf(a.bytesHash.toByteArray()))
+        val anchored = Exemption.anchorCertIn(listOf(a.bytesHash.toByteArray()))
         val policy =
             RevoktPolicy.DEFAULT
                 .distrusting(P256_ISSUERS)
                 .newBuilder()
                 .exempt(
                     Rule.DISTRUST_CONDITION,
-                ) { c -> anchored.isExempt(c).also { seen += c.path.anchorSha256 != null } }
+                ) { c -> anchored.isExempt(c).also { seen += c.path.anchorCertSha256 != null } }
                 .build()
         val v = cw.run(listOf(leaf, i), listOf(a), policy).evaluate().verdict
         assertEquals(setOf(Rule.DISTRUST_CONDITION), assertIs<Verdict.Accepted>(v).firedRules)
@@ -362,12 +362,6 @@ class ConditionPathTest {
             ).evaluate()
             .rejectedBy(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED)
         assertEquals(listOf(true, false), seen)
-        // exemptAnchors covers no evidence rule.
-        val anchors = RevoktPolicy.STRICT.newBuilder().exemptAnchors(listOf(a.bytesHash.toByteArray()))
-        cw
-            .run(listOf(leaf, i), listOf(a), anchors.distrustWhen(P256_ISSUERS).build())
-            .evaluate()
-            .rejectedBy(Rule.DISTRUST_CONDITION)
     }
 
     @Test

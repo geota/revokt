@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+@file:OptIn(RevoktInternalApi::class)
+
 package dev.revokt.jsse
 
 import dev.revokt.CtStatus
@@ -11,6 +13,7 @@ import dev.revokt.Exemption
 import dev.revokt.Outcome
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.Verdict

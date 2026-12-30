@@ -20,10 +20,10 @@ import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 /**
- * `anchorIn` matches the reported path, the first one found (#196 F2, spec §5.1 `related`): the walker tries the
+ * `anchorCertIn` matches the reported path, the first one found (#196 F2, spec §5.1 `related`): the walker tries the
  * candidates in Firefox's order at every depth, the store's anchors, then the presented certificates by index. A leaf
  * issued by "Issuing CA", whose key is certified under the public root Rpub and under the private anchor P, with
- * `exemptAnchors([P])` under `STRICT` and an issuer CRLite does not enroll: the verdict follows the first path in that
+ * `NOT_ENROLLED` exempted under P in `STRICT` and an issuer CRLite does not enroll: the verdict follows the first path in that
  * order, pinned in both presented orders.
  */
 @OptIn(RevoktTestingApi::class)
@@ -41,9 +41,8 @@ class AnchorOrderTest {
         val policy =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exemptAnchors(
-                    listOf(privateAnchor.bytesHash.toByteArray()),
-                ).build()
+                .exempt(Rule.NOT_ENROLLED, Exemption.anchorCertIn(listOf(privateAnchor.bytesHash.toByteArray())))
+                .build()
         val rig =
             EvaluatorRig(
                 f,
@@ -83,7 +82,7 @@ class AnchorOrderTest {
             assertEquals(hashes(leaf, p), reported(v), "$f")
             assertEquals(listOf(Rule.NOT_ENROLLED), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
             val path = v.findings.filterIsInstance<Finding.Path>().single()
-            assertContentEquals(p.bytesHash.toByteArray(), path.anchorSha256, "$f")
+            assertContentEquals(p.bytesHash.toByteArray(), path.anchorCertSha256, "$f")
         }
     }
 

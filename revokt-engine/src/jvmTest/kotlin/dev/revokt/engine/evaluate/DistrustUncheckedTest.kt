@@ -91,7 +91,7 @@ class DistrustUncheckedTest {
         }
         val e = cw.run(listOf(leaf), gone, RevoktPolicy.DEFAULT, preload = listOf(i), snapshot = dates).evaluate()
         assertEquals(TerminalKind.PRELOAD, e.detail().terminalKind)
-        assertNull(e.verdict.path.anchorSha256)
+        assertNull(e.verdict.path.anchorCertSha256)
         assertNull(e.detail().rewalkEnd, "a missing root alone starts no search")
         // A preload certificate with a dated root's key is no root either.
         val listed = layers().distrusting(i)

@@ -74,7 +74,7 @@ public class MinifiedConsumerTest {
         add(missing, MinifiedProbe.constructor("dev.revokt.android.AndroidHttpFetcher"));
         add(missing, MinifiedProbe.constructor("dev.revokt.okhttp.OkHttpFetcher", "okhttp3.OkHttpClient"));
         add(missing, MinifiedProbe.constructor("okhttp3.OkHttpClient"));
-        // The lifecycle observer, live here since the app calls observeLifecycle with lifecycle-process present.
+        // The lifecycle observer, live here since the app calls syncOnForeground with lifecycle-process present.
         add(
                 missing,
                 MinifiedProbe.method(
