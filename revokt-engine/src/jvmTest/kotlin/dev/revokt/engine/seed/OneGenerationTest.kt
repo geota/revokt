@@ -310,7 +310,7 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
     @Test
     fun `a reset notes both seeds' ages before a fatal logger can end it`() {
         val strict = RevoktPolicy.STRICT.newBuilder()
-        for (d in listOf(Dataset.CRLITE, Dataset.ONECRL)) strict.rejectStaleAfter(d, Duration.ofDays(30))
+        for (d in listOf(Dataset.CRLITE, Dataset.ONECRL)) strict.fireStaleAfter(d, Duration.ofDays(30))
         val reported = OutOfMemoryError("logger")
         val failing =
             RevoktLogger { _, message, _ -> if ("SEED_PAST_REJECT_THRESHOLD" in message) throw reported }

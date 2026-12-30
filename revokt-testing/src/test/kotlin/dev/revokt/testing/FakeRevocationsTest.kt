@@ -240,7 +240,7 @@ class FakeRevocationsTest {
                 .newBuilder()
                 .requiredDatasets(emptySet())
                 .rule(Rule.STALE, Outcome.REJECT)
-                .rejectStaleAfter(Dataset.CRLITE, Duration.ofDays(3))
+                .fireStaleAfter(Dataset.CRLITE, Duration.ofDays(3))
                 .build()
         val revokt =
             started {

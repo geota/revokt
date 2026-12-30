@@ -108,6 +108,9 @@ object RuleGrowability {
             "datasets" to mapOf("dataset" to mapOf("DISTRUST" to "DISTRUST_AFTER")),
         )
 
+    /** The one column that B304 renamed, by section, under the rules of [RENAMED]. */
+    private val RENAMED_COLUMNS = mapOf("datasets" to mapOf("rejectStaleAfterMillis" to "fireStaleAfterMillis"))
+
     /** What the task does with a comparison: pass (with a note to log, if any) or fail with a message. */
     sealed interface Outcome {
         data class Pass(val note: String?) : Outcome
@@ -203,18 +206,23 @@ object RuleGrowability {
     }
 
     /**
-     * [base] with the names of [RENAMED] that [head] renamed: the old name is gone from the head's column and the new
+     * [base] with the names of [RENAMED] and [RENAMED_COLUMNS] that [head] renamed: the old name is gone from the head's column and the new
      * one is not in the base's. Only the names change, so every other cell, and the order, is compared as before.
      */
     private fun renamed(base: Map<String, Section>, head: Map<String, Section>): Map<String, Section> =
         base.mapValues { (name, section) ->
-            val columns =
+            val header = head[name]?.header.orEmpty()
+            val headers = RENAMED_COLUMNS[name].orEmpty().filter { (old, new) -> old !in header && new in header && new !in section.header }
+            val cells =
                 RENAMED[name].orEmpty().mapValues { (column, names) ->
                     val was = section.rows.map { it[column] }.toSet()
                     val now = head[name]?.rows.orEmpty().map { it[column] }.toSet()
                     names.filter { (old, new) -> old !in now && new in now && new !in was }
                 }
-            Section(section.header, section.rows.map { row -> row.mapValues { (column, cell) -> columns[column]?.get(cell) ?: cell } })
+            Section(
+                section.header.map { headers[it] ?: it },
+                section.rows.map { row -> row.entries.associate { (column, cell) -> (headers[column] ?: column) to (cells[column]?.get(cell) ?: cell) } },
+            )
         }
 
     /** Every way [head] departs from [base] beyond what the contract permits; empty when the diff is allowed. */
@@ -253,7 +261,7 @@ object RuleGrowability {
         b["presets"]?.let { keyed("presets", it, h.getValue("presets"), listOf("preset"), out) { _ -> "a preset is never added within a major" } }
         b["datasets"]?.let {
             keyed("datasets", it, h.getValue("datasets"), listOf("preset", "dataset"), out) { row ->
-                if (row["staleAfterMillis"] == NONE && row["rejectStaleAfterMillis"] == NONE) null
+                if (row["staleAfterMillis"] == NONE && row["fireStaleAfterMillis"] == NONE) null
                 else "a new dataset joins no preset's staleness map within a major: set both staleness columns to $NONE"
             }
         }

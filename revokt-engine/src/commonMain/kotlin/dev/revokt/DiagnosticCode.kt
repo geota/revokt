@@ -13,7 +13,7 @@ public enum class DiagnosticCode {
     /** An exemption registered on an `EVIDENCE` rule. */
     EXEMPTION_ON_EVIDENCE_RULE,
 
-    /** `STALE` rejects and no dataset has a `rejectStaleAfter`, so the rule can never fire. */
+    /** `STALE` rejects and no dataset has a `fireStaleAfter`, so the rule can never fire. */
     STALE_REJECTS_WITHOUT_THRESHOLD,
 
     /** An exemption on a rule whose outcome is `ALLOW`. */
@@ -46,7 +46,7 @@ public enum class DiagnosticCode {
     /** `ioDispatcher` is `Dispatchers.Unconfined`, so fetches would run on the loader thread. */
     IO_DISPATCHER_UNCONFINED,
 
-    /** `start()`: `STALE` rejects and the seed is already older than its dataset's `rejectStaleAfter`. */
+    /** `start()`: `STALE` rejects and the seed is already older than its dataset's `fireStaleAfter`. */
     SEED_PAST_REJECT_THRESHOLD,
 
     /** `start()`: `NO_ISSUER` rejects and the signature verifier cannot verify a classical algorithm, key or curve. */

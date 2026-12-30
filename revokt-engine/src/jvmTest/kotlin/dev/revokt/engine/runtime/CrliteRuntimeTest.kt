@@ -210,7 +210,7 @@ internal class CrliteRuntimeTest : SeedFixture() {
     }
 
     @Test
-    fun `SEED_PAST_REJECT_THRESHOLD fires when STALE rejects and the seed is past rejectStaleAfter, logged`() {
+    fun `SEED_PAST_REJECT_THRESHOLD fires when STALE rejects and the seed is past fireStaleAfter, logged`() {
         val past = now + 30 * day
         val runtime = runtime(source(Seed()), policy = RevoktPolicy.STRICT)
         assertEquals(
@@ -223,7 +223,7 @@ internal class CrliteRuntimeTest : SeedFixture() {
         assertEquals(Dataset.CRLITE, fired.dataset)
         assertEquals(Rule.STALE, fired.rule)
         assertTrue(recording.messages.any { (level, message) -> level == LogLevel.WARN && "SEED_PAST" in message })
-        // Exactly rejectStaleAfter after the seed's ts is not past it: a start then raises nothing (a fresh runtime, since
+        // Exactly fireStaleAfter after the seed's ts is not past it: a start then raises nothing (a fresh runtime, since
         // the code is session-sticky once raised).
         val edge = runtime(source(Seed()), policy = RevoktPolicy.STRICT)
         edge.startSeed(soleSeed = false, nowMillis = now)
@@ -236,7 +236,7 @@ internal class CrliteRuntimeTest : SeedFixture() {
         storage.inner.names().forEach(storage.inner::delete)
         val default = runtime(source(Seed()))
         default.startSeed(soleSeed = true, nowMillis = now)
-        assertEquals(listOf(), default.diagnostics(), "DEFAULT allows STALE and has no rejectStaleAfter")
+        assertEquals(listOf(), default.diagnostics(), "DEFAULT allows STALE and has no fireStaleAfter")
     }
 
     @Test

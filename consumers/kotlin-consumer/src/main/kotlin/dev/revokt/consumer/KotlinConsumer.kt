@@ -21,7 +21,7 @@ import dev.revokt.jsse.Revokt
 import dev.revokt.jsse.awaitData
 import dev.revokt.of
 import dev.revokt.okhttp.OkHttpFetcher
-import dev.revokt.rejectStaleAfter
+import dev.revokt.fireStaleAfter
 import dev.revokt.signedSourceFailingAfter
 import dev.revokt.testing.CertId
 import dev.revokt.testing.ChainGenerator
@@ -98,7 +98,7 @@ private fun facade() {
             .newBuilder()
             .requiredDatasets(emptySet())
             .staleness(Dataset.CRLITE, Staleness.of(3.days, 10.days))
-            .rejectStaleAfter(Dataset.CRLITE, 7.days)
+            .fireStaleAfter(Dataset.CRLITE, 7.days)
             .signedSourceFailingAfter(2.days)
             .build()
     val staleness = policy.staleness(Dataset.CRLITE)

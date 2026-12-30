@@ -12,11 +12,11 @@ internal enum class Preset { DEFAULT, STRICT }
 
 /**
  * A dataset's staleness thresholds (spec §8): [staleAfterMillis] is the loud flag only (`DataState.stale`), and
- * [rejectStaleAfterMillis] the only threshold at which `Rule.STALE` fires; null means it never fires.
+ * [fireStaleAfterMillis] the only threshold at which `Rule.STALE` fires; null means it never fires.
  */
 internal data class StalenessTable(
     val staleAfterMillis: Long,
-    val rejectStaleAfterMillis: Long?,
+    val fireStaleAfterMillis: Long?,
 )
 
 /**
@@ -43,7 +43,7 @@ internal object PolicyTable {
     /**
      * `DEFAULT` rejects only the evidence (the path rules' included, onecrl.md §5), the budget,
      * missing data, a chain that is not strict DER and what a policy's condition could not test. `STALE` never fires in
-     * it, and allows (spec revision 47): setting a `rejectStaleAfter` makes it fire and report, and rejecting takes
+     * it, and allows (spec revision 47): setting a `fireStaleAfter` makes it fire and report, and rejecting takes
      * `rule(…, REJECT)` as well.
      */
     private fun defaultOutcome(rule: Rule): Outcome =

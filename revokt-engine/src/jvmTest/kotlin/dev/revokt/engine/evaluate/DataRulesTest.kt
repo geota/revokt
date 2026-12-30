@@ -31,7 +31,7 @@ class DataRulesTest {
     private val rejectAt3Days: RevoktPolicy =
         RevoktPolicy.DEFAULT
             .newBuilder()
-            .rejectStaleAfterMillis(
+            .fireStaleAfterMillis(
                 Dataset.CRLITE,
                 3 * DAY,
             ).build()
@@ -114,7 +114,7 @@ class DataRulesTest {
     }
 
     @Test
-    fun `STALE fires strictly past rejectStaleAfter, and the loud flag strictly past staleAfter`() {
+    fun `STALE fires strictly past fireStaleAfter, and the loud flag strictly past staleAfter`() {
         val at = 3 * DAY
         assertEquals(emptySet(), state(generation(ageMillis = at), rejectAt3Days)!!.firedRules)
         assertEquals(setOf(Rule.STALE), state(generation(ageMillis = at + 1), rejectAt3Days)!!.firedRules)
@@ -125,7 +125,7 @@ class DataRulesTest {
                 .build()
         assertFalse(state(generation(ageMillis = DAY), loud)!!.stale)
         assertTrue(state(generation(ageMillis = DAY + 1), loud)!!.stale)
-        assertEquals(emptySet(), state(generation(ageMillis = 400 * DAY), loud)!!.firedRules, "rejectStaleAfter null")
+        assertEquals(emptySet(), state(generation(ageMillis = 400 * DAY), loud)!!.firedRules, "fireStaleAfter null")
     }
 
     @Test

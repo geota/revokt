@@ -416,7 +416,7 @@ internal class OneCrlSoleSeedTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `SEED_PAST_REJECT_THRESHOLD reports the ONECRL seed generation against ONECRL's rejectStaleAfter`() {
+    fun `SEED_PAST_REJECT_THRESHOLD reports the ONECRL seed generation against ONECRL's fireStaleAfter`() {
         // The OneCRL part is signed an hour before CRLite's, and now is an hour after CRLite's: two hours old.
         val policy =
             RevoktPolicy.STRICT

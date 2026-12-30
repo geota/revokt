@@ -128,12 +128,12 @@ class EvaluatorRuleModelTest {
     }
 
     @Test
-    fun `rejectStaleAfter(CRLITE, 3 d) rejects STALE, and an anchorIn exemption accepts it`() {
+    fun `fireStaleAfter(CRLITE, 3 d) rejects STALE, and an anchorIn exemption accepts it`() {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
                 .rule(Rule.STALE, Outcome.REJECT)
-                .rejectStaleAfterMillis(Dataset.CRLITE, 3 * DAY)
+                .fireStaleAfterMillis(Dataset.CRLITE, 3 * DAY)
                 .build()
         for ((case, gen) in listOf(
             "not from a seed" to generation(4 * DAY),

@@ -145,12 +145,12 @@ class EvaluateTest {
     }
 
     @Test
-    fun `rejectStaleAfter(CRLITE, 3 d) rejects STALE, unless exempted, and a shut seed gate never fires it`() {
+    fun `fireStaleAfter(CRLITE, 3 d) rejects STALE, unless exempted, and a shut seed gate never fires it`() {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
                 .rule(Rule.STALE, dev.revokt.Outcome.REJECT)
-                .rejectStaleAfterMillis(Dataset.CRLITE, 3 * DAY)
+                .fireStaleAfterMillis(Dataset.CRLITE, 3 * DAY)
                 .build()
         for ((case, gen) in listOf(
             "not from a seed" to generation(4 * DAY),

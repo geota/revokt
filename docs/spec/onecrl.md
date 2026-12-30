@@ -79,7 +79,7 @@ of `ONECRL`** for spec §4's configuration diagnostics and its sole-seed rule, a
 required `ONECRL` beside a `seedFormat` 1 seed fails `start()` under `ENFORCE` with `NO_DATA` rejecting; with `ONECRL` required under `ENFORCE`
 and `NO_DATA` rejecting, the part loads inside `start()` when the `ONECRL` store holds no `live` that passes Load's steps
 1 and 2, and one that leaves no `ONECRL` generation throws `SEED_UNREADABLE`; `SEED_PAST_REJECT_THRESHOLD` reads the
-part's seed generation against `ONECRL`'s `rejectStaleAfter` (spec §4 V and S bullets; `OneCrlSoleSeedTest`,
+part's seed generation against `ONECRL`'s `fireStaleAfter` (spec §4 V and S bullets; `OneCrlSoleSeedTest`,
 `OneCrlSeedSourceTest`). A seed's `ONECRL` generation keeps `freshness`
 `LAST_VERIFIED_POLL`, with `fromSeed` true and `seedFormat` 2: a seed load is no poll, so the seed's install writes
 `datasetVerifiedPollAtMillis` as the OneCRL part's signed `<ts>`, the one time the seed carries (a load that does not

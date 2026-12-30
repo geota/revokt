@@ -56,7 +56,7 @@ import javax.net.ssl.X509TrustManager;
 /**
  * A Java caller of the published artifacts (spec §3.1 item 4, §4 public type rule, §9 {@code Rule} model [0.3]
  * rows). It sees the limits as static fields and the closed enums as plain enums; builds a policy with
- * {@code staleness} and {@code rejectStaleAfter(Dataset, Duration)} and an {@link Exemption} written as a lambda over
+ * {@code staleness} and {@code fireStaleAfter(Dataset, Duration)} and an {@link Exemption} written as a lambda over
  * {@link ExemptionContext}; registers a {@link RevoktListener} that implements only {@code onVerdict}; reads
  * {@code verdict.getRejectingRule()}, non-null on {@code Rejected}; and drives the 0.3 facade: {@code startAsync},
  * {@code trustManager}, {@code trustManager(d)}, {@code sslContext}, {@code readyFuture}, {@code syncBlocking},
@@ -129,13 +129,13 @@ public final class JavaConsumer {
                 RevoktPolicy.STRICT.newBuilder()
                         .requiredDatasets(Collections.emptySet())
                         .staleness(Dataset.CRLITE, Staleness.of(Duration.ofDays(3), Duration.ofDays(10)))
-                        .rejectStaleAfter(Dataset.CRLITE, Duration.ofDays(7))
+                        .fireStaleAfter(Dataset.CRLITE, Duration.ofDays(7))
                         .exempt(Rule.NO_ISSUER, onlyExemptHost)
                         .build();
         Staleness staleness = policy.staleness(Dataset.CRLITE);
         if (!Duration.ofDays(3).equals(staleness.staleAfter())
-                || !Duration.ofDays(7).equals(staleness.rejectStaleAfter())) {
-            throw new IllegalStateException("staleness or rejectStaleAfter did not take: " + staleness);
+                || !Duration.ofDays(7).equals(staleness.fireStaleAfter())) {
+            throw new IllegalStateException("staleness or fireStaleAfter did not take: " + staleness);
         }
 
         LinkedBlockingQueue<RevoktEvent> events = new LinkedBlockingQueue<>();

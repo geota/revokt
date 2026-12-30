@@ -42,7 +42,7 @@ DEFAULT	CRLITE	86400000
 STRICT	CRLITE	86400000
 
 [datasets]
-preset	dataset	staleAfterMillis	rejectStaleAfterMillis
+preset	dataset	staleAfterMillis	fireStaleAfterMillis
 DEFAULT	CRLITE	259200000	-
 DEFAULT	INTERMEDIATES	-	-
 DEFAULT	ONECRL	-	-

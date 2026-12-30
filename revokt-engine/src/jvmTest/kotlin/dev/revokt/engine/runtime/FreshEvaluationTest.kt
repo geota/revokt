@@ -264,7 +264,7 @@ class FreshEvaluationTest {
             RevoktPolicy.DEFAULT
                 .newBuilder()
                 .rule(Rule.STALE, Outcome.REJECT)
-                .rejectStaleAfterMillis(Dataset.CRLITE, threshold)
+                .fireStaleAfterMillis(Dataset.CRLITE, threshold)
                 .build()
         val r = Manager(policy = policy, clock = { now })
         val fresh = r.handshake()

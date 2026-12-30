@@ -93,7 +93,7 @@ class RuleGoldenTest {
                         preset.name,
                         dataset.name,
                         staleness?.staleAfterMillis?.toString() ?: NONE,
-                        staleness?.rejectStaleAfterMillis?.toString() ?: NONE,
+                        staleness?.fireStaleAfterMillis?.toString() ?: NONE,
                     ).joinToString(TAB)
             }
         }
@@ -124,6 +124,6 @@ class RuleGoldenTest {
                 "requiredDatasets",
                 "signedSourceFailingAfterMillis",
             )
-        val DATASET_COLUMNS = listOf("preset", "dataset", "staleAfterMillis", "rejectStaleAfterMillis")
+        val DATASET_COLUMNS = listOf("preset", "dataset", "staleAfterMillis", "fireStaleAfterMillis")
     }
 }

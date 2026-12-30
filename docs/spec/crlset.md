@@ -149,7 +149,7 @@ a hit on the terminal").
 `NotAfter` in milliseconds, so `ageMillis` is 0 until `NotAfter` and the time past it after. The presets' staleness
 map does not hold `CRLSET` (§4: a new `Dataset` never joins a preset's map within a major), so `DataState.stale` is
 false for it and `STALE` never fires; `staleness(Dataset.CRLSET, Staleness.ofMillis(0, null))` makes `stale` exactly
-Chromium's `IsExpired()` (the local clock past `NotAfter`), and a `rejectStaleAfter` makes `STALE` fire that long
+Chromium's `IsExpired()` (the local clock past `NotAfter`), and a `fireStaleAfter` makes `STALE` fire that long
 after it. An expired CRLSet still fires `CRLSET`: Chromium keeps the newest parsed CRLSet whatever its
 `NotAfter`, and expiry ends only its leaf `GOOD` answer, which revokt has no use for (`CrlSetEvaluateTest` "an
 expired CRLSet still fires CRLSET"). Neither preset requires `CRLSET`; a consumer may, and then

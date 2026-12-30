@@ -678,8 +678,8 @@ public final class dev/revokt/RevoktPolicy$Builder {
 	public final fun distrustWhen (Ldev/revokt/DistrustCondition;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun exempt (Ldev/revokt/Rule;Ldev/revokt/Exemption;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun exemptAnchors (Ljava/util/Collection;)Ldev/revokt/RevoktPolicy$Builder;
-	public final fun rejectStaleAfter (Ldev/revokt/Dataset;Ljava/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
-	public final fun rejectStaleAfterMillis (Ldev/revokt/Dataset;Ljava/lang/Long;)Ldev/revokt/RevoktPolicy$Builder;
+	public final fun fireStaleAfter (Ldev/revokt/Dataset;Ljava/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
+	public final fun fireStaleAfterMillis (Ldev/revokt/Dataset;Ljava/lang/Long;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun requiredDatasets (Ljava/util/Set;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun rule (Ldev/revokt/Rule;Ldev/revokt/Outcome;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun signedSourceFailingAfter (Ljava/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
@@ -691,7 +691,7 @@ public final class dev/revokt/RevoktPolicy$Companion {
 }
 
 public final class dev/revokt/RevoktPolicyDurations {
-	public static final synthetic fun rejectStaleAfter-moChb0s (Ldev/revokt/RevoktPolicy$Builder;Ldev/revokt/Dataset;Lkotlin/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
+	public static final synthetic fun fireStaleAfter-moChb0s (Ldev/revokt/RevoktPolicy$Builder;Ldev/revokt/Dataset;Lkotlin/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
 	public static final synthetic fun signedSourceFailingAfter-HG0u8IE (Ldev/revokt/RevoktPolicy$Builder;J)Ldev/revokt/RevoktPolicy$Builder;
 }
 
@@ -851,12 +851,12 @@ public final class dev/revokt/Staleness {
 	public static final field Companion Ldev/revokt/Staleness$Companion;
 	public synthetic fun <init> (JLjava/lang/Long;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getRejectStaleAfterMillis ()Ljava/lang/Long;
+	public final fun fireStaleAfter ()Ljava/time/Duration;
+	public final fun getFireStaleAfterMillis ()Ljava/lang/Long;
 	public final fun getStaleAfterMillis ()J
 	public fun hashCode ()I
 	public static final fun of (Ljava/time/Duration;Ljava/time/Duration;)Ldev/revokt/Staleness;
 	public static final fun ofMillis (JLjava/lang/Long;)Ldev/revokt/Staleness;
-	public final fun rejectStaleAfter ()Ljava/time/Duration;
 	public final fun staleAfter ()Ljava/time/Duration;
 	public fun toString ()Ljava/lang/String;
 }

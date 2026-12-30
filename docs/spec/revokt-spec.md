@@ -410,9 +410,9 @@ enum class SyncOutcome { INSTALLED, UNCHANGED, SKIPPED /* stopped short of an in
 enum class SyncFailure(val outcome: SyncOutcome) { BACKOFF, ROLLBACK_REFUSED /* the two SKIPPED codes */, CHANGESET_FETCH, CHANGESET_MALFORMED, TOO_MANY_RECORDS, NO_SIGNATURE, X5U_URL, X5U_FETCH, X5U_CHAIN, CLOCK_SKEW, SIGNATURE_INVALID, SCHEMA_REJECTED, INDEX_INCONSISTENT, ATTACHMENT_BASE, ATTACHMENT_OVER_CAP, ATTACHMENT_FETCH, ATTACHMENT_MISMATCH, FILTER_UNREADABLE, FORMAT_UNSUPPORTED, ENGINE_FAILED, STORE_FAILED, INTERNAL_ERROR, SEED_UNREADABLE /* FAILED */ /* M2: UPDATE_CHECK, CRX_FETCH, CRX_INVALID, CRLSET_MALFORMED (FAILED; crlset.md) */ }   // growable; why a SKIPPED or FAILED sync stopped, one code per step a sync can stop at, so the code says where; BACKOFF = under a persisted backoffUntilMillis, nothing fetched; ROLLBACK_REFUSED = the verified <ts> below the floor (§7.1); *_FETCH = that fetch failed: the fetcher threw or returned null, a timeout, a status other than 200 (or a 304 to an unconditional request), a body over its cap, or a header or query value that cannot be sent (CHANGESET_FETCH covers monitor/changes and the changeset, X5U_FETCH the x5u, ATTACHMENT_FETCH a body, a mirror file's included, §7.3); CHANGESET_MALFORMED = monitor/changes or the changeset is not the JSON envelope, or monitor/changes does not list the collection once; TOO_MANY_RECORDS = over MAX_CHANGESET_RECORDS; NO_SIGNATURE = metadata.signatures[] gives nothing to verify (none, none tried, a null entry reached); X5U_URL = the x5u URL breaks a §7.1 rule, nothing fetched; X5U_CHAIN = any x5u PEM or chain failure other than validity; CLOCK_SKEW = an x5u link outside its validity window at the local clock (§7.1); SIGNATURE_INVALID = the content signature, or a payload with no canonical form; SCHEMA_REJECTED = a verified changeset whose records fail the collection schema; INDEX_INCONSISTENT = not exactly one full filter, two names that collide, or a built index over 1 MiB (§3.2, §6.5); ATTACHMENT_BASE = the server root's attachment base, its fetch included; ATTACHMENT_OVER_CAP = a signed record over MAX_FILTER_BYTES, before any body; ATTACHMENT_MISMATCH = a body whose size or SHA-256 differs from the signed record's or the manifest's (§7.3); FILTER_UNREADABLE = a placed filter that does not decode (§6.3); FORMAT_UNSUPPORTED = a placed filter in an encoding the engine does not list (§3.2); ENGINE_FAILED = the engine's prepare threw, or returned a generation of another id; STORE_FAILED = a store read, write or pointer flip failed (§6.5); INTERNAL_ERROR = any other throwable the loader caught; SEED_UNREADABLE = with no fetching source, sync()'s seed re-check found a seed that opens no archive or does not load (§4 sync); each producing bullet names its code, and a bullet's code joins the enum when its producer is built
 
 /** jvmMain. Time fields are stored as millis. Java: *Millis properties and java.time.Duration accessors/factories (API 28+). Kotlin: kotlin.time.Duration via @JvmSynthetic extensions. No inline value class on the surface. commonMain sees only an internal PolicyTable these compile to. The split stays: the rules evaluate in commonMain over PolicyForm and PolicyTable, which carry no java.time, while RevoktPolicy's java.time surface needs jvmMain; merging them would move the rules out of commonMain. */
-class Staleness private constructor(…) { val staleAfterMillis: Long; val rejectStaleAfterMillis: Long?   // staleAfter: loud threshold only (DataState.stale). rejectStaleAfter: the only threshold at which Rule.STALE fires; null = STALE never fires for this dataset
-    fun staleAfter(): java.time.Duration; fun rejectStaleAfter(): java.time.Duration?
-    companion object { @JvmStatic fun ofMillis(staleAfter: Long, rejectStaleAfter: Long?): Staleness; @JvmStatic fun of(staleAfter: java.time.Duration, rejectStaleAfter: java.time.Duration?): Staleness } }
+class Staleness private constructor(…) { val staleAfterMillis: Long; val fireStaleAfterMillis: Long?   // staleAfter: loud threshold only (DataState.stale). fireStaleAfter: the only threshold at which Rule.STALE fires; null = STALE never fires for this dataset
+    fun staleAfter(): java.time.Duration; fun fireStaleAfter(): java.time.Duration?
+    companion object { @JvmStatic fun ofMillis(staleAfter: Long, fireStaleAfter: Long?): Staleness; @JvmStatic fun of(staleAfter: java.time.Duration, fireStaleAfter: java.time.Duration?): Staleness } }
 class PolicyDiagnostic private constructor(…) { val code: DiagnosticCode; val severity: Severity; val rule: Rule?; val dataset: Dataset?; val message: String }   // tests and consumers match on code, never on message
 class RevoktWarning private constructor(…) { val code: WarningCode; val dataset: Dataset?; val message: String }   // a runtime warning, on SyncResult.warnings, the seed load and RevoktState.warnings; tests and consumers match on code, never on message
 class RevoktPolicy private constructor(…) {           // newBuilder() on any policy, keeping the preset it derives from; no from-scratch builder; companion object { @JvmField val DEFAULT; @JvmField val STRICT }; fun exemption(rule: Rule): Exemption?
@@ -426,7 +426,7 @@ class RevoktPolicy private constructor(…) {           // newBuilder() on any p
         fun distrustWhen(condition: DistrustCondition?): Builder              // §4.1; replaces the condition the builder holds, null removes it; a derived policy keeps its own; no preset has one and it reads no dataset (`RevoktPolicyTest`)
         fun requiredDatasets(set: Set<Dataset>): Builder
         fun staleness(dataset: Dataset, s: Staleness): Builder; fun clearStaleness(dataset: Dataset): Builder   // clearing a required dataset's entry → validate() WARNING STALENESS_CLEARED_FOR_REQUIRED_DATASET
-        fun rejectStaleAfter(dataset: Dataset, d: java.time.Duration?): Builder; fun rejectStaleAfterMillis(dataset: Dataset, millis: Long?): Builder   // null clears only the reject threshold; the loud flag stays; on a dataset with no entry, creates one with staleAfter = rejectStaleAfter
+        fun fireStaleAfter(dataset: Dataset, d: java.time.Duration?): Builder; fun fireStaleAfterMillis(dataset: Dataset, millis: Long?): Builder   // null clears only the fire threshold; the loud flag stays; on a dataset with no entry, creates one with staleAfter = fireStaleAfter
         fun signedSourceFailingAfter(d: java.time.Duration): Builder; fun signedSourceFailingAfterMillis(millis: Long): Builder
         fun build(): RevoktPolicy }                       // Kotlin: kotlin.time.Duration overloads as @JvmSynthetic extensions
 }
@@ -595,17 +595,17 @@ remaining a subsequence.
   method throws `IllegalArgumentException`; **R** = `Revokt.Builder.build()` throws `IllegalArgumentException`; **V** = `validate(enforcement)` returns it (the setter and
   `start()` throw `IllegalStateException` iff any `ERROR`); **S** = `start()` appends it to
   `RevoktState.warnings`, or to `RevoktState.diagnostics` for a `DiagnosticCode`.
-- B: `rejectStaleAfter < staleAfter` for any dataset.
+- B: `fireStaleAfter < staleAfter` for any dataset.
 - V `STALE_REJECTS_WITHOUT_THRESHOLD`: `outcome(STALE) == REJECT` and no dataset has a
-  `rejectStaleAfter` → `WARNING` (the rule can never fire).
+  `fireStaleAfter` → `WARNING` (the rule can never fire).
 - S `SEED_PAST_REJECT_THRESHOLD`: `outcome(STALE) == REJECT` and the seed already past a dataset's
-  `rejectStaleAfter` → `WARNING`, one per dataset (`PolicyDiagnostic.dataset` set), for each dataset a seed carries
+  `fireStaleAfter` → `WARNING`, one per dataset (`PolicyDiagnostic.dataset` set), for each dataset a seed carries
   (`CRLITE`, and `ONECRL` from a `seedFormat` 2 seed, measured from its OneCRL part's signed `<ts>`,
   `OneCrlSoleSeedTest`). The seed is that dataset's seed generation the instance serves once the start task's store step
   ends: one this start installed, or one an earlier process stored that the recovery chain loads as `live`, as
   `previous` or by adopting it (§6.5), so a restart reports it as a first start does, measured from that generation's
   signed `<ts>`; a synced generation the step ends on reports none, even after the step served a seed generation first
-  (`CrliteRuntimeStartTest` "a restart serving a stored seed generation past rejectStaleAfter reports
+  (`CrliteRuntimeStartTest` "a restart serving a stored seed generation past fireStaleAfter reports
   SEED_PAST_REJECT_THRESHOLD", "a restart reports SEED_PAST_REJECT_THRESHOLD from a stored seed generation the chain
   reaches as previous", "… from an adopted stored seed generation, at its own ts"; `CrliteRuntimePollTest` "a restart
   serving a seed previous, then adopting a synced generation, reports no seed age").
@@ -2034,7 +2034,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `NOT_ENROLLED` | non-answer | allow | reject (exemptable) | → OCSP | n/a | collapsed into `NOT_COVERED` (allow) | CRLite; with an `INTERMEDIATES` generation, only for a key among the preload keys (§7.4) |
 | `NO_SCTS` | non-answer | allow | reject (exemptable) | → OCSP | n/a | allow | CRLite |
 | `NOT_COVERED` | non-answer | allow | allow | → OCSP | n/a | allow | CRLite (the coverage gap: a certificate issued after the live filter's coverage `high` is unchecked by every preset; §10) |
-| `STALE` | data quality | allow; never fires (`rejectStaleAfter` null; loud via `DataState.stale` and `RevoktStatus.stale`) | reject at 30 d, after a sync attempt has completed since the seed was installed (persisted gate, bullet below; exemptable) | → OCSP | keeps an expired CRLSet's blocks; expiry ends only its leaf `GOOD` answer | keeps old data | `DataState`, per dataset |
+| `STALE` | data quality | allow; never fires (`fireStaleAfter` null; loud via `DataState.stale` and `RevoktStatus.stale`) | reject at 30 d, after a sync attempt has completed since the seed was installed (persisted gate, bullet below; exemptable) | → OCSP | keeps an expired CRLSet's blocks; expiry ends only its leaf `GOOD` answer | keeps old data | `DataState`, per dataset |
 | [M2] `DENYLIST`, `ONECRL`, `CRLSET` | evidence (`ONECRL` exemptable by any predicate passed to an explicit `exempt()`, never by `exemptAnchors`; `anchorIn` on `ExemptionContext.path.anchorSha256` is the enterprise-CA example, not a limit; `CRLSET`, `DENYLIST` not exemptable) | reject | reject | reject (OneCRL, every certificate, the anchor included; no exemption) | reject (CRLSet, with its built-in SPKI blocklist, the denylist's first input) | n/a (no OneCRL or denylist; webpki 0.103.17, which upki v1.0.3 pins, rejects 8 distrusted SPKIs) | L1 (denylist), L2 (OneCRL, CRLSet), [onecrl.md](onecrl.md) §4; `REJECT` from 0.4, the 0.4 → 1.0 transition, not subject to the one-minor rule (onecrl.md §5) |
 | `DISTRUST_CONDITION` | evidence | reject (exemptable by an explicit `exempt()`, never by `exemptAnchors`) | reject (same) | n/a: its distrust decisions are compiled in | n/a (same) | n/a: webpki's caller passes the signature algorithms it accepts | the policy's distrust condition, on the reported path (§4.1); fires only with a condition; `REJECT` from 0.4 (onecrl.md §5) |
 | `DISTRUST_CONDITION_UNCHECKED` | unevaluable; opted into with a condition (goal 3) | reject | reject | n/a | n/a | n/a | a condition is set and the reported path was not tested in full, or there is none (§4.1); not exemptable; `REJECT` from 0.4 (onecrl.md §5) |
@@ -2048,11 +2048,11 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 
 - **Data rules are per dataset.** `NO_DATA` fires for a dataset in `requiredDatasets` with no
   generation and `DataState.pending == false` (the start task has installed a generation or ended; `pending` is false at the end of the start task whether or not a fetching source is configured, with `generationEpoch++` when it clears without a generation, so a seed-only configuration can never sit in `pending`); presets' `requiredDatasets` is `{CRLITE}`. `STALE` fires for a dataset present in the staleness map
-  (presets: `CRLITE` only) iff `rejectStaleAfter != null && ageMillis > rejectStaleAfter`;
+  (presets: `CRLITE` only) iff `fireStaleAfter != null && ageMillis > fireStaleAfter`;
   `DataState.stale` (the loud flag) is `ageMillis > staleAfter` and never fires a rule.
-  In `DEFAULT`, `STALE` allows: setting a `rejectStaleAfter` makes the rule fire and report, and rejecting takes
+  In `DEFAULT`, `STALE` allows: setting a `fireStaleAfter` makes the rule fire and report, and rejecting takes
   `rule(…, REJECT)` as well. `ageMillis = now − sourceTimestampMillis` per the dataset's
-  `Freshness`. Preset defaults: `CRLITE` `staleAfter` 3 d, `rejectStaleAfter` null in `DEFAULT`, 30 d
+  `Freshness`. Preset defaults: `CRLITE` `staleAfter` 3 d, `fireStaleAfter` null in `DEFAULT`, 30 d
   in `STRICT`. **`STALE` does not fire for a dataset whose
   generation is `fromSeed` until a sync attempt has completed since the seed was installed** (the persisted
   `updater.json.datasetLastAttemptAtMillis ≥ updater.json.seedInstalledAtMillis`, both per dataset (§6.5), never the in-process `lastSync`; the loader carries the boolean in the published `DataState`, and once a sync's `updater.json` write records such an attempt it publishes the seed generation again with the gate open and `generationEpoch++` (`CrliteRuntimePollTest` "the seed's STALE gate opens once a sync attempt completed, even a failed one", "a sync that wrote no updater json is no attempt");
@@ -2191,7 +2191,7 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
   10. **Coverage gap, every preset**: a certificate issued after the live filter's coverage `high`
      is `NOT_COVERED` and allowed; Firefox goes to OCSP there, revokt does not; with no ceiling in
      `DEFAULT` an update blackout leaves every newer certificate unchecked. The only closures are
-     `rule(NOT_COVERED, REJECT)` (rejects every certificate newer than the data) and a `rejectStaleAfter`.
+     `rule(NOT_COVERED, REJECT)` (rejects every certificate newer than the data) and a `fireStaleAfter`.
   11. **Shared connections** (§5.1): where an app turns OkHttp's sharing back on, wires `sslContext()` by hand, or uses CIO's pipelining through an HTTP proxy, a second host inherits the first one's verdict.
   12. **Android default fetcher without OkHttp**: Android's `HttpsURLConnection` answers a server's 401 Basic
      challenge and a proxy's 407 from the VM-global `Authenticator.getDefault()` with no per-connection suppression
@@ -2310,7 +2310,7 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
   no verdict to its own fetches (§5.1); the cursor and watermark move only on a
   successful install after collection-schema validation, so a replayed sibling-collection changeset
   cannot freeze them; the content signature binds neither bucket nor collection, so a party the fetcher's TLS trusts (a private mirror) can serve `security-state-preview`'s `cert-revocations` as production data (residual: Mozilla data pending review, low impact; recorded beside the collection-id note); unsigned transport headers cannot persist a backoff beyond 24 h;
-  staleness always visible; no ceiling in `DEFAULT` (upki's model); `rejectStaleAfter` is the
+  staleness always visible; no ceiling in `DEFAULT` (upki's model); `fireStaleAfter` is the
   optional ceiling. No rule on signed data reads the local clock: a changeset or seed dated ahead of it installs and
   advances the watermark and the cursor, which the next changeset passes (why that holds: [core-rationale.md §10](../design/core-rationale.md#10-security-considerations)).
   Residual: a far-future `<ts>` from a server bug reads as age 0 until local time passes it, so `stale` and `STALE`

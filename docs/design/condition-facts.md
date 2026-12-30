@@ -250,7 +250,7 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
 | SCT count, log or time as sent | no | not verified, so anyone can write them |
 | what CT verified | later | exists only after the path is chosen, so it cannot help choose it; M3 has its own rules |
 | CRLite's answer, "is listed" | no | has its own rules, and no answer is not a good answer |
-| a dataset's age, state or source | no | `requiredDatasets`, `rejectStaleAfterMillis` and `STALE` do this |
+| a dataset's age, state or source | no | `requiredDatasets`, `fireStaleAfterMillis` and `STALE` do this |
 | `now`, a certificate's age | later | a resumed session is not checked again, and a device's clock can be wrong |
 | OS, API level, provider | no | the app picks its policy in code |
 | TLS version, group, cipher, session | no | set in the TLS stack; not visible to an evaluation |

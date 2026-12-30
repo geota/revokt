@@ -49,7 +49,7 @@ class StartDiagnosticsTest {
         assertEquals(listOf(), codes(strict, seed = null), "no seed live")
         val allowing = strict.newBuilder().rule(Rule.STALE, Outcome.ALLOW).build()
         assertEquals(listOf(), codes(allowing, seed = now - 60 * day))
-        val unbounded = strict.newBuilder().rejectStaleAfterMillis(Dataset.CRLITE, null).build()
+        val unbounded = strict.newBuilder().fireStaleAfterMillis(Dataset.CRLITE, null).build()
         assertEquals(listOf(), codes(unbounded, seed = now - 60 * day))
         val d = startDiagnostics(strict.form, emptySet(), seeds(now - 31 * day), now).single()
         assertEquals(Severity.WARNING, d.severity)
@@ -57,7 +57,7 @@ class StartDiagnosticsTest {
     }
 
     @Test
-    fun `SEED_PAST_REJECT_THRESHOLD is per dataset, each seed generation against its own rejectStaleAfter`() {
+    fun `SEED_PAST_REJECT_THRESHOLD is per dataset, each seed generation against its own fireStaleAfter`() {
         // STRICT rejects CRLITE past 30 days; ONECRL gets its own 10-day bound here.
         val policy =
             RevoktPolicy.STRICT

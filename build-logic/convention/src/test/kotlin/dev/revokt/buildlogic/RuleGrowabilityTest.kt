@@ -94,6 +94,18 @@ class RuleGrowabilityTest {
     }
 
     @Test
+    fun `the staleness column's rename is allowed, and its cells are still compared`() {
+        val old = committed.replace("\tfireStaleAfterMillis", "\trejectStaleAfterMillis")
+        val new = old.replace("\trejectStaleAfterMillis", "\tfireStaleAfterMillis")
+        assertTrue(old != new)
+        assertEquals(emptyList(), problems(new, minor = "0.4", base = old))
+        val longer = new.replace("STRICT\tCRLITE\t259200000\t2592000000", "STRICT\tCRLITE\t259200000\t2592000001")
+        assertOne(problems(longer, minor = "0.4", base = old), "row STRICT/CRLITE", "fireStaleAfterMillis")
+        val unlisted = old.replace("\trejectStaleAfterMillis", "\tstaleRuleAfterMillis")
+        assertOne(problems(unlisted, minor = "0.4", base = old), "[datasets] columns changed", "added [staleRuleAfterMillis]")
+    }
+
+    @Test
     fun `a rename that B304 does not list, or onto a name the base has, is rejected`() {
         val unlisted = problems(after.replace("\nCRLSET\t", "\nCHROME_SET\t"), minor = "0.4", base = before)
         assertTrue(unlisted.any { "rule CRLSET was removed" in it }, "$unlisted")
@@ -250,7 +262,7 @@ class RuleGrowabilityTest {
     @Test
     fun `preset rows are frozen, and a new dataset's rows are allowed only outside the staleness map`() {
         assertOne(problems(committed.replace("DEFAULT\tCRLITE\t86400000", "DEFAULT\tCRLITE\t43200000")), "[presets] row DEFAULT", "signedSourceFailingAfterMillis")
-        assertOne(problems(committed.replace("STRICT\tCRLITE\t259200000\t2592000000", "STRICT\tCRLITE\t259200000\t2592000001")), "row STRICT/CRLITE", "rejectStaleAfterMillis")
+        assertOne(problems(committed.replace("STRICT\tCRLITE\t259200000\t2592000000", "STRICT\tCRLITE\t259200000\t2592000001")), "row STRICT/CRLITE", "fireStaleAfterMillis")
         val outside = "$committed\nDEFAULT\tNEW_SET\t-\t-\nSTRICT\tNEW_SET\t-\t-\n"
         assertEquals(emptyList(), problems(outside))
         val stale = "$committed\nSTRICT\tNEW_SET\t259200000\t-\n"

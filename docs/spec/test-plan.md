@@ -349,7 +349,7 @@ tests; **live checks** are informational.
   part loaded inside `start()` (with `CRLITE`'s in one publish when both decode there), a part that leaves no `ONECRL`
   generation or a header that does not read → `start()` throws `SEED_UNREADABLE`, a stored `ONECRL` `live` → the part
   left to the start task, which logs `NO_DATA` for `ONECRL` when it leaves none; an archive fault reported as `CRLITE`'s
-  → `NO_DATA_AT_FLIP` for `ONECRL`; a OneCRL part past `ONECRL`'s `rejectStaleAfter` under `STALE` rejecting →
+  → `NO_DATA_AT_FLIP` for `ONECRL`; a OneCRL part past `ONECRL`'s `fireStaleAfter` under `STALE` rejecting →
   `SEED_PAST_REJECT_THRESHOLD` with `dataset = ONECRL` (`OneCrlSoleSeedTest`, `OneCrlSeedSourceTest`); **(oc6)** Firefox's bundled `onecrl.json` at `cac25a6` re-signed with the test signer and installed → each of
   its 1,909 issuer-and-serial records hits the certificate built to match it, each of its 9 subject-and-key records hits
   its subject with the SPKI hash it lists (no SPKI can be built from a SHA-256), and after one byte of the issuer,
@@ -698,7 +698,7 @@ tests; **live checks** are informational.
   (`StrictDerTest`); per-dataset
   `NO_DATA` and `STALE` with a fresh CRLite and a 30-day-old OneCRL generation (M2) fire nothing;
   `DEFAULT.newBuilder().rule(STALE, REJECT)` with 4-day-old data → `Accepted`, `DataState.stale`,
-  `firedRules` empty; the same with `rejectStaleAfter(CRLITE, 3 d)` on a generation that is not `fromSeed` (or, when `fromSeed`, after a sync attempt has completed since the seed install: persisted `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`) → `Rejected(STALE)`, and with `exempt(STALE, anchorIn(privateCa))` a chain under that anchor → `Accepted` with `Finding.Exempted(STALE)`;
+  `firedRules` empty; the same with `fireStaleAfter(CRLITE, 3 d)` on a generation that is not `fromSeed` (or, when `fromSeed`, after a sync attempt has completed since the seed install: persisted `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`) → `Rejected(STALE)`, and with `exempt(STALE, anchorIn(privateCa))` a chain under that anchor → `Accepted` with `Finding.Exempted(STALE)`;
   `dataStates[CRLITE].firedRules == {STALE}`; a `NO_SCTS` chain under `DEFAULT` → `Accepted`;
   `requiredDatasets = {CRLITE}`, no generation after the start task completed (`pending == false`), and a walker that throws → `Rejected(NO_DATA)` with
   `firedRules == {ENGINE_ERROR, NO_DATA}`; the golden fixture accepts the `ALLOW → REJECT` flip exactly
@@ -713,7 +713,7 @@ tests; **live checks** are informational.
   is non-null from Java; every preset passes `validate(ENFORCE)` with no `ERROR` at every release
   (including the M3/M4 one-minor `ALLOW` rows), on the live builder too (`RevoktValidateTest`, `consumers/java-consumer`); ENFORCE with a revoked chain twice → two exceptions, `rejects[REVOKED] == 2`, two events; a Java consumer compile (`consumers/java-consumer`, run against
   the published artifacts) that builds a policy with `staleness` and
-  `rejectStaleAfter(Dataset, Duration)`, reads `verdict.getRule()`, non-null on a live `Rejected`, implements `Exemption` as a
+  `fireStaleAfter(Dataset, Duration)`, reads `verdict.getRejectingRule()`, non-null on a live `Rejected`, implements `Exemption` as a
   lambda over `ExemptionContext` and `RevoktListener` with only `onVerdict`.
 - **0.3 API rows** (0.3 gates; each group is one test class):
   - `RevoktStartAsyncTest`: `startAsync()` returns before `start()` does, which runs on a daemon `revokt-start-<n>`
@@ -751,7 +751,7 @@ tests; **live checks** are informational.
     installs; `start()` returns `Unit`, with `validate()`'s
     `WARNING`s and the S codes it found on `state.value.diagnostics` and `warnings`; a start task that leaves no
     generation beside an unreadable seed → `SEED_UNREADABLE` on `warnings` beside `generationId == null` and `pending ==
-    false`; a restart serving a stored seed generation past `rejectStaleAfter` → `SEED_PAST_REJECT_THRESHOLD` on `diagnostics`; a second process
+    false`; a restart serving a stored seed generation past `fireStaleAfter` → `SEED_PAST_REJECT_THRESHOLD` on `diagnostics`; a second process
     on the same directory → `STORE_LOCKED` on `warnings` and `storageFallback == true`; `lastSync` and
     `nextSyncAtMillis` set after the first sync; `signedSourceFailing` and `signedSourceFailingSinceMillis` set after
     `signedSourceFailingAfter` of `ROLLBACK_REFUSED` polls (§7.1), since the seed's install; after three failed polls, a
@@ -897,7 +897,7 @@ tests; **live checks** are informational.
     without the leaf → the next handshake is `Accepted`, and
     `dataStates[CRLITE].generationId` goes `fake/1` → `fake/2`; an empty collection → `generationId == "fake/1"` and
     no leaf `REVOKED`; after a call, `fromSeed` and `pending` false, `freshness == RECORD_LAST_MODIFIED`,
-    `sourceTimestampMillis` the fake clock's, and under `rule(STALE, REJECT)` and `rejectStaleAfter(CRLITE, 3 d)` the
+    `sourceTimestampMillis` the fake clock's, and under `rule(STALE, REJECT)` and `fireStaleAfter(CRLITE, 3 d)` the
     clock moved 4 days → `Rejected(STALE)`; the store's `names()` unchanged, `lastSync == null`, and no event emitted by the call itself; a
     `Revokt` from `Revokt.builder()` → `IllegalArgumentException`; in `CREATED` and after `close()` →
     `IllegalStateException`; the engine's `query` after `close()` → `ENGINE_ERROR`; the runtime hook called on an instance with the Kotlin engine → `IllegalArgumentException`; `RevokedSerial.of` with a

@@ -33,17 +33,17 @@ internal fun validatePolicy(
         budgetAllows(policy) +
         stalenessClearedForRequiredDataset(policy)
 
-/** `STALE` rejects, and no dataset has a `rejectStaleAfter`: the rule can never fire. */
+/** `STALE` rejects, and no dataset has a `fireStaleAfter`: the rule can never fire. */
 private fun staleRejectsWithoutThreshold(policy: PolicyForm): List<PolicyDiagnostic> =
     if (policy.outcome(Rule.STALE) == Outcome.REJECT &&
-        policy.staleness.values.none { it.rejectStaleAfterMillis != null }
+        policy.staleness.values.none { it.fireStaleAfterMillis != null }
     ) {
         listOf(
             diagnostic(
                 DiagnosticCode.STALE_REJECTS_WITHOUT_THRESHOLD,
                 Severity.WARNING,
                 Rule.STALE,
-                "STALE rejects, but no dataset has a rejectStaleAfter, so it can never fire",
+                "STALE rejects, but no dataset has a fireStaleAfter, so it can never fire",
             ),
         )
     } else {

@@ -33,7 +33,7 @@ import kotlin.time.Duration.Companion.nanoseconds
 
 /**
  * `RevoktPolicy`, its `Builder` and `Staleness` as spec §4 declares them and §8 fills the presets (#123). The builder
- * cases are §4's builder comments (`exemptAnchors`, `rejectStaleAfter`) and the §8 enterprise-CA recipe.
+ * cases are §4's builder comments (`exemptAnchors`, `fireStaleAfter`) and the §8 enterprise-CA recipe.
  */
 @OptIn(RevoktTestingApi::class)
 class RevoktPolicyTest {
@@ -67,7 +67,7 @@ class RevoktPolicyTest {
             for (dataset in Dataset.entries) {
                 val s = table.staleness[dataset]
                 assertEquals(
-                    s?.let { Staleness.ofMillis(it.staleAfterMillis, it.rejectStaleAfterMillis) },
+                    s?.let { Staleness.ofMillis(it.staleAfterMillis, it.fireStaleAfterMillis) },
                     policy.staleness(dataset),
                 )
             }
@@ -79,14 +79,14 @@ class RevoktPolicyTest {
     }
 
     @Test
-    fun `rule STALE REJECT on DEFAULT leaves the reject threshold null`() {
+    fun `rule STALE REJECT on DEFAULT leaves the fire threshold null`() {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
                 .rule(Rule.STALE, Outcome.REJECT)
                 .build()
         assertEquals(Outcome.REJECT, policy.outcome(Rule.STALE))
-        assertNull(policy.staleness(Dataset.CRLITE)!!.rejectStaleAfterMillis)
+        assertNull(policy.staleness(Dataset.CRLITE)!!.fireStaleAfterMillis)
         assertEquals(3 * day, policy.staleness(Dataset.CRLITE)!!.staleAfterMillis)
     }
 
@@ -304,31 +304,31 @@ class RevoktPolicyTest {
     }
 
     @Test
-    fun `rejectStaleAfter sets or clears only the reject threshold, and creates a missing entry`() {
+    fun `fireStaleAfter sets or clears only the fire threshold, and creates a missing entry`() {
         val strict = RevoktPolicy.STRICT.newBuilder()
         assertEquals(
             Staleness.ofMillis(3 * day, null),
-            strict.rejectStaleAfter(Dataset.CRLITE, null).build().staleness(Dataset.CRLITE),
+            strict.fireStaleAfter(Dataset.CRLITE, null).build().staleness(Dataset.CRLITE),
         )
         assertEquals(
             Staleness.ofMillis(3 * day, 10 * day),
-            strict.rejectStaleAfter(Dataset.CRLITE, Duration.ofDays(10)).build().staleness(Dataset.CRLITE),
+            strict.fireStaleAfter(Dataset.CRLITE, Duration.ofDays(10)).build().staleness(Dataset.CRLITE),
         )
         val cleared = RevoktPolicy.DEFAULT.newBuilder().clearStaleness(Dataset.CRLITE)
         assertNull(cleared.build().staleness(Dataset.CRLITE))
         assertNull(
-            cleared.rejectStaleAfterMillis(Dataset.CRLITE, null).build().staleness(Dataset.CRLITE),
+            cleared.fireStaleAfterMillis(Dataset.CRLITE, null).build().staleness(Dataset.CRLITE),
             "null on no entry",
         )
         assertEquals(
             Staleness.ofMillis(5 * day, 5 * day),
-            cleared.rejectStaleAfterMillis(Dataset.CRLITE, 5 * day).build().staleness(Dataset.CRLITE),
+            cleared.fireStaleAfterMillis(Dataset.CRLITE, 5 * day).build().staleness(Dataset.CRLITE),
         )
         assertEquals(
             Staleness.ofMillis(3 * day, 4 * day),
             RevoktPolicy.DEFAULT
                 .newBuilder()
-                .rejectStaleAfter(
+                .fireStaleAfter(
                     Dataset.CRLITE,
                     4.days,
                 ).build()
@@ -337,13 +337,13 @@ class RevoktPolicyTest {
     }
 
     @Test
-    fun `build throws when a reject threshold is below its loud threshold`() {
+    fun `build throws when a fire threshold is below its loud threshold`() {
         assertTrue(
-            "rejectStaleAfter" in
+            "fireStaleAfter" in
                 message {
                     RevoktPolicy.DEFAULT
                         .newBuilder()
-                        .rejectStaleAfterMillis(Dataset.CRLITE, day)
+                        .fireStaleAfterMillis(Dataset.CRLITE, day)
                         .build()
                 },
         )
@@ -358,7 +358,7 @@ class RevoktPolicyTest {
         // Equal thresholds build, and a bad entry replaced before build() is not checked.
         RevoktPolicy.DEFAULT
             .newBuilder()
-            .rejectStaleAfterMillis(Dataset.CRLITE, 3 * day)
+            .fireStaleAfterMillis(Dataset.CRLITE, 3 * day)
             .build()
         RevoktPolicy.DEFAULT
             .newBuilder()
@@ -415,7 +415,7 @@ class RevoktPolicyTest {
             { signedSourceFailingAfterMillis(-1) },
             { signedSourceFailingAfter(Duration.ofMillis(-1)) },
             { signedSourceFailingAfter((-1).milliseconds) },
-            { rejectStaleAfterMillis(Dataset.CRLITE, -1) },
+            { fireStaleAfterMillis(Dataset.CRLITE, -1) },
         )) {
             message { RevoktPolicy.DEFAULT.newBuilder().bad() }
         }
@@ -423,7 +423,7 @@ class RevoktPolicyTest {
         val huge = Duration.ofSeconds(Long.MAX_VALUE)
         for ((name, overflow) in listOf<Pair<String, RevoktPolicy.Builder.() -> Any>>(
             "signedSourceFailingAfter" to { signedSourceFailingAfter(huge) },
-            "rejectStaleAfter" to { rejectStaleAfter(Dataset.CRLITE, huge) },
+            "fireStaleAfter" to { fireStaleAfter(Dataset.CRLITE, huge) },
         )) {
             val e = assertFailsWith<IllegalArgumentException> { RevoktPolicy.DEFAULT.newBuilder().overflow() }
             assertTrue(name in e.message!! && e.cause is ArithmeticException, "$name: $e")
@@ -441,15 +441,15 @@ class RevoktPolicyTest {
                 "signedSourceFailingAfter" to { builder().signedSourceFailingAfter((-1).nanoseconds) },
                 "signedSourceFailingAfter" to { builder().signedSourceFailingAfter(infinite) },
                 "signedSourceFailingAfter" to { builder().signedSourceFailingAfter(-infinite) },
-                "rejectStaleAfter" to { builder().rejectStaleAfter(Dataset.CRLITE, Duration.ofNanos(-1)) },
-                "rejectStaleAfter" to { builder().rejectStaleAfter(Dataset.CRLITE, (-1).nanoseconds) },
-                "rejectStaleAfter" to { builder().rejectStaleAfter(Dataset.CRLITE, infinite) },
+                "fireStaleAfter" to { builder().fireStaleAfter(Dataset.CRLITE, Duration.ofNanos(-1)) },
+                "fireStaleAfter" to { builder().fireStaleAfter(Dataset.CRLITE, (-1).nanoseconds) },
+                "fireStaleAfter" to { builder().fireStaleAfter(Dataset.CRLITE, infinite) },
                 "staleAfter" to { Staleness.of(Duration.ofNanos(-1), null) },
                 "staleAfter" to { Staleness.of((-1).nanoseconds, null) },
                 "staleAfter" to { Staleness.of(infinite, null) },
-                "rejectStaleAfter" to { Staleness.of(Duration.ZERO, Duration.ofNanos(-1)) },
-                "rejectStaleAfter" to { Staleness.of(0.days, (-1).nanoseconds) },
-                "rejectStaleAfter" to { Staleness.of(0.days, infinite) },
+                "fireStaleAfter" to { Staleness.of(Duration.ZERO, Duration.ofNanos(-1)) },
+                "fireStaleAfter" to { Staleness.of(0.days, (-1).nanoseconds) },
+                "fireStaleAfter" to { Staleness.of(0.days, infinite) },
             )
         val accepted = ArrayList<Int>()
         bad.forEachIndexed { i, (name, call) ->
@@ -532,19 +532,19 @@ class RevoktPolicyTest {
             assertEquals(millis.toString(), same.toString())
         }
         assertEquals(Duration.ofDays(3), millis.staleAfter())
-        assertEquals(Duration.ofDays(30), millis.rejectStaleAfter())
-        assertNull(Staleness.of(Duration.ofDays(3), null).rejectStaleAfter())
+        assertEquals(Duration.ofDays(30), millis.fireStaleAfter())
+        assertNull(Staleness.of(Duration.ofDays(3), null).fireStaleAfter())
         assertEquals(Staleness.ofMillis(3 * day, null), Staleness.of(3.days, null))
         assertNotEquals(millis, Staleness.ofMillis(3 * day, null))
         assertNotEquals(millis, Staleness.ofMillis(2 * day, 30 * day))
         assertNotEquals<Any>(millis, "staleness")
-        assertTrue("staleAfterMillis=" in millis.toString() && "rejectStaleAfterMillis=" in millis.toString())
+        assertTrue("staleAfterMillis=" in millis.toString() && "fireStaleAfterMillis=" in millis.toString())
         // Accepted here; the builder's build() refuses it.
         Staleness.ofMillis(2 * day, day)
         message { Staleness.ofMillis(-1, null) }
         message { Staleness.ofMillis(0, -1) }
         assertTrue("staleAfter" in message { Staleness.of(Duration.ofSeconds(Long.MAX_VALUE), null) })
-        assertTrue("rejectStaleAfter" in message { Staleness.of(Duration.ZERO, Duration.ofSeconds(Long.MAX_VALUE)) })
+        assertTrue("fireStaleAfter" in message { Staleness.of(Duration.ZERO, Duration.ofSeconds(Long.MAX_VALUE)) })
     }
 
     @Test

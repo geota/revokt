@@ -151,7 +151,7 @@ internal class PreloadIndexTest : PreloadFixture() {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
-                .rejectStaleAfterMillis(Dataset.INTERMEDIATES, 15 * hour)
+                .fireStaleAfterMillis(Dataset.INTERMEDIATES, 15 * hour)
                 .build()
         val rig = EvaluatorRig(honest, policy, snapshot.snapshot, clock = { now })
         rig.indexed = AnchorSnapshots.withPreload(checkNotNull(rig.indexed), heldA.preload)
@@ -248,7 +248,7 @@ internal class PreloadIndexTest : PreloadFixture() {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
-                .rejectStaleAfterMillis(Dataset.INTERMEDIATES, 15 * hour)
+                .fireStaleAfterMillis(Dataset.INTERMEDIATES, 15 * hour)
                 .build()
         val rig = EvaluatorRig(honest, policy, snapshot.snapshot, clock = { now })
         rig.indexed = AnchorSnapshots.withPreload(checkNotNull(rig.indexed), retired)
