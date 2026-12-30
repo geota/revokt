@@ -101,8 +101,8 @@ class RevoktListenerTest {
     private val rejected: Verdict =
         Verdict.Rejected
             .Builder()
-            .rule(Rule.REVOKED)
-            .rules(setOf(Rule.REVOKED))
+            .rejectingRule(Rule.REVOKED)
+            .firedRules(setOf(Rule.REVOKED))
             .findings(listOf(path))
             .path(path)
             .build()
@@ -111,7 +111,7 @@ class RevoktListenerTest {
     private val exempted: Verdict =
         Verdict.Accepted
             .Builder()
-            .rules(setOf(Rule.NO_ISSUER))
+            .firedRules(setOf(Rule.NO_ISSUER))
             .findings(
                 listOf(
                     path,
@@ -499,7 +499,7 @@ class RevoktListenerTest {
         val chain = listOf(h.leaf.der, h.intermediate.der).map { der -> FakeX509Certificate({ der }) }.toTypedArray()
         for (enforcement in listOf(Enforcement.OBSERVE, Enforcement.ENFORCE)) {
             val verdict = handshakes.evaluate(chain, null, rig.indexed!!, enforcement)
-            assertEquals(Rule.REVOKED, verdict.rule, "the verdict, as with no listener")
+            assertEquals(Rule.REVOKED, verdict.rejectingRule, "the verdict, as with no listener")
         }
         held.run()
         assertTrue(listener.sequences.isEmpty())
@@ -565,7 +565,7 @@ class RevoktListenerTest {
         held.run()
         val event = listener.events.single()
         assertEquals(verdict, event.verdict)
-        assertEquals(Rule.REVOKED, event.verdict.rule)
+        assertEquals(Rule.REVOKED, event.verdict.rejectingRule)
         assertFalse(event.rejectedUnderEnforce)
         assertEquals(Enforcement.OBSERVE, event.enforcement)
         assertEquals("example.com", event.host, "host', once")

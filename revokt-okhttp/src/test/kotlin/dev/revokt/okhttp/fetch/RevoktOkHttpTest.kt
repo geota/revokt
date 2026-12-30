@@ -196,7 +196,7 @@ class RevoktOkHttpTest {
     private fun rejection(t: Throwable): Pair<Rule?, Set<Boolean>> {
         val verdict = assertNotNull(assertNotNull(revoktCause(t), "$t").verdict)
         val found = verdict.findings.filterIsInstance<Finding.DistrustedCertificate>()
-        return verdict.rule to found.map { it.restedOnUnknown }.toSet()
+        return verdict.rejectingRule to found.map { it.restedOnUnknown }.toSet()
     }
 
     /** A server for both hosts with one certificate, over HTTP/2. */
@@ -226,7 +226,7 @@ class RevoktOkHttpTest {
         val client = twoHostBuilder().revokt(revokt, delegate()).build()
         assertEquals("ok", client.getHttp2("https://${TestPki.HOST_A}:${server.port}/a"))
         val thrown = assertFailsWith<IOException> { client.get("https://${TestPki.HOST_B}:${server.port}/b") }
-        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
         assertEquals(2L, revokt.status().evaluations)
         assertEquals(1, server.requestCount, "nothing is sent to the refused host")
         assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
@@ -252,7 +252,7 @@ class RevoktOkHttpTest {
                     chain.proceed(chain.request())
                 }.build()
         val thrown = assertFailsWith<IOException> { client.get("https://${TestPki.HOST_A}:${server.port}/a") }
-        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
         assertEquals(1, server.requestCount)
         assertEquals(listOf<Protocol?>(Protocol.HTTP_2), legs.toList(), "the redirect came over HTTP/2")
     }
@@ -264,7 +264,7 @@ class RevoktOkHttpTest {
         val client = OkHttpClient.Builder().revokt(revokt, delegate()).build()
         val thrown = assertFailsWith<IOException> { client.get("https://127.0.0.1:${server.port}/") }
         val e = assertNotNull(revoktCause(thrown), "$thrown")
-        assertEquals(Rule.NO_ISSUER, e.verdict?.rule)
+        assertEquals(Rule.NO_ISSUER, e.verdict?.rejectingRule)
         assertEquals(PathReason.PLATFORM_ONLY, e.verdict?.path?.reason)
         assertEquals(0, server.requestCount, "nothing is sent over a rejected handshake")
     }
@@ -278,7 +278,7 @@ class RevoktOkHttpTest {
         assertEquals("ok", client.get("https://127.0.0.1:${server.port}/"))
         drainListeners()
         val event = events.single()
-        assertEquals(Rule.NO_ISSUER, assertIs<Verdict.Rejected>(event.verdict).rule)
+        assertEquals(Rule.NO_ISSUER, assertIs<Verdict.Rejected>(event.verdict).rejectingRule)
         assertEquals(1L, revokt.status().wouldRejects.getValue(Rule.NO_ISSUER))
         assertEquals(1L, revokt.status().evaluations)
     }

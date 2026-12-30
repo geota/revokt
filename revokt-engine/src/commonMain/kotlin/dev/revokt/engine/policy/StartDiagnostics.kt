@@ -33,7 +33,7 @@ internal fun startDiagnostics(
 
 /**
  * `STALE` rejects and [dataset]'s seed generation, signed at [seedTimestampMillis], is already older than the dataset's
- * `rejectStaleAfter` at [nowMillis] (spec §4, per dataset): once the dataset's §8 gate opens, every handshake rejects
+ * `fireStaleAfter` at [nowMillis] (spec §4, per dataset): once the dataset's §8 gate opens, every handshake rejects
  * until a sync of it succeeds. A seed carries `CRLITE`, and `ONECRL` in `seedFormat` 2 (onecrl.md §2).
  */
 internal fun seedPastRejectThreshold(
@@ -42,7 +42,7 @@ internal fun seedPastRejectThreshold(
     seedTimestampMillis: Long?,
     nowMillis: Long,
 ): List<PolicyDiagnostic> {
-    val threshold = policy.staleness(dataset)?.rejectStaleAfterMillis
+    val threshold = policy.staleness(dataset)?.fireStaleAfterMillis
     if (policy.outcome(Rule.STALE) != Outcome.REJECT || seedTimestampMillis == null || threshold == null) {
         return emptyList()
     }
@@ -52,7 +52,7 @@ internal fun seedPastRejectThreshold(
                 DiagnosticCode.SEED_PAST_REJECT_THRESHOLD,
                 Rule.STALE,
                 dataset,
-                "STALE rejects and the seed's $dataset generation is already older than $dataset's rejectStaleAfter, " +
+                "STALE rejects and the seed's $dataset generation is already older than $dataset's fireStaleAfter, " +
                     "so every handshake is rejected once the first sync attempt completes, until a sync succeeds",
             ),
         )

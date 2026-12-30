@@ -144,7 +144,7 @@ class FeedHostRevokedTest {
                     assertFailsWith<RevoktCertificateException> {
                         revokt.trustManager(platform).checkServerTrusted(arrayOf(leaf, TestPki.ca), "ECDHE_ECDSA")
                     }
-                assertEquals(Rule.REVOKED, rejected.verdict?.rule, "$rejected")
+                assertEquals(Rule.REVOKED, rejected.verdict?.rejectingRule, "$rejected")
 
                 // The next sync fetches from that host anyway, over the platform's trust manager, and succeeds.
                 val handshakes = platform.serverChecks.size

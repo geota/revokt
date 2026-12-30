@@ -151,7 +151,7 @@ public final class MinifiedProbe {
             X509Certificate[] chain = Arrays.copyOf(presented, presented.length, X509Certificate[].class);
             List<X509Certificate> verified =
                     new X509TrustManagerExtensions(trustManager).checkServerTrusted(chain, "ECDHE_ECDSA", "127.0.0.1");
-            String outcome = verdict instanceof Verdict.Accepted ? "Accepted" : "Rejected(" + verdict.getRule() + ")";
+            String outcome = verdict instanceof Verdict.Accepted ? "Accepted" : "Rejected(" + verdict.getRejectingRule() + ")";
             return outcome + " " + verdict.getPath().getStatus() + " " + verdict.getPath().getSource() + " "
                     + verified.size();
         } finally {

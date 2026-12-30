@@ -55,11 +55,11 @@ import java.security.cert.X509Certificate
 @RevoktTestingApi
 @Suppress("TooManyFunctions") // One factory per spec §4 output type (testing.md).
 public object TestOutputs {
-    /** A `Verdict.Accepted` on [path]; set `rules`, `findings`, `elapsedNanos`, `crlite` and `dataStates`. */
+    /** A `Verdict.Accepted` on [path]; set `firedRules`, `findings`, `elapsedNanos`, `crlite` and `dataStates`. */
     @JvmStatic
     public fun accepted(path: Finding.Path): AcceptedBuilder = AcceptedBuilder(path)
 
-    /** A `Verdict.Rejected` for [rule] on [path], `rules` starting as `{rule}`; the setters are [accepted]'s. */
+    /** A `Verdict.Rejected` for [rule] on [path], `firedRules` starting as `{rule}`; the setters are [accepted]'s. */
     @JvmStatic
     public fun rejected(
         rule: Rule,
@@ -298,7 +298,7 @@ public object TestOutputs {
     ) {
         private val builder = Verdict.Accepted.Builder().path(path)
 
-        public fun rules(rules: Set<Rule>): AcceptedBuilder = apply { builder.rules(rules) }
+        public fun firedRules(rules: Set<Rule>): AcceptedBuilder = apply { builder.firedRules(rules) }
 
         public fun findings(findings: List<Finding>): AcceptedBuilder = apply { builder.findings(findings) }
 
@@ -313,7 +313,7 @@ public object TestOutputs {
     }
 
     /**
-     * [rejected]'s builder. [build] throws [IllegalArgumentException] when the rule is not in `rules` or a
+     * [rejected]'s builder. [build] throws [IllegalArgumentException] when the rule is not in `firedRules` or a
      * `Finding.Exempted` in `findings` names it, as revokt's builder does.
      */
     @RevoktTestingApi
@@ -324,11 +324,11 @@ public object TestOutputs {
         private val builder =
             Verdict.Rejected
                 .Builder()
-                .rule(rule)
-                .rules(setOf(rule))
+                .rejectingRule(rule)
+                .firedRules(setOf(rule))
                 .path(path)
 
-        public fun rules(rules: Set<Rule>): RejectedBuilder = apply { builder.rules(rules) }
+        public fun firedRules(rules: Set<Rule>): RejectedBuilder = apply { builder.firedRules(rules) }
 
         public fun findings(findings: List<Finding>): RejectedBuilder = apply { builder.findings(findings) }
 
@@ -408,7 +408,7 @@ public object TestOutputs {
 
         public fun stale(stale: Boolean): DataStateBuilder = apply { builder.stale(stale) }
 
-        public fun rules(rules: Set<Rule>): DataStateBuilder = apply { builder.rules(rules) }
+        public fun firedRules(rules: Set<Rule>): DataStateBuilder = apply { builder.firedRules(rules) }
 
         public fun build(): Finding.DataState = builder.build()
     }

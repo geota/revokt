@@ -102,8 +102,8 @@ class WalkerPreloadHiddenHitTest {
         listed: FixtureCert,
     ) {
         val v = assertIs<Verdict.Rejected>(e.verdict)
-        assertEquals(Rule.NOT_DER, v.rule)
-        assertEquals(setOf(Rule.NOT_DER), v.rules, "a hit on no reported path fires no rule by itself")
+        assertEquals(Rule.NOT_DER, v.rejectingRule)
+        assertEquals(setOf(Rule.NOT_DER), v.firedRules, "a hit on no reported path fires no rule by itself")
         assertEquals(PathStatus.NOT_DER, v.path.status)
         assertNull(v.path.reason)
         assertNull(v.path.anchorSha256)
@@ -120,7 +120,10 @@ class WalkerPreloadHiddenHitTest {
 
     @Test
     fun `walker (au) a listed Y re-encoded on a PRELOAD-only chain is NOT_DER, as the honest chain is rejected`() {
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluate(listOf(leaf, y), listing(y)).verdict).rule)
+        assertEquals(
+            Rule.ONECRL,
+            assertIs<Verdict.Rejected>(evaluate(listOf(leaf, y), listing(y)).verdict).rejectingRule,
+        )
         engine.queries.clear()
         val copy = reEncoded(y)
         assertHidden(evaluate(listOf(leaf, copy), listing(y)), copy)
@@ -148,7 +151,7 @@ class WalkerPreloadHiddenHitTest {
         val clean = evaluate(listOf(leaf, y), listing(), anchors = anchors).verdict
         assertEquals(PathStatus.FOUND, assertIs<Verdict.Accepted>(clean).path.status)
         val listed = assertIs<Verdict.Rejected>(evaluate(listOf(leaf, y), listing(y), anchors = anchors).verdict)
-        assertEquals(setOf(Rule.ONECRL), listed.rules)
+        assertEquals(setOf(Rule.ONECRL), listed.firedRules)
         assertEquals(PathStatus.FOUND, listed.path.status)
     }
 
@@ -188,7 +191,7 @@ class WalkerPreloadHiddenHitTest {
                 emptyList()
             }
         val v = evaluate(listOf(leaf, copy), evidence).verdict
-        assertTrue(Rule.ENGINE_ERROR in v.rules, "$v")
+        assertTrue(Rule.ENGINE_ERROR in v.firedRules, "$v")
     }
 
     @Test
@@ -202,7 +205,7 @@ class WalkerPreloadHiddenHitTest {
             }
         for ((presented, rule) in listOf(y to Rule.ONECRL, copy to Rule.NOT_DER)) {
             val v = assertIs<Verdict.Rejected>(evaluate(listOf(leaf, presented), evidence).verdict)
-            assertTrue(rule in v.rules && Rule.ENGINE_ERROR in v.rules, "$v")
+            assertTrue(rule in v.firedRules && Rule.ENGINE_ERROR in v.firedRules, "$v")
         }
     }
 
@@ -215,8 +218,8 @@ class WalkerPreloadHiddenHitTest {
                 .build()
         val revoked = StubEngine.always(CrliteQueryResult.REVOKED)
         val v = evaluate(listOf(leaf, reEncoded(y)), listing(y), policy = policy, engine = revoked).verdict
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.REVOKED, Rule.NOT_DER), v.rules)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.REVOKED, Rule.NOT_DER), v.firedRules)
     }
 
     @Test
@@ -242,11 +245,11 @@ class WalkerPreloadHiddenHitTest {
             presented: FixtureCert,
             onecrl: PathEvidence,
         ) = assertIs<Verdict.Rejected>(evaluate(listOf(unkeyable, presented), onecrl, policy = policy).verdict)
-        assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), decide(y, listing(y)).rules)
-        assertEquals(setOf(Rule.PARSE_FAILED), decide(reEncoded(y), listing()).rules)
+        assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), decide(y, listing(y)).firedRules)
+        assertEquals(setOf(Rule.PARSE_FAILED), decide(reEncoded(y), listing()).firedRules)
         val v = decide(reEncoded(y), listing(y))
-        assertEquals(Rule.PARSE_FAILED, v.rule)
-        assertEquals(setOf(Rule.PARSE_FAILED, Rule.NOT_DER), v.rules)
+        assertEquals(Rule.PARSE_FAILED, v.rejectingRule)
+        assertEquals(setOf(Rule.PARSE_FAILED, Rule.NOT_DER), v.firedRules)
         assertEquals(PathStatus.NOT_DER, v.path.status)
         assertEquals(0, engine.queries.size, "such a leaf has no key")
     }
@@ -264,9 +267,9 @@ class WalkerPreloadHiddenHitTest {
             denylist: PathEvidence,
             onecrl: PathEvidence = listing(x),
         ) = evaluate(presented, onecrl, denylist = denylist, policy = policy).verdict
-        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(decide(listOf(leaf, y), listing(y))).rule)
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(decide(listOf(leaf, y), listing(y))).rejectingRule)
         val v = assertIs<Verdict.Rejected>(decide(listOf(leaf, reEncoded(y)), listing(y)))
-        assertEquals(setOf(Rule.ONECRL, Rule.NOT_DER), v.rules, "the fired rule stays beside it")
+        assertEquals(setOf(Rule.ONECRL, Rule.NOT_DER), v.firedRules, "the fired rule stays beside it")
         // With only the allowed rule on every path, a copy beside Y, or Y re-encoded, changes nothing.
         assertIs<Verdict.Accepted>(decide(listOf(leaf, reEncoded(y), y), listing(), listing(x, y)))
         assertIs<Verdict.Accepted>(decide(listOf(leaf, reEncoded(y)), listing(), listing(x, y)))

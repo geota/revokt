@@ -23,7 +23,7 @@ import kotlin.jvm.JvmStatic
  * It is asked at a handshake. With revokt's bindings every host has its own; an OkHttp client that an app wires by hand can
  * send a second host's request over the first one's connection (spec §5.1 "Shared connections").
  *
- * A condition is written in CEL and compiled by `RevoktCel.compile` of the `revokt-cel` artifact, which an app needs in
+ * A condition is written in CEL and compiled by `RevoktCel.compileDistrustCondition` of the `revokt-cel` artifact, which an app needs in
  * its tests only: the app holds the text [toJson] wrote and reads it with [parse]. Two conditions are equal when their
  * tables are, whatever their expressions. Immutable.
  */

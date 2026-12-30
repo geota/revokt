@@ -21,7 +21,7 @@ import dev.revokt.jsse.Revokt
 import dev.revokt.jsse.awaitData
 import dev.revokt.of
 import dev.revokt.okhttp.OkHttpFetcher
-import dev.revokt.rejectStaleAfter
+import dev.revokt.fireStaleAfter
 import dev.revokt.signedSourceFailingAfter
 import dev.revokt.testing.CertId
 import dev.revokt.testing.ChainGenerator
@@ -73,7 +73,7 @@ private fun fetchers() {
 
 /** revokt-cel (spec §4.1, §4.3): the compiler brings CEL at run time, and what it makes needs none to be read. */
 private fun distrustCondition() {
-    val condition = RevoktCel.compile("""cert.isIssuer && cert.key == "EC_P256"""")
+    val condition = RevoktCel.compileDistrustCondition("""cert.isIssuer && cert.key == "EC_P256"""")
     check(DistrustCondition.parse(condition.toJson()) == condition) { "the compiled condition does not round trip" }
     val exemption = RevoktCel.compileExemption("""dnsWithin(host.dns, "corp.example")""")
     check(CompiledExemption.parse(exemption.toJson()) == exemption) { "the compiled exemption does not round trip" }
@@ -98,7 +98,7 @@ private fun facade() {
             .newBuilder()
             .requiredDatasets(emptySet())
             .staleness(Dataset.CRLITE, Staleness.of(3.days, 10.days))
-            .rejectStaleAfter(Dataset.CRLITE, 7.days)
+            .fireStaleAfter(Dataset.CRLITE, 7.days)
             .signedSourceFailingAfter(2.days)
             .build()
     val staleness = policy.staleness(Dataset.CRLITE)

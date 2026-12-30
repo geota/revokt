@@ -158,8 +158,8 @@ internal class Evaluated(
     }
 
     /**
-     * The shadow verdict of a throw outside step 8's own catch: `ENGINE_ERROR`, `POLICY_UNCHECKED` when [policy] has a
-     * condition and `DISTRUST_UNCHECKED` when the dates are loaded and there is a path, at its outcomes, with the path,
+     * The shadow verdict of a throw outside step 8's own catch: `ENGINE_ERROR`, `DISTRUST_CONDITION_UNCHECKED` when [policy] has a
+     * condition and `DISTRUST_AFTER_UNCHECKED` when the dates are loaded and there is a path, at its outcomes, with the path,
      * the CRLite findings and one `EngineError(BOUNDARY)`; no data states, since computing them may be
      * what threw. For a shadow with a path of its own, the path is the first walk's, with nothing found on it.
      */
@@ -183,12 +183,12 @@ internal class Evaluated(
         val rules =
             setOfNotNull(
                 Rule.ENGINE_ERROR,
-                Rule.POLICY_UNCHECKED.takeIf { policy.distrustCondition != null },
-                Rule.DISTRUST_UNCHECKED.takeIf {
+                Rule.DISTRUST_CONDITION_UNCHECKED.takeIf { policy.distrustCondition != null },
+                Rule.DISTRUST_AFTER_UNCHECKED.takeIf {
                     a.input.snapshot.dates != null && decision.detail.terminalKind != null
                 },
             )
-        val rule = verdictRule(rules.map { FiredRule(it, policy.outcome(it)) }, emptySet())
+        val rule = rejectingRule(rules.map { FiredRule(it, policy.outcome(it)) }, emptySet())
         val hits = if (own) emptyList() else a.layer.hits
         val ct = if (own) emptyList() else a.ct?.findings.orEmpty()
         val findings = listOf(path) + decision.allFindings() + answers + hits + ct + error
@@ -196,8 +196,8 @@ internal class Evaluated(
         return if (rule != null) {
             Verdict.Rejected
                 .Builder()
-                .rules(rules)
-                .rule(rule)
+                .firedRules(rules)
+                .rejectingRule(rule)
                 .findings(findings)
                 .path(path)
                 .crlite(crlite)
@@ -206,7 +206,7 @@ internal class Evaluated(
         } else {
             Verdict.Accepted
                 .Builder()
-                .rules(rules)
+                .firedRules(rules)
                 .findings(findings)
                 .path(path)
                 .crlite(crlite)
@@ -470,7 +470,7 @@ private fun PathDecision.pathFor(
     rule: Rule,
     layer: PathLayerResult,
 ): Finding.Path {
-    val dates = rule == Rule.DISTRUST || rule == Rule.DISTRUST_UNCHECKED
+    val dates = rule == Rule.DISTRUST_AFTER || rule == Rule.DISTRUST_AFTER_UNCHECKED
     val seen = inDate && (layer.rootKnown || !dates)
     return if (seen) path else path.newBuilder().anchorSha256(null).build()
 }
@@ -524,8 +524,8 @@ private fun exempt(
 }
 
 /**
- * The verdict (spec §4 `Verdict`, §5.1 decision step 8): the fired rules of [outcomes] are its `rules`, exempted ones
- * included; its `rule` is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE` ([verdictRule]), and it is
+ * The verdict (spec §4 `Verdict`, §5.1 decision step 8): the fired rules of [outcomes] are its `firedRules`, exempted ones
+ * included; its `rejectingRule` is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE` ([rejectingRule]), and it is
  * `Rejected` exactly when there is one; `crlite` is the first `REVOKED` finding in `issuerSpkiSha256s` order, else the
  * one for the first key, else null.
  *
@@ -544,7 +544,7 @@ private fun verdict(
     start: TimeMark,
 ): Verdict {
     val rules = outcomes.fired.mapTo(HashSet()) { it.rule }
-    val rule = verdictRule(outcomes.fired, outcomes.exempted)
+    val rule = rejectingRule(outcomes.fired, outcomes.exempted)
     val crlite = acc.crlite.firstOrNull { it.result == CrliteQueryResult.REVOKED } ?: acc.crlite.firstOrNull()
     val findings =
         buildList {
@@ -569,7 +569,7 @@ private fun verdict(
     return if (rule == null) {
         Verdict.Accepted
             .Builder()
-            .rules(rules)
+            .firedRules(rules)
             .findings(findings)
             .elapsedNanos(elapsedNanos)
             .path(path)
@@ -580,8 +580,8 @@ private fun verdict(
     } else {
         Verdict.Rejected
             .Builder()
-            .rules(rules)
-            .rule(rule)
+            .firedRules(rules)
+            .rejectingRule(rule)
             .findings(findings)
             .elapsedNanos(elapsedNanos)
             .path(path)
@@ -669,9 +669,9 @@ private class Accumulator(
             preloadKeys = preloadKeys,
             mtc = decision?.mtc == true,
             // Set until a full test clears it, so a missing path or a throw leaves it set.
-            policyUnchecked = hasCondition && !layer.conditionTested,
+            conditionUnchecked = hasCondition && !layer.conditionTested,
             // The same, but a missing path has a rule of its own.
-            distrustUnchecked = hasDates && !layer.distrustTested && decision?.detail?.terminalKind != null,
+            distrustAfterUnchecked = hasDates && !layer.distrustTested && decision?.detail?.terminalKind != null,
             ctRule = ct?.rule,
         )
 

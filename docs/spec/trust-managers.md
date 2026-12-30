@@ -131,7 +131,7 @@ with the same key managers and trust manager.
 **The SCTs of the TLS extension** [M3]. A server can send SCTs in its certificate, in the TLS extension
 `signed_certificate_timestamp`, or in a stapled OCSP response (RFC 6962 §3.3). revokt reads the first two, and takes no OCSP response. Its trust managers get no
 SCT bytes through the interfaces they implement. So on every client revokt wires, a server that sends its SCTs only by TLS or OCSP gets `CT_UNVERIFIED` with
-`TLS_SCTS_NOT_OBSERVED`, never `CT`, where no earlier row of §5.7 answers (row 9; `TlsSctsTest`). What each stack does, read in the versions that references.md "M3: who sees the TLS extension" names:
+`TLS_SCTS_NOT_OBSERVED`, never `CT_NOT_MET`, where no earlier row of §5.7 answers (row 9; `TlsSctsTest`). What each stack does, read in the versions that references.md "M3: who sees the TLS extension" names:
 
 | TLS stack | Asks for the extension | An app can read it |
 |---|---|---|
@@ -147,7 +147,7 @@ SCT bytes through the interfaces they implement. So on every client revokt wires
   exception (`TlsSctsTest`). `evaluate` enforces nothing, emits no event and advances no counter (§4).
 - It passes the leaf's list only: in TLS 1.3 the extension of the first certificate entry, in TLS 1.2 that of the ServerHello.
 - It passes an empty list only when its client asked for the extension in a full handshake and the server sent none. A client that did not ask, or a resumed
-  session whose first list is gone, passes null: an empty list there would turn `CT_UNVERIFIED` into `CT`.
+  session whose first list is gone, passes null: an empty list there would turn `CT_UNVERIFIED` into `CT_NOT_MET`.
 - Any other app allows `CT_UNVERIFIED`, or exempts it by host, for a server that sends its SCTs only by TLS (`TlsSctsTest`). `STRICT` still rejects such a server
   with `NO_SCTS`: CRLite reads the embedded SCTs alone (`TlsSctsTest`). An exemption by host needs the host: Ktor's CIO engine names none, so it never matches there.
 

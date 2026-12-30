@@ -145,7 +145,7 @@ class HostNameTest {
         isExempt(
             ExemptionContext
                 .Builder()
-                .rule(Rule.POLICY)
+                .rule(Rule.DISTRUST_CONDITION)
                 .chain(chain)
                 .path(path)
                 .host(host)

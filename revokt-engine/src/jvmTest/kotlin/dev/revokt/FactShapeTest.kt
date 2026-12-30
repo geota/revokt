@@ -92,8 +92,8 @@ class FactShapeTest {
     fun `the check reaches the verdict's fields`() {
         val names = members(Verdict.Rejected::class.java).map { it.name }.toSet()
         for (getter in listOf(
-            "getRules",
-            "getRule",
+            "getFiredRules",
+            "getRejectingRule",
             "getFindings",
             "getElapsedNanos",
             "getPath",

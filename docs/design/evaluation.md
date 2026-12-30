@@ -12,7 +12,7 @@ since B180 and B181 test L1/L2 with no path and check the dates of a path. §9 l
 ## 1. Three kinds of rule
 
 - **Path rules** say something about one path and take part in choosing `Verdict.path`: `DENYLIST`, `ONECRL` and `CRLSET` (L1/L2)
-  today, then `POLICY` ([policy.md](policy.md)) and `DISTRUST` (M4), "the new path rules" below.
+  today, then `DISTRUST_CONDITION` ([policy.md](policy.md)) and `DISTRUST_AFTER` (M4), "the new path rules" below.
 - **CRLite**, where it applies, is asked for every distinct issuer key found on any completed path, the ineligible preload paths
   included, and one `REVOKED` rejects whichever path is reported. This does not change.
 - **Reported-path rules** read `Verdict.path` once it is chosen and never change the choice: CT, and `MTC_UNCHECKED`.
@@ -25,7 +25,7 @@ For each path rule in force and each path, revokt keeps two independent facts:
 - whether the test was **complete**: every fact the rule needs was there.
 
 A hit on an incomplete path is both, and both are reported: a P-256 intermediate below an unreadable certificate fires
-`POLICY` and `POLICY_UNCHECKED`. In force means that the rule's dataset has a generation, or that the policy configures
+`DISTRUST_CONDITION` and `DISTRUST_CONDITION_UNCHECKED`. In force means that the rule's dataset has a generation, or that the policy configures
 the rule. The rule's outcome plays no part, as today.
 
 ## 3. Which paths, and which one is reported
@@ -74,9 +74,9 @@ Today the search among non-strict certificates (below) drops its own failure whe
 is. Exceptions:
 - none for a fallback path, a caller's `verifiedPath`, or a leaf that is itself an anchor (decision step 2), which are judged
   alone;
-- none after an L1/L2 hit on the leaf, which is on every path, or a `POLICY` hit on it that holds whatever the root is, when the
+- none after an L1/L2 hit on the leaf, which is on every path, or a `DISTRUST_CONDITION` hit on it that holds whatever the root is, when the
   first path is in date. Past one that is not, the search goes on and the leaf's hits count on every path found. A CRLSet serial
-  hit on the leaf depends on the parent, and ends the search on purpose. A `DISTRUST` hit is about the anchor and never ends it,
+  hit on the leaf depends on the parent, and ends the search on purpose. A `DISTRUST_AFTER` hit is about the anchor and never ends it,
   also on a one-certificate platform path;
 - none when an incomplete L1/L2 test, or a missing ancestor above a preload terminal, is the **only** reason to search. In the
   second case the first walk has already found that no anchor can be reached. A hit still starts the search.
@@ -84,14 +84,14 @@ is. Exceptions:
 **The search among certificates that are not strict DER** (onecrl.md §4) runs when the first walk's path ends at a preload
 certificate, and when the reported path is not in date. It compares L1/L2 rules only. The new rules take no part in it. When it
 replaces the path by `NOT_DER` or a spent budget, the rules already fired, the failures and the issuer keys stay, as today; the
-new status is added, every hit is marked off the reported path, and `POLICY_UNCHECKED` fires if a condition is configured.
+new status is added, every hit is marked off the reported path, and `DISTRUST_CONDITION_UNCHECKED` fires if a condition is configured.
 
 **`onReportedPath`** means that this hit was made on the reported path, not that its certificate is on it. The two differ once
 a rule depends on the path's anchor.
 
 ## 4. Path states
 
-| State | L1/L2 | `POLICY` | `DISTRUST` |
+| State | L1/L2 | `DISTRUST_CONDITION` | `DISTRUST_AFTER` |
 |---|---|---|---|
 | Ends at an anchor (walked, platform or fallback) | tested | tested | tested |
 | Named by the platform or the caller, its last certificate not known to be the root | tested | the root unknown; complete only if the condition can distrust no issuer | incomplete |
@@ -103,14 +103,14 @@ a rule depends on the path's anchor.
 
 | New rule | Unchecked rule |
 |---|---|
-| `POLICY` | `POLICY_UNCHECKED`, which rejects by default: the policy asked for the check |
-| `DISTRUST` | `DISTRUST_UNCHECKED` ([distrust.md](distrust.md)) |
+| `DISTRUST_CONDITION` | `DISTRUST_CONDITION_UNCHECKED`, which rejects by default: the policy asked for the check |
+| `DISTRUST_AFTER` | `DISTRUST_AFTER_UNCHECKED` ([distrust.md](distrust.md)) |
 
 - **A budget the re-walk spends** changes nothing while an eligible path is in date: the first walk's status and the complete paths
   stay. With none in date the status is `PATH_BUDGET_EXCEEDED` (§3). A budget status that still carries a fallback path
   is judged by that path, and its own rule fires beside it.
 - **No decision at all** (the clock or the walk threw): the path is `NOT_WALKED`, the boundary error and the data rules fire as
-  today, and `POLICY_UNCHECKED` fires if a condition is configured. No exemption and no shadow runs.
+  today, and `DISTRUST_CONDITION_UNCHECKED` fires if a condition is configured. No exemption and no shadow runs.
 
 ## 5. Where an anchor comes from
 
@@ -146,7 +146,7 @@ the question can be asked of any terminal, also one that is not in the snapshot 
 The shadow shares the enforced evaluation's inputs: the presented chain, the clock read, the snapshots, the first walk's
 decision **as it was before any path rule ran**, and the verified-signature memo.
 
-- When neither policy has a condition, whether or not a `DISTRUST` generation is loaded (B208), the shadow reuses the chosen path and
+- When neither policy has a condition, whether or not a `DISTRUST_AFTER` generation is loaded (B208), the shadow reuses the chosen path and
   the CRLite answers, as today.
 - Otherwise the shadow chooses its own path: the path rules, the re-walk, CRLite over **its own** set of issuer keys, and the
   reported-path rules, with its own budgets, after the enforced verdict is final. No comparison of the two policies decides this. A
@@ -169,30 +169,30 @@ platform did accept the presented chain. This goes to the spec's §10.
 Promised, and each a property to test on the generated chains of §9.1:
 
 - A rejection by the platform in the handshake's own check (flow step 1) is final.
-- With a condition configured, an accepted chain has a reported path with no `POLICY` hit and a complete test of the condition,
-  or an outcome or exemption that names `POLICY` or `POLICY_UNCHECKED`.
-- With `DISTRUST` in force, an accepted chain has no reported path, or one without a `DISTRUST` hit that no outcome or exemption
+- With a condition configured, an accepted chain has a reported path with no `DISTRUST_CONDITION` hit and a complete test of the condition,
+  or an outcome or exemption that names `DISTRUST_CONDITION` or `DISTRUST_CONDITION_UNCHECKED`.
+- With `DISTRUST_AFTER` in force, an accepted chain has no reported path, or one without a `DISTRUST_AFTER` hit that no outcome or exemption
   names.
 - With no exemptions, every rule rejecting, CT not in force and the data rules' answers held fixed, adding a path rule never turns
   a rejection into an acceptance. CT is excluded because it reads the reported path: a new hit can move the report to an anchor
   where CT does not apply, or to another issuer key.
 - Among the completed paths, a preload path is reported beside one that ends at an anchor only when no anchor path is in date and the
-  preload path has the L1 or L2 hit (B181). It never answers a condition then: `POLICY_UNCHECKED` fires.
+  preload path has the L1 or L2 hit (B181). It never answers a condition then: `DISTRUST_CONDITION_UNCHECKED` fires.
 - An incomplete test is never reported as complete.
 - The shadow never changes the enforced verdict, its findings or its counters.
 
 ## 8. Order and first outcomes
 
-New rules are appended to their class group in this order. `Verdict.rule` names the first that rejects.
+New rules are appended to their class group in this order. `Verdict.rejectingRule` names the first that rejects.
 
 | Rule | Class | Ships | First outcome |
 |---|---|---|---|
-| `POLICY` | `EVIDENCE` | with the condition | reject in both presets; fires only when configured |
-| `POLICY_UNCHECKED` | `UNEVALUABLE` | with the condition | reject in both presets; fires only when configured |
-| `DISTRUST` | `EVIDENCE` | M4 | distrust.md |
-| `DISTRUST_UNCHECKED` | `UNEVALUABLE` | M4 | distrust.md |
+| `DISTRUST_CONDITION` | `EVIDENCE` | with the condition | reject in both presets; fires only when configured |
+| `DISTRUST_CONDITION_UNCHECKED` | `UNEVALUABLE` | with the condition | reject in both presets; fires only when configured |
+| `DISTRUST_AFTER` | `EVIDENCE` | M4 | distrust.md |
+| `DISTRUST_AFTER_UNCHECKED` | `UNEVALUABLE` | M4 | distrust.md |
 | `MTC_UNCHECKED` | `NON_ANSWER` | M5 step A | allow in `DEFAULT`, reject in `STRICT` |
-| `CT` | `EVIDENCE` | M3 | certificate-transparency.md |
+| `CT_NOT_MET` | `EVIDENCE` | M3 | certificate-transparency.md |
 | `CT_UNVERIFIED` | `NON_ANSWER` | M3 | certificate-transparency.md |
 | `CT_LIST_UNUSABLE` | `NON_ANSWER` | M3 | certificate-transparency.md |
 

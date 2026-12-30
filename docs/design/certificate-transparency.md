@@ -202,12 +202,12 @@ The first row that matches answers.
 | 7 | `meets(good)` | `MET` | nothing |
 | 8 | `meets(good + unjudged)` | `SCT_NOT_JUDGED` | `CT_UNVERIFIED` |
 | 9 | the caller did not say which SCTs came by TLS | `TLS_SCTS_NOT_OBSERVED` | `CT_UNVERIFIED` |
-| 10 | otherwise | `NOT_MET` | `CT` |
+| 10 | otherwise | `NOT_MET` | `CT_NOT_MET` |
 
 - **Origin:** `UNKNOWN` counts as `SYSTEM`, a preload-ended path included. The preload set plays no part.
-- **Row 8** takes all unjudged SCTs together. A spent budget that could matter is never `CT`. With over 32 SCTs naming
-  real logs an attacker can turn `CT` into `CT_UNVERIFIED`, never into `MET`.
-- **Row 9:** unseen TLS SCTs could have met the policy. **revokt's trust managers get none of them, so `CT` never fires
+- **Row 8** takes all unjudged SCTs together. A spent budget that could matter is never `CT_NOT_MET`. With over 32 SCTs naming
+  real logs an attacker can turn `CT_NOT_MET` into `CT_UNVERIFIED`, never into `MET`.
+- **Row 9:** unseen TLS SCTs could have met the policy. **revokt's trust managers get none of them, so `CT_NOT_MET` never fires
   there**; too few SCTs is `CT_UNVERIFIED`.
 - Any other throw is `ENGINE_ERROR`.
 
@@ -217,7 +217,7 @@ The first row that matches answers.
 
 | Rule | Class | Exemptable | `DEFAULT` | `STRICT` | `BasicReason` |
 |---|---|---|---|---|---|
-| `CT` | `EVIDENCE` | by an explicit `exempt()` | allow | **reject** | `UNSPECIFIED` |
+| `CT_NOT_MET` | `EVIDENCE` | by an explicit `exempt()` | allow | **reject** | `UNSPECIFIED` |
 | `CT_UNVERIFIED` | `NON_ANSWER` | yes, `exemptAnchors` included | allow | **reject** | `UNDETERMINED_REVOCATION_STATUS` |
 | `CT_LIST_UNUSABLE` | `NON_ANSWER` | yes, `exemptAnchors` included | allow | **reject** | `UNDETERMINED_REVOCATION_STATUS` |
 
@@ -230,7 +230,7 @@ The spec has the first two after one allowing minor (`:1416-1417`). The minor is
 already rejects sites with no embedded SCTs (`NO_SCTS`), and no measured certificate had some but too few. To look
 first, an app rejects only in its `shadowPolicy`.
 
-`CT` becomes exemptable, unlike in the spec. Where the platform does not mark its roots, CT applies to a private CA, and
+`CT_NOT_MET` becomes exemptable, unlike in the spec. Where the platform does not mark its roots, CT applies to a private CA, and
 `exemptAnchors` skips evidence rules (`PolicyForm.kt:68`).
 
 ### 7.2 `STRICT` without the list
@@ -252,7 +252,7 @@ whoever keeps blocking the sync switches CT off for it. See decision 3.
 ## 8. API additions
 
 ```kotlin
-Rule.CT(EVIDENCE, Layer.CT, true)
+Rule.CT_NOT_MET(EVIDENCE, Layer.CT, true)
 Rule.CT_UNVERIFIED(NON_ANSWER, Layer.CT, true)
 Rule.CT_LIST_UNUSABLE(NON_ANSWER, Layer.CT, true)
 Layer.CT; Dataset.CT_LOGS; DiagnosticCode.CT_REJECTS_WITHOUT_LIST
@@ -288,7 +288,7 @@ public val unjudged: Set<CtUnjudged> // growable: LOG_KEY, ISSUER, BUDGET, VERIF
 - **Classifier:** each line of §6.3 and each pair of lines on one item, the earlier one winning; malformed log keys.
 - **Policy:** 180 days and one second more; bad dates; one operator; one log twice; a good log plus each decoy fails.
 - **Decision:** each row of §6.5 and each neighbouring pair; two unjudged SCTs that meet the policy only together; near
-  misses of the MTC predicate. Two invented SCTs naming P-256 logs give `CT` when TLS was observed and `CT_UNVERIFIED`
+  misses of the MTC predicate. Two invented SCTs naming P-256 logs give `CT_NOT_MET` when TLS was observed and `CT_UNVERIFIED`
   when not; allowing `CT_LIST_UNUSABLE` changes neither.
 - **Budget:** 32 bad SCTs before two good ones give `CT_UNVERIFIED`, 32 copies of one do not; a full embedded budget
   leaves TLS untouched. Property: a set that would be `MET` without a budget is never `NOT_MET` with one.
@@ -310,7 +310,7 @@ public val unjudged: Set<CtUnjudged> // growable: LOG_KEY, ISSUER, BUDGET, VERIF
 
 ## 12. Changes to the spec
 
-- `:1416-1417`: no allowing minor; the third rule; `CT` exemptable; "SCTs unverifiable" becomes "could not be judged";
+- `:1416-1417`: no allowing minor; the third rule; `CT_NOT_MET` exemptable; "SCTs unverifiable" becomes "could not be judged";
   OCSP is dropped.
 - `ExemptionContext`'s KDoc promises "M3 SCTs": dropped. `android.md:78` loses "before M3".
 
@@ -331,6 +331,6 @@ list.
 3. **Put the list in the seed?** Browsers ship theirs in the program. It would cover a failed first sync, but needs
    `seedFormat` 3, and seed data ages from its signed time, already 44 of 70 days. *Options:* (a) no seed; (b) a seed.
    *Recommendation:* (a), until a consumer reports the problem.
-4. **May `CT` be exempted?** Firefox and Chrome let an administrator exclude hosts and keys (`CertVerifier.cpp:329-331`,
+4. **May `CT_NOT_MET` be exempted?** Firefox and Chrome let an administrator exclude hosts and keys (`CertVerifier.cpp:329-331`,
    `chrome_require_ct_delegate.cc:181-184`). *Options:* (a) by `exempt()`, like `ONECRL`; (b) never, as in the spec.
    *Recommendation:* (a), §7.1.

@@ -106,7 +106,7 @@ class WalkerPreloadNotDerTest {
         assertEquals(listOf(leaf, x, y, root).map { it.bytesHash }, d.detail.reportedPathSha256s)
         assertIs<Verdict.Accepted>(verdict(f, snapshot()))
         // Y listed: the one path is rejected.
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(verdict(f, yListed())).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(verdict(f, yListed())).rejectingRule)
     }
 
     @Test
@@ -123,8 +123,8 @@ class WalkerPreloadNotDerTest {
             assertEquals(listOf(reason), d.findings.filterIsInstance<Finding.FallbackNotUsed>().map { it.reason })
         }
         // The attack the rule closes: with Y listed, the mutated chain is rejected as the honest one is, never accepted.
-        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(verdict(f, yListed())).rule)
-        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(verdict(f, snapshot())).rule)
+        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(verdict(f, yListed())).rejectingRule)
+        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(verdict(f, snapshot())).rejectingRule)
     }
 
     @Test
@@ -242,7 +242,7 @@ class WalkerPreloadNotDerTest {
             listOf(FallbackReason.FAILED),
             d.findings.filterIsInstance<Finding.FallbackNotUsed>().map { it.reason },
         )
-        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v).rejectingRule)
         // The same fallback returning the strict path is used instead.
         val (used, _) = production("fallback strict", root, x, leaf, fallback = FakeFallback.finds(leaf, x, y, root))
         assertEquals(PathStatus.FOUND, used.path.status)
@@ -260,7 +260,7 @@ class WalkerPreloadNotDerTest {
         val (d, v) = production("anchor not strict", notStrictAnchor, x3, leaf3)
         assertEquals(PathStatus.NOT_DER, d.path.status)
         assertEquals(emptyList(), d.detail.reportedPathSha256s)
-        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v).rejectingRule)
     }
 
     @Test
@@ -284,6 +284,6 @@ class WalkerPreloadNotDerTest {
         assertEquals(PathReason.EXPLORATION_BUDGET, d.path.reason)
         assertEquals(emptyList(), d.detail.reportedPathSha256s)
         assertEquals(emptyList(), d.issuerKeys)
-        assertEquals(Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(v).rejectingRule)
     }
 }

@@ -61,7 +61,7 @@ class PreloadStartTest {
                 revokt.evaluator.evaluate(EvaluationRequest.Builder().presented(listOf(ByteArray(1))).build())
             val data = assertNotNull(verdict.dataStates[Dataset.INTERMEDIATES], "${verdict.dataStates}")
             assertNull(data.generationId)
-            assertTrue(Rule.NO_DATA !in data.rules, "$policy: ${data.rules}")
+            assertTrue(Rule.NO_DATA !in data.firedRules, "$policy: ${data.firedRules}")
             assertEquals(false, policy.requiredDatasets.contains(Dataset.INTERMEDIATES))
         }
     }

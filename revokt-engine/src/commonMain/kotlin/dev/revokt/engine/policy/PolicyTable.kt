@@ -12,11 +12,11 @@ internal enum class Preset { DEFAULT, STRICT }
 
 /**
  * A dataset's staleness thresholds (spec §8): [staleAfterMillis] is the loud flag only (`DataState.stale`), and
- * [rejectStaleAfterMillis] the only threshold at which `Rule.STALE` fires; null means it never fires.
+ * [fireStaleAfterMillis] the only threshold at which `Rule.STALE` fires; null means it never fires.
  */
 internal data class StalenessTable(
     val staleAfterMillis: Long,
-    val rejectStaleAfterMillis: Long?,
+    val fireStaleAfterMillis: Long?,
 )
 
 /**
@@ -43,17 +43,17 @@ internal object PolicyTable {
     /**
      * `DEFAULT` rejects only the evidence (the path rules' included, onecrl.md §5), the budget,
      * missing data, a chain that is not strict DER and what a policy's condition could not test. `STALE` never fires in
-     * it, and allows (spec revision 47): setting a `rejectStaleAfter` makes it fire and report, and rejecting takes
+     * it, and allows (spec revision 47): setting a `fireStaleAfter` makes it fire and report, and rejecting takes
      * `rule(…, REJECT)` as well.
      */
     private fun defaultOutcome(rule: Rule): Outcome =
         when (rule) {
-            Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.POLICY, Rule.DISTRUST,
-            Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.NOT_DER, Rule.POLICY_UNCHECKED,
+            Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.DISTRUST_CONDITION, Rule.DISTRUST_AFTER,
+            Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.NOT_DER, Rule.DISTRUST_CONDITION_UNCHECKED,
             -> Outcome.REJECT
 
-            Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.DISTRUST_UNCHECKED, Rule.NOT_ENROLLED,
-            Rule.NO_SCTS, Rule.NOT_COVERED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.CT,
+            Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.DISTRUST_AFTER_UNCHECKED, Rule.NOT_ENROLLED,
+            Rule.NO_SCTS, Rule.NOT_COVERED, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.CT_NOT_MET,
             Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE, Rule.STALE,
             -> Outcome.ALLOW
         }
@@ -63,11 +63,11 @@ internal object PolicyTable {
         when (rule) {
             Rule.NOT_COVERED -> Outcome.ALLOW
 
-            Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.POLICY, Rule.DISTRUST,
+            Rule.REVOKED, Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.DISTRUST_CONDITION, Rule.DISTRUST_AFTER,
             Rule.PATH_BUDGET_EXCEEDED, Rule.NO_DATA, Rule.ENGINE_ERROR, Rule.PARSE_FAILED, Rule.NO_ISSUER, Rule.NOT_DER,
-            Rule.POLICY_UNCHECKED, Rule.DISTRUST_UNCHECKED, Rule.NOT_ENROLLED, Rule.NO_SCTS,
-            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE,
-            Rule.STALE,
+            Rule.DISTRUST_CONDITION_UNCHECKED, Rule.DISTRUST_AFTER_UNCHECKED, Rule.NOT_ENROLLED, Rule.NO_SCTS,
+            Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED, Rule.CT_NOT_MET, Rule.CT_UNVERIFIED,
+            Rule.CT_LIST_UNUSABLE, Rule.STALE,
             -> Outcome.REJECT
         }
 
@@ -97,7 +97,7 @@ internal object PolicyTable {
      * The rules marked "empty path" in the spec §8 table: they fire where revokt sees no anchor, or not one it can
      * vouch for, so `anchorIn` has nothing to match and `exemptAnchors` skips them.
      */
-    val EMPTY_PATH: Set<Rule> = setOf(Rule.NO_ISSUER, Rule.DISTRUST_UNCHECKED)
+    val EMPTY_PATH: Set<Rule> = setOf(Rule.NO_ISSUER, Rule.DISTRUST_AFTER_UNCHECKED)
 
     /**
      * The minor that introduced [rule]: every M1 rule is 0.1's, every later one 0.4's. Before 1.0 a rule may enter with
@@ -110,8 +110,8 @@ internal object PolicyTable {
             -> "0.1"
 
             Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET, Rule.ISSUER_UNKNOWN_TO_MOZILLA, Rule.MTC_UNCHECKED,
-            Rule.POLICY, Rule.POLICY_UNCHECKED, Rule.DISTRUST, Rule.DISTRUST_UNCHECKED, Rule.CT, Rule.CT_UNVERIFIED,
-            Rule.CT_LIST_UNUSABLE,
+            Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED, Rule.DISTRUST_AFTER,
+            Rule.DISTRUST_AFTER_UNCHECKED, Rule.CT_NOT_MET, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE,
             -> "0.4"
         }
 

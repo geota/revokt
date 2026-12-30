@@ -445,7 +445,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
     }
 
     @Test
-    fun `a restart serving a stored seed generation past rejectStaleAfter reports SEED_PAST_REJECT_THRESHOLD`() {
+    fun `a restart serving a stored seed generation past fireStaleAfter reports SEED_PAST_REJECT_THRESHOLD`() {
         val stored = installedAt(ts)
         val installedAt = updater(now).seedInstalledAtMillis
         val past = ts + 31 * 24 * hour

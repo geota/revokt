@@ -117,13 +117,16 @@ class RevoktCelExemptionTest {
             "leaf.lifetimeSeconds < 60",
             "leaf.notBefore < timestamp('2027-01-01T00:00:00Z')",
         )) {
-            RevoktCel.compile(if ("rsaBits" in used) "cert.key == 'RSA' && $used" else used)
+            RevoktCel.compileDistrustCondition(if ("rsaBits" in used) "cert.key == 'RSA' && $used" else used)
             val message = refusal("$named $used")
             assertTrue("a condition" !in message, "$used: $message")
         }
         assertTrue("an exemption cannot use cert.isIssuer" in refusal("$named cert.isIssuer"))
         for (fact in listOf("root.certSha256 == '$A'", "path.platformOnly")) {
-            val e = assertFailsWith<IllegalArgumentException>(fact) { RevoktCel.compile("cert.isIssuer && $fact") }
+            val e =
+                assertFailsWith<IllegalArgumentException>(
+                    fact,
+                ) { RevoktCel.compileDistrustCondition("cert.isIssuer && $fact") }
             assertTrue("a condition cannot use" in e.message.orEmpty(), e.message)
         }
     }

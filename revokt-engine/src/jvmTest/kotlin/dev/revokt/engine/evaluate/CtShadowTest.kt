@@ -102,7 +102,10 @@ class CtShadowTest {
         // The shadow's own outcomes, over the same answer.
         val open = evaluated(bad, sameKey, RevoktPolicy.DEFAULT)
         assertIs<Verdict.Accepted>(open.verdict)
-        assertEquals(Rule.CT_UNVERIFIED, assertIs<Verdict.Rejected>(open.shadow(RevoktPolicy.STRICT.form)).rule)
+        assertEquals(
+            Rule.CT_UNVERIFIED,
+            assertIs<Verdict.Rejected>(open.shadow(RevoktPolicy.STRICT.form)).rejectingRule,
+        )
     }
 
     @Test

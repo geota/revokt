@@ -113,7 +113,7 @@ class UpkiEnrolmentSplitTest {
             { now },
             { decision },
             JcaSignatureVerifier(),
-        ).verdict.rules
+        ).verdict.firedRules
 
     @Test
     fun `on the upki engine neither rule fires with a preload set held, the key's answer being NOT_COVERED`() {

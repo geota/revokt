@@ -60,8 +60,8 @@ class StrictDerTest {
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
             val v = verdict(der, policy)
             assertEquals(PathStatus.NOT_DER, v.path.status, at)
-            assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v, at).rule, at)
-            assertEquals(setOf(Rule.NOT_DER), v.rules - Rule.NO_DATA, at)
+            assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v, at).rejectingRule, at)
+            assertEquals(setOf(Rule.NOT_DER), v.firedRules - Rule.NO_DATA, at)
         }
     }
 
@@ -379,7 +379,7 @@ class StrictDerTest {
                 .build()
         val v = verdict(der, allowing)
         assertEquals(PathStatus.NOT_DER, v.path.status)
-        assertTrue(Rule.NOT_DER in v.rules)
+        assertTrue(Rule.NOT_DER in v.firedRules)
         assertIs<Verdict.Accepted>(v)
     }
 }

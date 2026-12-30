@@ -482,7 +482,7 @@ class ReadinessTest {
         assertTrue(handshake.ended())
         // No data and no longer pending: NO_DATA rejects, fail-closed, whatever the order.
         val e = handshake.failure.get()
-        assertTrue(e is RevoktCertificateException && e.verdict?.rule == Rule.NO_DATA, "$e")
+        assertTrue(e is RevoktCertificateException && e.verdict?.rejectingRule == Rule.NO_DATA, "$e")
         // Drained, so counted before close() froze the counters.
         assertEquals(1, revokt.status().rejects.getValue(Rule.NO_DATA))
         starter.join()
@@ -777,7 +777,7 @@ class ReadinessTest {
         handshake: Handshake,
     ) {
         val e = handshake.failure.get()
-        assertTrue(e is RevoktCertificateException && e.verdict?.rule == Rule.NO_DATA, "$e")
+        assertTrue(e is RevoktCertificateException && e.verdict?.rejectingRule == Rule.NO_DATA, "$e")
         val status = revokt.status()
         assertEquals(1, status.rejects.getValue(Rule.NO_DATA))
         assertEquals(Triple(1L, 0L, 0L), status.waits(), "one wait, no timeout, no pending allow")

@@ -13,7 +13,7 @@ public enum class CtStatus {
 
     /**
      * The SCTs do not meet it, those of the TLS extension included, and would not if every one not judged were good:
-     * [Rule.CT].
+     * [Rule.CT_NOT_MET].
      */
     NOT_MET,
 

@@ -67,7 +67,7 @@ class NoPathLayerTest : NoPathFixtures() {
         val presented = ders(leaf, refused, h.intermediate)
         for (e in listOf(evaluated(presented, Dataset.ONECRL to listing(stray)), evaluated(presented))) {
             assertIs<Verdict.Accepted>(e.verdict)
-            assertEquals(setOf(Rule.NO_ISSUER), e.verdict.rules)
+            assertEquals(setOf(Rule.NO_ISSUER), e.verdict.firedRules)
             assertEquals(emptyList(), hits(e.verdict))
         }
     }
@@ -93,7 +93,7 @@ class NoPathLayerTest : NoPathFixtures() {
                 Dataset.CRLSET to listing(stray),
                 Dataset.DENYLIST to listing(stray, refused),
             )
-        assertEquals(setOf(Rule.DENYLIST, Rule.CRLSET, Rule.NO_ISSUER), e.verdict.rules)
+        assertEquals(setOf(Rule.DENYLIST, Rule.CRLSET, Rule.NO_ISSUER), e.verdict.firedRules)
         assertEquals(
             listOf(Rule.DENYLIST to stray, Rule.CRLSET to stray, Rule.DENYLIST to refused).map { (r, c) ->
                 r to c.bytesHash
@@ -137,9 +137,9 @@ class NoPathLayerTest : NoPathFixtures() {
             { VerifyResult.INVALID },
         )) {
             val verdict = under(refused, leaf, Undecided(setOf(leaf), undecided)).verdict
-            assertEquals(setOf(Rule.CRLSET, Rule.NO_ISSUER), verdict.rules)
+            assertEquals(setOf(Rule.CRLSET, Rule.NO_ISSUER), verdict.firedRules)
             val unnamed = under(h.intermediate, leaf, Undecided(setOf(leaf), undecided)).verdict
-            assertEquals(setOf(Rule.NO_ISSUER), unnamed.rules)
+            assertEquals(setOf(Rule.NO_ISSUER), unnamed.firedRules)
         }
         // The other clauses need no parent, and a certificate hit by two gives both record ids.
         val both =
@@ -163,12 +163,12 @@ class NoPathLayerTest : NoPathFixtures() {
             }
             val clean = evaluated(listOf(der, h.intermediate.der), Dataset.ONECRL to listing(stray))
             assertIs<Verdict.Accepted>(clean.verdict)
-            assertEquals(setOf(Rule.PARSE_FAILED), clean.verdict.rules)
+            assertEquals(setOf(Rule.PARSE_FAILED), clean.verdict.firedRules)
             // An anchor's key is a serial's parent here too.
             val serial = crlSet(TestCrlSet().record(h.root.keyHash.toByteArray(), serialOf(h.intermediate)))
             assertEquals(
                 Rule.CRLSET,
-                assertIs<Verdict.Rejected>(evaluated(listOf(der, h.intermediate.der), serial).verdict).rule,
+                assertIs<Verdict.Rejected>(evaluated(listOf(der, h.intermediate.der), serial).verdict).rejectingRule,
             )
         }
     }
@@ -182,7 +182,7 @@ class NoPathLayerTest : NoPathFixtures() {
                 .verifiedPath(listOf(unreadable, oversize, h.intermediate.der, h.root.der))
                 .build()
         val v = assertIs<Verdict.Rejected>(rig.evaluate(request))
-        assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), v.rules)
+        assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), v.firedRules)
         assertEquals(listOf(hit(Rule.ONECRL, h.intermediate, false)), hits(v))
     }
 
@@ -196,7 +196,7 @@ class NoPathLayerTest : NoPathFixtures() {
             val (dataset, evidence) = crlSet(TestCrlSet().record(parent.keyHash.toByteArray(), serialOf(child)))
             val rig = EvaluatorRig(fixture(ders(h.leaf)), generation = layers(dataset to evidence))
             val request = EvaluationRequest.Builder().verifiedPath(listOf(unreadable, *rest)).build()
-            return rig.evaluate(request).rules
+            return rig.evaluate(request).firedRules
         }
         val (x, i, a) = ders(refused, h.intermediate, h.root)
         assertEquals(setOf(Rule.CRLSET, Rule.PARSE_FAILED), rules(h.root, h.intermediate, x, i, a))
@@ -216,7 +216,7 @@ class NoPathLayerTest : NoPathFixtures() {
             }
         val snapshot = layers(Dataset.ONECRL to listing(stray, refused, h.intermediate))
         val v = Run(f.presented, snapshot = snapshot, decide = decideOver(f, chain)).evaluate().verdict
-        assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), v.rules)
+        assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), v.firedRules)
         assertEquals(listOf(stray, h.intermediate).map { hit(Rule.ONECRL, it, false) }, hits(v))
     }
 
@@ -263,7 +263,7 @@ class NoPathLayerTest : NoPathFixtures() {
             )
         val v = evaluated(ders(walked, h.intermediate, stray), Dataset.DENYLIST to listing(stray)).verdict
         assertIs<Verdict.Accepted>(v)
-        assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
+        assertEquals(setOf(Rule.PARSE_FAILED), v.firedRules)
         assertEquals(emptyList(), hits(v))
     }
 
@@ -271,11 +271,11 @@ class NoPathLayerTest : NoPathFixtures() {
     fun `a chain with a path is tested on its path alone, and a spent budget tests nothing`() {
         val found = evaluated(ders(h.leaf, h.intermediate, stray), Dataset.DENYLIST to listing(stray)).verdict
         assertIs<Verdict.Accepted>(found)
-        assertEquals(emptySet(), found.rules)
+        assertEquals(emptySet(), found.firedRules)
         assertEquals(emptyList(), hits(found))
         val long = ders(leaf, refused, *Array(RevoktLimits.FALLBACK_MAX_PRESENTED) { stray })
         val budget = evaluated(long, Dataset.DENYLIST to listing(stray)).verdict
-        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), budget.rules)
+        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), budget.firedRules)
         assertEquals(emptyList(), hits(budget))
     }
 
@@ -286,7 +286,7 @@ class NoPathLayerTest : NoPathFixtures() {
                 listOf(leaf.der, unreadable, h.intermediate.der),
                 Dataset.ONECRL to listing(h.intermediate),
             )
-        assertEquals(setOf(Rule.ONECRL, Rule.NO_ISSUER), dropped.verdict.rules)
+        assertEquals(setOf(Rule.ONECRL, Rule.NO_ISSUER), dropped.verdict.firedRules)
         val hash = refused.bytesHash
         val boom = PathEvidence { path, i -> if (path[i]?.bytesHash == hash) error("evidence") else emptyList() }
         val v =
@@ -296,7 +296,7 @@ class NoPathLayerTest : NoPathFixtures() {
                 Dataset.ONECRL to boom,
                 Dataset.CRLSET to listing(refused, h.intermediate),
             ).verdict
-        assertEquals(setOf(Rule.DENYLIST, Rule.CRLSET, Rule.NO_ISSUER, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(setOf(Rule.DENYLIST, Rule.CRLSET, Rule.NO_ISSUER, Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(
             listOf(leaf, refused, h.intermediate).map { it.bytesHash },
             hits(v).map { it.certSha256.toByteString() },
@@ -322,10 +322,10 @@ class NoPathLayerTest : NoPathFixtures() {
             assertIs<Verdict.Rejected>(v)
             assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, v.path.status)
             assertEquals(PathReason.EXPLORATION_BUDGET, v.path.reason)
-            assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED, *rules), v.rules)
+            assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED, *rules), v.firedRules)
         }
 
-        fun assertWithin(v: Verdict) = assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), v.rules)
+        fun assertWithin(v: Verdict) = assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), v.firedRules)
         assertWithin(at(max - 1, stray.der))
         assertPast(at(max, stray.der))
         // What is within the limits is still tested; an OVERSIZE leaf is no different, and with no evidence it ends alike.
@@ -341,7 +341,7 @@ class NoPathLayerTest : NoPathFixtures() {
                 extensions = listOf(TestDer.tlv(0x31, TestDer.tlv(0x05))),
             )
         val long65 = listOf(notDer.der) + List(max) { stray.der }
-        assertEquals(setOf(Rule.NOT_DER), evaluated(long65, listed).verdict.rules)
+        assertEquals(setOf(Rule.NOT_DER), evaluated(long65, listed).verdict.firedRules)
         // The walker-only harness has no presented cut, here as at step 3.
         val long = fixture(listOf(unreadable) + List(max - 1) { stray.der } + h.intermediate.der)
         assertIs<Verdict.Rejected>(harness(long, snapshot = layers(listed)).evaluate().verdict)
@@ -373,7 +373,7 @@ class NoPathLayerTest : NoPathFixtures() {
         assertEquals(listOf(Rule.ONECRL), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
         val run = Run.of(fixture(presented), snapshot = layers(listed))
         val shadow = assertIs<Verdict.Rejected>(run.evaluate(keepAnswers = true).shadow(RevoktPolicy.STRICT.form))
-        assertEquals(Rule.ONECRL, shadow.rule)
+        assertEquals(Rule.ONECRL, shadow.rejectingRule)
         assertEquals(listOf(hit(Rule.ONECRL, h.intermediate, false)), hits(shadow))
     }
 

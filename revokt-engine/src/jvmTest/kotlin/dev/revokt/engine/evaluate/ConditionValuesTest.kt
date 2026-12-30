@@ -53,13 +53,13 @@ class ConditionValuesTest {
     private fun accepted(
         v: Verdict,
         at: String = "",
-    ) = assertEquals(emptySet(), assertIs<Verdict.Accepted>(v, at).rules, at)
+    ) = assertEquals(emptySet(), assertIs<Verdict.Accepted>(v, at).firedRules, at)
 
     private fun rejected(
         v: Verdict,
-        vararg rules: Rule = arrayOf(Rule.POLICY),
+        vararg rules: Rule = arrayOf(Rule.DISTRUST_CONDITION),
         at: String = "",
-    ) = assertEquals(rules.toSet(), assertIs<Verdict.Rejected>(v, at).rules, at)
+    ) = assertEquals(rules.toSet(), assertIs<Verdict.Rejected>(v, at).firedRules, at)
 
     /** `!cert.isIssuer && leaf.lifetimeSeconds >= [seconds]`. */
     private fun longLived(seconds: Long): DistrustCondition =
@@ -159,7 +159,7 @@ class ConditionValuesTest {
             val tester = PathTester(PathRules(emptyMap(), Conditions.dated(a, START), cw.origins(listOf(a, b))))
             assertEquals(placed, tester.add(path))
             assertEquals(!placed, tester.worthSearching)
-            assertEquals(if (placed) emptySet() else setOf(Rule.POLICY), tester.result().rules)
+            assertEquals(if (placed) emptySet() else setOf(Rule.DISTRUST_CONDITION), tester.result().rules)
             assertEquals(
                 if (placed) emptyList() else listOf(true),
                 tester.result().distrusted.map { it.restedOnUnknown },
@@ -276,11 +276,11 @@ class ConditionValuesTest {
         val unread = rsaLeaf(padded, X500_RSA)
         val v = evaluated(shorterThan(2_048), unread, i)
         // CRLite's profile has no such identifier: PARSE_FAILED, which DEFAULT allows.
-        rejected(v, Rule.POLICY, Rule.PARSE_FAILED)
+        rejected(v, Rule.DISTRUST_CONDITION, Rule.PARSE_FAILED)
         val hit = distrusted(unread, isIssuer = false, key = KeyAlgorithm.RSA, restedOnUnknown = true)
         assertEquals(listOf(hit), distrusted(v))
         val good = evaluated(shorterThan(2_048), rsaLeaf(rsaKey(4_096), X500_RSA), i)
-        assertEquals(setOf(Rule.PARSE_FAILED), assertIs<Verdict.Accepted>(good).rules)
+        assertEquals(setOf(Rule.PARSE_FAILED), assertIs<Verdict.Accepted>(good).firedRules)
     }
 
     private fun of(c: FixtureCert): PathMatchCertificate = MatchKeys.of(WalkerCerts.parse(c.der))

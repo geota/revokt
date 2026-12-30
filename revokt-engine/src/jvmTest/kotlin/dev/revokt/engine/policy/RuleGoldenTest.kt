@@ -36,8 +36,16 @@ class RuleGoldenTest {
         for (rule in Rule.entries) {
             val expected =
                 when {
-                    rule == Rule.POLICY || rule == Rule.DISTRUST || rule == Rule.CT -> BasicReason.UNSPECIFIED
+                    rule in
+                        setOf(
+                            Rule.DISTRUST_CONDITION,
+                            Rule.DISTRUST_AFTER,
+                            Rule.CT_NOT_MET,
+                        )
+                    -> BasicReason.UNSPECIFIED
+
                     rule.ruleClass == RuleClass.EVIDENCE -> BasicReason.REVOKED
+
                     else -> BasicReason.UNDETERMINED_REVOCATION_STATUS
                 }
             assertEquals(expected, rule.basicReason(), "$rule")
@@ -85,7 +93,7 @@ class RuleGoldenTest {
                         preset.name,
                         dataset.name,
                         staleness?.staleAfterMillis?.toString() ?: NONE,
-                        staleness?.rejectStaleAfterMillis?.toString() ?: NONE,
+                        staleness?.fireStaleAfterMillis?.toString() ?: NONE,
                     ).joinToString(TAB)
             }
         }
@@ -116,6 +124,6 @@ class RuleGoldenTest {
                 "requiredDatasets",
                 "signedSourceFailingAfterMillis",
             )
-        val DATASET_COLUMNS = listOf("preset", "dataset", "staleAfterMillis", "rejectStaleAfterMillis")
+        val DATASET_COLUMNS = listOf("preset", "dataset", "staleAfterMillis", "fireStaleAfterMillis")
     }
 }

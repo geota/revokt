@@ -31,7 +31,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * `DISTRUST_UNCHECKED` (spec §4.2 "What revokt cannot see"): the reported path's root or leaf could not be held against
+ * `DISTRUST_AFTER_UNCHECKED` (spec §4.2 "What revokt cannot see"): the reported path's root or leaf could not be held against
  * the dates. `DEFAULT` allows and `STRICT` rejects; with no path the path's own rule speaks.
  */
 class DistrustUncheckedTest {
@@ -40,7 +40,7 @@ class DistrustUncheckedTest {
     private val other = cw.root("B")
     private val i = cw.ca("I", root)
     private val leaf = cw.leaf(i)
-    private val unchecked = Rule.DISTRUST_UNCHECKED
+    private val unchecked = Rule.DISTRUST_AFTER_UNCHECKED
 
     /** The dates of a root that nothing here ends at. */
     private val dates = layers().distrusting(other)
@@ -54,13 +54,13 @@ class DistrustUncheckedTest {
     ) {
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
             val without = run(policy, layers()).evaluate().verdict
-            assertEquals(before, without.rules, "$name without the dates")
+            assertEquals(before, without.firedRules, "$name without the dates")
             val e = run(policy, dates).evaluate(keepAnswers = true)
-            assertEquals(before + expected, e.verdict.rules, name)
+            assertEquals(before + expected, e.verdict.firedRules, name)
             assertEquals(without.path, e.verdict.path, name)
             val rejects = without is Verdict.Rejected || (policy == RevoktPolicy.STRICT && expected.isNotEmpty())
             assertEquals(rejects, e.verdict is Verdict.Rejected, name)
-            e.shadow(policy.form)?.let { assertEquals(e.verdict.rules, it.rules, "$name in the shadow") }
+            e.shadow(policy.form)?.let { assertEquals(e.verdict.firedRules, it.firedRules, "$name in the shadow") }
         }
     }
 
@@ -96,7 +96,7 @@ class DistrustUncheckedTest {
         // A preload certificate with a dated root's key is no root either.
         val listed = layers().distrusting(i)
         val v = cw.run(listOf(leaf), gone, RevoktPolicy.DEFAULT, preload = listOf(i), snapshot = listed).evaluate()
-        assertEquals(setOf(unchecked), v.verdict.rules)
+        assertEquals(setOf(unchecked), v.verdict.firedRules)
     }
 
     @Test
@@ -106,7 +106,7 @@ class DistrustUncheckedTest {
             cw.run(listOf(leaf, old), listOf(root), policy, snapshot = s)
         }
         val v = cw.run(listOf(leaf, old), listOf(root), RevoktPolicy.DEFAULT, snapshot = layers().distrusting(root))
-        assertEquals(setOf(Rule.DISTRUST, unchecked), assertIs<Verdict.Rejected>(v.evaluate().verdict).rules)
+        assertEquals(setOf(Rule.DISTRUST_AFTER, unchecked), assertIs<Verdict.Rejected>(v.evaluate().verdict).firedRules)
     }
 
     @Test
@@ -123,11 +123,11 @@ class DistrustUncheckedTest {
         val run = cw.run(listOf(leaf, old, toPreload), listOf(root), policy, preload = listOf(x), snapshot = snapshot)
         val e = run.evaluate()
         assertEquals(TerminalKind.PRELOAD, e.detail().terminalKind)
-        assertEquals(setOf(Rule.ONECRL, unchecked), e.verdict.rules)
+        assertEquals(setOf(Rule.ONECRL, unchecked), e.verdict.firedRules)
         // A dated root on the path out of date stands before it.
         val dated = listed(toPreload).distrusting(root)
         val hit = cw.run(listOf(leaf, old, toPreload), listOf(root), policy, preload = listOf(x), snapshot = dated)
-        assertTrue(Rule.DISTRUST in assertIs<Verdict.Rejected>(hit.evaluate().verdict).rules)
+        assertTrue(Rule.DISTRUST_AFTER in assertIs<Verdict.Rejected>(hit.evaluate().verdict).firedRules)
     }
 
     @Test
@@ -161,8 +161,8 @@ class DistrustUncheckedTest {
                 .run(listOf(under, q), listOf(root), policy, preload = listOf(p, g), snapshot = snapshot)
                 .evaluate()
                 .verdict
-        assertEquals(setOf(unchecked), rules(dates).rules)
-        assertEquals(setOf(Rule.NOT_DER), rules(listed(q)).rules)
+        assertEquals(setOf(unchecked), rules(dates).firedRules)
+        assertEquals(setOf(Rule.NOT_DER), rules(listed(q)).firedRules)
         // A policy that allows NOT_DER must not allow more than it did before the status changed.
         val lenient =
             RevoktPolicy.STRICT
@@ -170,7 +170,7 @@ class DistrustUncheckedTest {
                 .rule(Rule.NOT_DER, Outcome.ALLOW)
                 .build()
         val v = assertIs<Verdict.Rejected>(rules(listed(q).distrusting(other), lenient))
-        assertEquals(setOf(Rule.NOT_DER, unchecked), v.rules)
+        assertEquals(setOf(Rule.NOT_DER, unchecked), v.firedRules)
     }
 
     @Test
@@ -189,9 +189,9 @@ class DistrustUncheckedTest {
 
         fun verdict(anchor: Pair<FixtureCert, FixtureCert>) =
             Run.of(f, snapshot = dates, fallback = FakeFallback.finds(lone, anchor.first, anchor.second)).evaluate()
-        assertEquals(emptySet(), assertIs<Verdict.Accepted>(verdict(i to root).verdict).rules)
+        assertEquals(emptySet(), assertIs<Verdict.Accepted>(verdict(i to root).verdict).firedRules)
         val dated = verdict(iB to other)
-        assertEquals(setOf(Rule.DISTRUST), assertIs<Verdict.Rejected>(dated.verdict).rules)
+        assertEquals(setOf(Rule.DISTRUST_AFTER), assertIs<Verdict.Rejected>(dated.verdict).firedRules)
         assertNull(dated.detail().rewalkEnd)
     }
 
@@ -201,17 +201,17 @@ class DistrustUncheckedTest {
         val rig = EvaluatorRig(cw.fixture(listOf(leaf, i, iB), listOf(root, other)), generation = dates)
 
         fun rules(vararg path: FixtureCert): Set<Rule> =
-            rig.evaluate(EvaluationRequest.Builder().verifiedPath(path.map { it.der }).build()).rules
+            rig.evaluate(EvaluationRequest.Builder().verifiedPath(path.map { it.der }).build()).firedRules
         assertEquals(emptySet(), rules(leaf, i, root))
-        assertEquals(setOf(Rule.DISTRUST), rules(leaf, iB, other))
+        assertEquals(setOf(Rule.DISTRUST_AFTER), rules(leaf, iB, other))
         assertEquals(setOf(unchecked), rules(leaf, iB), "the caller left the root out")
-        assertEquals(setOf(Rule.DISTRUST), rules(other), "a leaf that is an anchor")
+        assertEquals(setOf(Rule.DISTRUST_AFTER), rules(other), "a leaf that is an anchor")
         val own = cw.root("Own")
         val under = cw.ca("J", own)
         val below = cw.leaf(under)
         val wider = EvaluatorRig(cw.fixture(listOf(below), listOf(root, other)), generation = dates)
         val request = EvaluationRequest.Builder().verifiedPath(listOf(below, under, own).map { it.der }).build()
-        assertEquals(emptySet(), wider.evaluate(request).rules, "a self-signed root the snapshot lacks")
+        assertEquals(emptySet(), wider.evaluate(request).firedRules, "a self-signed root the snapshot lacks")
         // The snapshot is consulted for the dates only, and the detail says so.
         val verdict =
             rig.evaluate(
@@ -227,7 +227,7 @@ class DistrustUncheckedTest {
                 .PathEvidence { _, _ -> error("matcher") }
         val failing = layers(Dataset.ONECRL to bad).distrusting(other)
         val e = cw.run(listOf(leaf, i), listOf(root), RevoktPolicy.DEFAULT, snapshot = failing).evaluate()
-        assertEquals(setOf(Rule.ENGINE_ERROR), e.verdict.rules, "the root was held against the dates all the same")
+        assertEquals(setOf(Rule.ENGINE_ERROR), e.verdict.firedRules, "the root was held against the dates all the same")
         val thrown =
             Run(cw.fixture(listOf(leaf, i), listOf(root)).presented, RevoktPolicy.STRICT, dates) { now ->
                 val d = Run.decideFixture(cw.fixture(listOf(leaf, i), listOf(root)), null, now)
@@ -247,7 +247,7 @@ class DistrustUncheckedTest {
                     },
                 )
             }.evaluate()
-        assertTrue(unchecked in assertIs<Verdict.Rejected>(thrown.verdict).rules)
+        assertTrue(unchecked in assertIs<Verdict.Rejected>(thrown.verdict).firedRules)
     }
 
     @Test
@@ -256,7 +256,7 @@ class DistrustUncheckedTest {
         val snapshot = layers().distrusting(root)
         val v = cw.run(listOf(leaf, i), listOf(root), RevoktPolicy.DEFAULT, snapshot = snapshot, engine = engine)
         val verdict = assertIs<Verdict.Rejected>(v.evaluate().verdict)
-        assertEquals(setOf(Rule.REVOKED, Rule.DISTRUST), verdict.rules)
-        assertEquals(Rule.REVOKED, verdict.rule, "precedence")
+        assertEquals(setOf(Rule.REVOKED, Rule.DISTRUST_AFTER), verdict.firedRules)
+        assertEquals(Rule.REVOKED, verdict.rejectingRule, "precedence")
     }
 }

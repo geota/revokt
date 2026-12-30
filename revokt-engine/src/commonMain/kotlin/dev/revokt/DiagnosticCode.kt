@@ -13,7 +13,7 @@ public enum class DiagnosticCode {
     /** An exemption registered on an `EVIDENCE` rule. */
     EXEMPTION_ON_EVIDENCE_RULE,
 
-    /** `STALE` rejects and no dataset has a `rejectStaleAfter`, so the rule can never fire. */
+    /** `STALE` rejects and no dataset has a `fireStaleAfter`, so the rule can never fire. */
     STALE_REJECTS_WITHOUT_THRESHOLD,
 
     /** An exemption on a rule whose outcome is `ALLOW`. */
@@ -46,7 +46,7 @@ public enum class DiagnosticCode {
     /** `ioDispatcher` is `Dispatchers.Unconfined`, so fetches would run on the loader thread. */
     IO_DISPATCHER_UNCONFINED,
 
-    /** `start()`: `STALE` rejects and the seed is already older than its dataset's `rejectStaleAfter`. */
+    /** `start()`: `STALE` rejects and the seed is already older than its dataset's `fireStaleAfter`. */
     SEED_PAST_REJECT_THRESHOLD,
 
     /** `start()`: `NO_ISSUER` rejects and the signature verifier cannot verify a classical algorithm, key or curve. */
@@ -77,12 +77,12 @@ public enum class DiagnosticCode {
     /**
      * The policy has a [DistrustCondition], and on `AndroidPlatformTrust` a trust manager's delegate is a plain one,
      * which does not name the path it verified: a `WARNING`, since a chain revokt cannot complete there is
-     * `POLICY_UNCHECKED`.
+     * `DISTRUST_CONDITION_UNCHECKED`.
      */
     CONDITION_ON_PLAIN_DELEGATE,
 
     /**
-     * `CT`, `CT_UNVERIFIED` or `CT_LIST_UNUSABLE` rejects and no source provides `CT_LOGS`: a `WARNING`, since without the
+     * `CT_NOT_MET`, `CT_UNVERIFIED` or `CT_LIST_UNUSABLE` rejects and no source provides `CT_LOGS`: a `WARNING`, since without the
      * log list none of the three ever fires, and no certificate is held to Certificate Transparency.
      */
     CT_REJECTS_WITHOUT_LIST,

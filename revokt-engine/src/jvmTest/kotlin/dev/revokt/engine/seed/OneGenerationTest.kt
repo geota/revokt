@@ -101,7 +101,7 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
         /** Every part of [verdict] that comes from the snapshot. */
         fun tuple(verdict: Verdict) =
             listOf(
-                verdict.rules,
+                verdict.firedRules,
                 when (verdict) {
                     is Verdict.Accepted -> verdict.generationEpoch
                     is Verdict.Rejected -> verdict.generationEpoch
@@ -147,11 +147,11 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
         assertEquals(CrliteQueryResult.NO_SCTS, assertIs<Verdict.Accepted>(evaluated.verdict).crlite?.result)
         // The shadow runs after the publish, over the answers already given.
         val shadow = assertIs<Verdict.Rejected>(evaluated.shadow(RevoktPolicy.STRICT.form))
-        assertEquals(Rule.NO_SCTS, shadow.rule)
+        assertEquals(Rule.NO_SCTS, shadow.rejectingRule)
         assertEquals(EPOCH, shadow.generationEpoch)
         assertEquals(evaluated.verdict.crlite, shadow.crlite)
         assertEquals(2 to 0, old.queries.size to new.queries.size)
-        assertEquals(setOf(Rule.REVOKED), rig.presented(honest.presented).rules)
+        assertEquals(setOf(Rule.REVOKED), rig.presented(honest.presented).firedRules)
     }
 
     // resetState().
@@ -188,12 +188,15 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
             val evaluator = runtime.evaluator()
             val during = evaluator.evaluate(request())
             assertEquals(read.coverageEndMillis, during.crlite?.coverageEndMillis)
-            assertTrue(Rule.ENGINE_ERROR !in during.rules, "${during.rules}")
-            assertTrue(Rule.NO_DATA !in during.rules, "${during.rules}")
+            assertTrue(Rule.ENGINE_ERROR !in during.firedRules, "${during.firedRules}")
+            assertTrue(Rule.NO_DATA !in during.firedRules, "${during.firedRules}")
             assertNull(runtime.handle())
             assertEquals(keepsOneCrl, runtime.dataset(Dataset.ONECRL)?.generationId != null)
             val after = evaluator.evaluate(request())
-            assertTrue(Rule.NO_DATA in after.rules && Rule.ENGINE_ERROR !in after.rules, "${after.rules}")
+            assertTrue(
+                Rule.NO_DATA in after.firedRules && Rule.ENGINE_ERROR !in after.firedRules,
+                "${after.firedRules}",
+            )
             assertEquals(1, resets, "the later evaluation queried nothing")
         }
     }
@@ -307,7 +310,7 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
     @Test
     fun `a reset notes both seeds' ages before a fatal logger can end it`() {
         val strict = RevoktPolicy.STRICT.newBuilder()
-        for (d in listOf(Dataset.CRLITE, Dataset.ONECRL)) strict.rejectStaleAfter(d, Duration.ofDays(30))
+        for (d in listOf(Dataset.CRLITE, Dataset.ONECRL)) strict.fireStaleAfter(d, Duration.ofDays(30))
         val reported = OutOfMemoryError("logger")
         val failing =
             RevoktLogger { _, message, _ -> if ("SEED_PAST_REJECT_THRESHOLD" in message) throw reported }

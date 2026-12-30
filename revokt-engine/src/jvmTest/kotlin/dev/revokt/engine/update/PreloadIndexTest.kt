@@ -151,7 +151,7 @@ internal class PreloadIndexTest : PreloadFixture() {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
-                .rejectStaleAfterMillis(Dataset.INTERMEDIATES, 15 * hour)
+                .fireStaleAfterMillis(Dataset.INTERMEDIATES, 15 * hour)
                 .build()
         val rig = EvaluatorRig(honest, policy, snapshot.snapshot, clock = { now })
         rig.indexed = AnchorSnapshots.withPreload(checkNotNull(rig.indexed), heldA.preload)
@@ -159,7 +159,7 @@ internal class PreloadIndexTest : PreloadFixture() {
         assertEquals("$ts", state.generationId)
         assertEquals(polledAt, state.sourceTimestampMillis)
         assertEquals(now - polledAt, state.ageMillis)
-        assertTrue(Rule.STALE !in state.rules, "${state.rules}; installed at $installedAt")
+        assertTrue(Rule.STALE !in state.firedRules, "${state.firedRules}; installed at $installedAt")
     }
 
     @Test
@@ -248,13 +248,13 @@ internal class PreloadIndexTest : PreloadFixture() {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
-                .rejectStaleAfterMillis(Dataset.INTERMEDIATES, 15 * hour)
+                .fireStaleAfterMillis(Dataset.INTERMEDIATES, 15 * hour)
                 .build()
         val rig = EvaluatorRig(honest, policy, snapshot.snapshot, clock = { now })
         rig.indexed = AnchorSnapshots.withPreload(checkNotNull(rig.indexed), retired)
         val state = rig.presented(honest.presented).dataStates.getValue(Dataset.INTERMEDIATES)
         assertEquals(ts + hour, state.sourceTimestampMillis, "the retired publication's own poll")
-        assertTrue(Rule.STALE in state.rules, "${state.rules}")
+        assertTrue(Rule.STALE in state.firedRules, "${state.firedRules}")
     }
 
     @Test

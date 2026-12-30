@@ -28,20 +28,20 @@ public enum class Rule(
     CRLSET(RuleClass.EVIDENCE, Layer.CRLSET, false),
 
     /** The policy's [DistrustCondition] distrusts a certificate of the path (spec §4.1); exemptable by `exempt()`. */
-    POLICY(RuleClass.EVIDENCE, null, true),
+    DISTRUST_CONDITION(RuleClass.EVIDENCE, null, true),
 
     /**
      * The path ends at a root that Mozilla trusts only for certificates issued up to a date, and the leaf was issued
      * after it (L5, spec §4.2); exemptable per anchor by `exempt()`.
      */
-    DISTRUST(RuleClass.EVIDENCE, Layer.DISTRUST, true),
+    DISTRUST_AFTER(RuleClass.EVIDENCE, Layer.DISTRUST_AFTER, true),
 
     /**
      * The SCTs of the connection, those of the TLS extension included, do not meet the Certificate Transparency policy,
      * and would not if every one revokt could not judge were good (L4, spec §5.7); exemptable by `exempt()`. revokt's trust managers get none of the TLS extension, so there it is
      * [CT_UNVERIFIED]; a caller that sees them gives them to `EvaluationRequest.Builder.tlsScts`.
      */
-    CT(RuleClass.EVIDENCE, Layer.CT, true),
+    CT_NOT_MET(RuleClass.EVIDENCE, Layer.CT, true),
 
     PATH_BUDGET_EXCEEDED(RuleClass.UNEVALUABLE, Layer.PATH, false),
 
@@ -53,13 +53,13 @@ public enum class Rule(
     NOT_DER(RuleClass.UNEVALUABLE, Layer.PATH, false),
 
     /** The policy has a [DistrustCondition], and there is no reported path that was tested in full (spec §4.1). */
-    POLICY_UNCHECKED(RuleClass.UNEVALUABLE, null, false),
+    DISTRUST_CONDITION_UNCHECKED(RuleClass.UNEVALUABLE, null, false),
 
     /**
      * The distrust dates are loaded, and the root or the leaf of the reported path could not be held against them (spec
      * §4.2).
      */
-    DISTRUST_UNCHECKED(RuleClass.UNEVALUABLE, Layer.DISTRUST, true),
+    DISTRUST_AFTER_UNCHECKED(RuleClass.UNEVALUABLE, Layer.DISTRUST_AFTER, true),
     NOT_ENROLLED(RuleClass.NON_ANSWER, Layer.CRLITE, true),
     NO_SCTS(RuleClass.NON_ANSWER, Layer.CRLITE, true),
     NOT_COVERED(RuleClass.NON_ANSWER, Layer.CRLITE, false),

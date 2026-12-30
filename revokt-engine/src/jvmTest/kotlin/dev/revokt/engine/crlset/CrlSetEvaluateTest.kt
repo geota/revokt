@@ -258,7 +258,7 @@ class CrlSetEvaluateTest {
             assertEquals(1_000L, state.ageMillis)
             assertEquals(Freshness.NOT_AFTER, state.freshness)
             assertFalse(state.stale, "the presets' staleness map does not hold CRLSET")
-            assertEquals(emptySet(), state.rules)
+            assertEquals(emptySet(), state.firedRules)
         }
         val chromium =
             RevoktPolicy.DEFAULT
@@ -271,7 +271,10 @@ class CrlSetEvaluateTest {
                 .newBuilder()
                 .staleness(Dataset.CRLSET, Staleness.ofMillis(0, 500))
                 .build()
-        assertEquals(setOf(Rule.STALE), assertNotNull(dataStates(snapshot, rejecting.form, now)[Dataset.CRLSET]).rules)
+        assertEquals(
+            setOf(Rule.STALE),
+            assertNotNull(dataStates(snapshot, rejecting.form, now)[Dataset.CRLSET]).firedRules,
+        )
         // One expiring a second after now: age 0, not stale under the same entry.
         val fresh = CrlSetFixture().apply { serve(CrlSetFixture.crx(100, notAfterSeconds = now / 1_000 + 1)) }
         fresh.sync(now - 10_000)
@@ -293,8 +296,8 @@ class CrlSetEvaluateTest {
             val snapshot = GenerationSnapshot(1, mapOf(Dataset.CRLSET to empty))
             return assertNotNull(dataStates(snapshot, required.form, CrlSetFixture.NOW)[Dataset.CRLSET])
         }
-        assertEquals(emptySet(), state(pending = true).rules)
-        assertEquals(setOf(Rule.NO_DATA), state(pending = false).rules)
+        assertEquals(emptySet(), state(pending = true).firedRules)
+        assertEquals(setOf(Rule.NO_DATA), state(pending = false).firedRules)
         // Not required: no CRLSET entry at all without a generation.
         val unrequired = GenerationSnapshot(1, emptyMap())
         assertNull(dataStates(unrequired, RevoktPolicy.DEFAULT.form, CrlSetFixture.NOW)[Dataset.CRLSET])

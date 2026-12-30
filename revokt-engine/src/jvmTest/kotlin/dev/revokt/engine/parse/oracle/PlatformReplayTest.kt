@@ -230,7 +230,11 @@ abstract class PlatformReplayTest internal constructor(
                 val f = WalkerFixture("not-der", a.name, listOf(der), listOf(h.root.der), h.w.ok, walk)
                 val v = Run.of(f, policy).evaluate().verdict
                 assertEquals(PathStatus.NOT_DER, v.path.status, "${a.name} on ${replay.oracle.label}")
-                assertEquals(Rule.NOT_DER, (v as? Verdict.Rejected)?.rule, "${a.name} on ${replay.oracle.label}")
+                assertEquals(
+                    Rule.NOT_DER,
+                    (v as? Verdict.Rejected)?.rejectingRule,
+                    "${a.name} on ${replay.oracle.label}",
+                )
             }
             rejected++
         }

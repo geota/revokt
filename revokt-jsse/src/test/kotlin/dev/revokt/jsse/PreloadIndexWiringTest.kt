@@ -231,12 +231,12 @@ class PreloadIndexWiringTest {
                     it.first == LogLevel.DEBUG && "anchorSnapshotId=${held.snapshot.id}" in it.second
                 },
             )
-            assertTrue(Rule.NO_DATA !in verdict.rules, "${verdict.rules}")
+            assertTrue(Rule.NO_DATA !in verdict.firedRules, "${verdict.firedRules}")
             if (before) {
-                assertEquals(setOf(Rule.ISSUER_UNKNOWN_TO_MOZILLA), verdict.rules)
+                assertEquals(setOf(Rule.ISSUER_UNKNOWN_TO_MOZILLA), verdict.firedRules)
                 assertIs<Verdict.Rejected>(verdict)
             } else {
-                assertEquals(setOf(Rule.NOT_ENROLLED), verdict.rules)
+                assertEquals(setOf(Rule.NOT_ENROLLED), verdict.firedRules)
                 assertIs<Verdict.Accepted>(verdict)
             }
         } finally {
@@ -468,7 +468,7 @@ class PreloadIndexWiringTest {
         val verdict = verdicts.single()
         // B holds the chain's issuer: NOT_ENROLLED, allowed; A's index would have given ISSUER_UNKNOWN_TO_MOZILLA.
         assertEquals("1800000003600", verdict.dataStates[Dataset.INTERMEDIATES]?.generationId)
-        assertEquals(setOf(Rule.NOT_ENROLLED), verdict.rules)
+        assertEquals(setOf(Rule.NOT_ENROLLED), verdict.firedRules)
         assertIs<Verdict.Accepted>(verdict)
         assertEquals("1800000003600", tm.preloadGenerationId)
     }

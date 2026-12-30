@@ -437,10 +437,10 @@ internal class CtLogsSyncTest : MultiDatasetFixture() {
                 .build()
                 .form
         val before = dataStates(snapshot.snapshot, policy, ts).getValue(Dataset.CT_LOGS)
-        assertEquals(setOf(Rule.NO_DATA), before.rules)
+        assertEquals(setOf(Rule.NO_DATA), before.firedRules)
         sync().assert(SyncOutcome.INSTALLED)
         val after = dataStates(snapshot.snapshot, policy, ts + 2 * hour).getValue(Dataset.CT_LOGS)
-        assertEquals(emptySet(), after.rules)
+        assertEquals(emptySet(), after.firedRules)
         assertEquals(listOf<Any?>("$ts", hour), listOf(after.generationId, after.ageMillis))
     }
 

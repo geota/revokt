@@ -251,12 +251,12 @@ internal object WalkerDecisionRunner {
                 Run(row.fixture.presented, snapshot = snapshot(row.crlite), engine = engine) { row.decide(fallback) }
             val v = run.evaluate().verdict
             val case = "$at, honest key $honest"
-            assertEquals(expected.rules, v.rules, "$case: rules")
-            assertEquals(expected.rule, (v as? Verdict.Rejected)?.rule, "$case: rule")
+            assertEquals(expected.rules, v.firedRules, "$case: rules")
+            assertEquals(expected.rule, (v as? Verdict.Rejected)?.rejectingRule, "$case: rule")
             if (expected.rule == null) assertIs<Verdict.Accepted>(v, case)
             // The relation to the honest chain: REVOKED fires exactly when the honest key is evaluated (s2, revision 49).
             if (revoked && row.crlite?.generationId != null) {
-                assertEquals(row.honestKey in d.issuerKeys, Rule.REVOKED in v.rules, "$case: REVOKED ⇔ honest key")
+                assertEquals(row.honestKey in d.issuerKeys, Rule.REVOKED in v.firedRules, "$case: REVOKED ⇔ honest key")
             }
         }
     }

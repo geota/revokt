@@ -141,13 +141,13 @@ Good to know:
 - **A server can still work through another CA.** If its CA is also signed by a CA you did not block, and revokt knows that path, the
   connection is accepted. To block the servers below an intermediate whatever is above it, use the intermediate's own hash.
 - For several keys, or to join this with another example, write the condition yourself, such as
-  `cert.spkiSha256 in ["<hash>", "<hash>"]`, and let `RevoktCel.compile` of the `revokt-cel` library print the JSON in a unit test.
+  `cert.spkiSha256 in ["<hash>", "<hash>"]`, and let `RevoktCel.compileDistrustCondition` of the `revokt-cel` library print the JSON in a unit test.
 
 ### A root, from a day on
 
 This stops trusting a root for new certificates only. Servers whose certificate starts before 2026-10-01 still work, until they
 renew. The hash is made up: put the root's in its place, in all three places. [One CA's key](#one-cas-key) says how to get it, and
-what it says about hashes is true here too. For another day, let `RevoktCel.compile` print the JSON.
+what it says about hashes is true here too. For another day, let `RevoktCel.compileDistrustCondition` print the JSON.
 
 <!-- condition: root-from-a-day -->
 ```cel
@@ -281,15 +281,15 @@ class NewRefusals(
 ) : RevoktListener {
     override fun onVerdict(event: RevoktEvent) {
         val shadow = event.shadowVerdict
-        if (event.verdict is Verdict.Accepted && shadow is Verdict.Rejected) report(event.host, shadow.rules)
+        if (event.verdict is Verdict.Accepted && shadow is Verdict.Rejected) report(event.host, shadow.firedRules)
     }
 }
 ```
 
-`rules` can also name rules that did not cause the refusal. Look for these two:
+`firedRules` can also name rules that did not cause the refusal. Look for these two:
 
-- `POLICY`: a certificate on the path matches your condition.
-- `POLICY_UNCHECKED`: revokt could not check the whole path. See [Limits](#limits).
+- `DISTRUST_CONDITION`: a certificate on the path matches your condition.
+- `DISTRUST_CONDITION_UNCHECKED`: revokt could not check the whole path. See [Limits](#limits).
 
 `revokt.status().shadowWouldRejects` has the totals for each rule. The host names are your users' data: report them with care.
 
@@ -323,23 +323,23 @@ If a condition refuses a CA that you run and trust, exempt its root:
 ```kotlin
 fun RevoktPolicy.trusting(privateRoot: X509Certificate): RevoktPolicy {
     val sha256 = MessageDigest.getInstance("SHA-256").digest(privateRoot.encoded)
-    return newBuilder().exempt(Rule.POLICY, Exemption.anchorIn(listOf(sha256))).build()
+    return newBuilder().exempt(Rule.DISTRUST_CONDITION, Exemption.anchorIn(listOf(sha256))).build()
 }
 ```
 
 - The whole condition stops applying to servers under that root. All other revokt rules still apply.
-- It replaces an earlier exemption for `POLICY`. For several roots, pass all their hashes in one list.
+- It replaces an earlier exemption for `DISTRUST_CONDITION`. For several roots, pass all their hashes in one list.
 - Set it in the shadow policy too, so that you measure what you will enforce.
 - It may not help when an intermediate certificate has expired, or looks expired because the device's clock is wrong. If your server still
   sends an old intermediate, remove it.
-- It does not help against `POLICY_UNCHECKED`, which cannot be exempted.
+- It does not help against `DISTRUST_CONDITION_UNCHECKED`, which cannot be exempted.
 - [Letting your company's servers through](exemptions.md) shows how to write one as text, for one domain too.
 
 ## What a refused user sees
 
 The connection fails, as it does for a server with a bad certificate. revokt shows no message and offers no "continue anyway".
 Trying again does not help. Your code gets an `SSLException`, and among its causes is a `RevoktCertificateException` with a text like
-`revokt rejected the chain: POLICY (path FOUND)`.
+`revokt rejected the chain: DISTRUST_CONDITION (path FOUND)`.
 
 Without help from you, that looks like a network problem. You can tell the two apart and say so, for example "This server's
 security certificate is no longer accepted":
@@ -349,7 +349,10 @@ security certificate is no longer accepted":
 fun refusedByCondition(failure: Throwable): Boolean =
     generateSequence(failure) { it.cause }
         .filterIsInstance<RevoktCertificateException>()
-        .any { it.verdict?.rule == Rule.POLICY || it.verdict?.rule == Rule.POLICY_UNCHECKED }
+        .any {
+            it.verdict?.rejectingRule == Rule.DISTRUST_CONDITION ||
+                it.verdict?.rejectingRule == Rule.DISTRUST_CONDITION_UNCHECKED
+        }
 ```
 
 ## Emergency runbook
@@ -392,11 +395,11 @@ Then check that it works:
       revokt.state.value.lifecycle == RevoktLifecycle.STARTED &&
           revokt.enforcement == Enforcement.ENFORCE &&
           revokt.policy.distrustCondition != null &&
-          revokt.policy.outcome(Rule.POLICY) == Outcome.REJECT &&
-          revokt.policy.outcome(Rule.POLICY_UNCHECKED) == Outcome.REJECT
+          revokt.policy.outcome(Rule.DISTRUST_CONDITION) == Outcome.REJECT &&
+          revokt.policy.outcome(Rule.DISTRUST_CONDITION_UNCHECKED) == Outcome.REJECT
   ```
 
-- A new connection to a test server with a P-256 key fails with `POLICY`.
+- A new connection to a test server with a P-256 key fails with `DISTRUST_CONDITION`.
 - The server that sends instructions still answers.
 
 ### After: undo it
@@ -407,11 +410,11 @@ number, and so it should.
 ## Limits
 
 **revokt refuses what it cannot check.** While a condition is enforced, a server whose path revokt cannot check in full is refused
-with `POLICY_UNCHECKED`. Otherwise an attacker could hide a bad key by sending a confusing chain. Watching first shows you whether
+with `DISTRUST_CONDITION_UNCHECKED`. Otherwise an attacker could hide a bad key by sending a confusing chain. Watching first shows you whether
 this happens to your servers. These cases are known:
 
 - **Android, a CA for one domain only.** If your network security config trusts a CA in one `<domain-config>`, revokt cannot see that
-  you added it. It treats it like a public CA, so `p256-issuers` can refuse it, with `POLICY`. Exempt its root. If the CA you trust there is
+  you added it. It treats it like a public CA, so `p256-issuers` can refuse it, with `DISTRUST_CONDITION`. Exempt its root. If the CA you trust there is
   an intermediate, revokt cannot see the root above it. The P-256 examples, `blocked-key` and `short-rsa` then refuse its servers, and an
   exemption does not help. `root-from-a-day` and `long-lived` look only at the server's own certificate: they take the root for any, and
   refuse it only when its dates match.

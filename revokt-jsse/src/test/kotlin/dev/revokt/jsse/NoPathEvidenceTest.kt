@@ -82,7 +82,7 @@ class NoPathEvidenceTest : EvidenceFixtures() {
         i: Ca,
     ) {
         val honest = revokt.evaluate(listOf(leaf(i), i.certificate), null, platform)
-        assertEquals(setOf(rule), honest.rules, "the control: a found path")
+        assertEquals(setOf(rule), honest.firedRules, "the control: a found path")
         cases(i).forEach { assertRejected(revokt, rule, i, it) }
     }
 
@@ -98,11 +98,11 @@ class NoPathEvidenceTest : EvidenceFixtures() {
         assertEquals(c.status, v.path.status, at)
         val hits = v.findings.filterIsInstance<Finding.PathHit>()
         if (c.status == PathStatus.NOT_DER) {
-            assertEquals(setOf(Rule.NOT_DER), v.rules, at)
+            assertEquals(setOf(Rule.NOT_DER), v.firedRules, at)
             assertEquals(emptyList(), hits, at)
             return
         }
-        assertEquals(setOf(rule, Rule.NO_ISSUER), v.rules, at)
+        assertEquals(setOf(rule, Rule.NO_ISSUER), v.firedRules, at)
         assertEquals(hex(sha256(i.certificate.encoded)), hex(hits.single().certSha256), at)
         assertEquals(false, hits.single().onReportedPath, at)
     }
@@ -112,7 +112,7 @@ class NoPathEvidenceTest : EvidenceFixtures() {
         started(null, listed.certificate).use { revokt ->
             for (c in cases(listed).filter { it.status == PathStatus.NO_ISSUER }) {
                 val v = assertIs<Verdict.Accepted>(revokt.evaluate(c.chain, null, platform), c.name)
-                assertEquals(setOf(Rule.NO_ISSUER), v.rules, c.name)
+                assertEquals(setOf(Rule.NO_ISSUER), v.firedRules, c.name)
             }
         }
     }
@@ -153,7 +153,7 @@ class NoPathEvidenceTest : EvidenceFixtures() {
     fun `each dataset rejects every chain under a listed anchor that is not presented`() {
         for (rule in listOf(Rule.DENYLIST, Rule.ONECRL, Rule.CRLSET)) {
             started(rule, root.certificate).use { revokt ->
-                assertEquals(setOf(rule), revokt.evaluate(listOf(leaf(root)), null, platform).rules, "the control")
+                assertEquals(setOf(rule), revokt.evaluate(listOf(leaf(root)), null, platform).firedRules, "the control")
                 for (c in cases(root)) {
                     assertRejected(revokt, rule, root, Case(c.name, c.chain.dropLast(1), c.status))
                 }
@@ -162,7 +162,7 @@ class NoPathEvidenceTest : EvidenceFixtures() {
             started(rule, stranger.certificate).use { revokt ->
                 for (c in cases(root).filter { it.status == PathStatus.NO_ISSUER }) {
                     val v = assertIs<Verdict.Accepted>(revokt.evaluate(c.chain.dropLast(1), null, platform), c.name)
-                    assertEquals(setOf(Rule.NO_ISSUER), v.rules, c.name)
+                    assertEquals(setOf(Rule.NO_ISSUER), v.firedRules, c.name)
                 }
             }
         }
@@ -186,9 +186,12 @@ class NoPathEvidenceTest : EvidenceFixtures() {
                 val plain = ca("Private Plain CA", top)
                 val trust = platform(top, bundled = true)
                 val none = revokt.evaluate(listOf(below, constrained.certificate), null, trust)
-                assertIs<Verdict.Accepted>(none, "serials from $first, ${signing?.name}: ${none.rules}")
-                assertEquals(setOf(Rule.NO_ISSUER), none.rules)
-                assertEquals(emptySet(), revokt.evaluate(listOf(leaf(plain), plain.certificate), null, trust).rules)
+                assertIs<Verdict.Accepted>(none, "serials from $first, ${signing?.name}: ${none.firedRules}")
+                assertEquals(setOf(Rule.NO_ISSUER), none.firedRules)
+                assertEquals(
+                    emptySet(),
+                    revokt.evaluate(listOf(leaf(plain), plain.certificate), null, trust).firedRules,
+                )
             }
         }
     }

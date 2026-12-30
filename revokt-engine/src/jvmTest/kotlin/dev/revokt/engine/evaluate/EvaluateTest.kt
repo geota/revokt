@@ -82,22 +82,22 @@ class EvaluateTest {
         // STRICT rejects NO_SCTS and, past 30 days, STALE; NO_SCTS precedes STALE.
         val old = generation(31 * DAY)
         val strict = verdictOf(policy = RevoktPolicy.STRICT, crlite = CrliteQueryResult.NO_SCTS, generation = old)
-        assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), strict.rules)
-        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(strict).rule)
+        assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), strict.firedRules)
+        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(strict).rejectingRule)
         val exempting =
             RevoktPolicy.STRICT
                 .newBuilder()
                 .exempt(Rule.NO_SCTS, anchorIn(h.root))
                 .build()
         val v = verdictOf(policy = exempting, crlite = CrliteQueryResult.NO_SCTS, generation = old)
-        assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), v.rules)
-        assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), v.firedRules)
+        assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(listOf(Rule.NO_SCTS), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
         val both = exempting.newBuilder().exempt(Rule.STALE, anchorIn(h.root)).build()
         val accepted = verdictOf(policy = both, crlite = CrliteQueryResult.NO_SCTS, generation = old)
         assertIs<Verdict.Accepted>(accepted)
-        assertNull(accepted.rule)
-        assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), accepted.rules, "exempted rules still fired")
+        assertNull(accepted.rejectingRule)
+        assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), accepted.firedRules, "exempted rules still fired")
     }
 
     @Test
@@ -127,7 +127,7 @@ class EvaluateTest {
         assertEquals(KeyabilityClause.NAME, checkNotNull(evaluated.decision).detail.keyabilityClause)
         assertNull(v.crlite)
         assertEquals(emptyList(), engine.queries, "never queried")
-        assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
+        assertEquals(setOf(Rule.PARSE_FAILED), v.firedRules)
         assertIs<Verdict.Accepted>(v)
     }
 
@@ -141,48 +141,48 @@ class EvaluateTest {
         val v = verdictOf(policy = policy, generation = generation(4 * DAY))
         assertIs<Verdict.Accepted>(v)
         assertTrue(v.dataStates.getValue(Dataset.CRLITE).stale)
-        assertEquals(emptySet(), v.rules)
+        assertEquals(emptySet(), v.firedRules)
     }
 
     @Test
-    fun `rejectStaleAfter(CRLITE, 3 d) rejects STALE, unless exempted, and a shut seed gate never fires it`() {
+    fun `fireStaleAfter(CRLITE, 3 d) rejects STALE, unless exempted, and a shut seed gate never fires it`() {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
                 .rule(Rule.STALE, dev.revokt.Outcome.REJECT)
-                .rejectStaleAfterMillis(Dataset.CRLITE, 3 * DAY)
+                .fireStaleAfterMillis(Dataset.CRLITE, 3 * DAY)
                 .build()
         for ((case, gen) in listOf(
             "not from a seed" to generation(4 * DAY),
             "from a seed, gate open" to generation(4 * DAY, fromSeed = true, gateOpen = true),
         )) {
             val v = verdictOf(policy = policy, generation = gen)
-            assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rule, case)
-            assertEquals(setOf(Rule.STALE), v.dataStates.getValue(Dataset.CRLITE).rules, case)
+            assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rejectingRule, case)
+            assertEquals(setOf(Rule.STALE), v.dataStates.getValue(Dataset.CRLITE).firedRules, case)
             val exempt = policy.newBuilder().exempt(Rule.STALE, anchorIn(h.root)).build()
             val e = verdictOf(policy = exempt, generation = gen)
             assertIs<Verdict.Accepted>(e, case)
             assertEquals(listOf(Rule.STALE), e.findings.filterIsInstance<Finding.Exempted>().map { it.rule }, case)
-            assertEquals(setOf(Rule.STALE), e.dataStates.getValue(Dataset.CRLITE).rules, case)
-            assertEquals(setOf(Rule.STALE), e.rules, case)
+            assertEquals(setOf(Rule.STALE), e.dataStates.getValue(Dataset.CRLITE).firedRules, case)
+            assertEquals(setOf(Rule.STALE), e.firedRules, case)
         }
         val shut = verdictOf(policy = policy, generation = generation(400 * DAY, fromSeed = true, gateOpen = false))
         assertIs<Verdict.Accepted>(shut)
-        assertEquals(emptySet(), shut.rules)
+        assertEquals(emptySet(), shut.firedRules)
         val strict =
             verdictOf(
                 policy = RevoktPolicy.STRICT,
                 generation = generation(400 * DAY, fromSeed = true, gateOpen = false),
             )
         assertIs<Verdict.Accepted>(strict, "STRICT with the seed gate shut")
-        assertEquals(emptySet(), strict.rules)
+        assertEquals(emptySet(), strict.firedRules)
     }
 
     @Test
     fun `a NO_SCTS chain under DEFAULT is Accepted`() {
         val v = verdictOf(crlite = CrliteQueryResult.NO_SCTS)
         assertIs<Verdict.Accepted>(v)
-        assertEquals(setOf(Rule.NO_SCTS), v.rules)
+        assertEquals(setOf(Rule.NO_SCTS), v.firedRules)
         assertEquals(CrliteQueryResult.NO_SCTS, v.crlite?.result)
     }
 
@@ -193,11 +193,11 @@ class EvaluateTest {
                 throw IllegalStateException("walker")
             }
         val v = run.evaluate().verdict
-        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.NO_DATA, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.NO_DATA, Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(PathStatus.NOT_WALKED, v.path.status)
         assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
-        assertEquals(setOf(Rule.NO_DATA), v.dataStates.getValue(Dataset.CRLITE).rules)
+        assertEquals(setOf(Rule.NO_DATA), v.dataStates.getValue(Dataset.CRLITE).firedRules)
         assertNull(v.crlite)
     }
 
@@ -213,8 +213,8 @@ class EvaluateTest {
                 ExpectedWalk(ExpectedWalk.Kind.FOUND),
             )
         val v = verdictOf(f, generation = noGeneration())
-        assertEquals(setOf(Rule.PARSE_FAILED, Rule.NO_DATA), v.rules)
-        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.PARSE_FAILED, Rule.NO_DATA), v.firedRules)
+        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rejectingRule)
     }
 
     // Step 7: the engine mapping.
@@ -230,7 +230,7 @@ class EvaluateTest {
                     CrliteQueryResult.NO_DATA, CrliteQueryResult.ENGINE_ERROR -> setOf(Rule.ENGINE_ERROR)
                     else -> setOf(Rule.valueOf(result.name))
                 }
-            assertEquals(want, v.rules, "$result")
+            assertEquals(want, v.firedRules, "$result")
             assertEquals(1, engine.queries.size, "$result")
             assertContentEquals(key(1).toByteArray(), engine.queries[0].issuerSpkiHash, "$result")
             assertContentEquals(byteArrayOf(1), engine.queries[0].serial, "$result")
@@ -267,8 +267,8 @@ class EvaluateTest {
                 },
             )
             assertNull(v.crlite?.coverageEndMillis)
-            val dataRules = v.dataStates.getValue(Dataset.CRLITE).rules
-            assertEquals(dataRules, v.rules, "only the data rules: $gen")
+            val dataRules = v.dataStates.getValue(Dataset.CRLITE).firedRules
+            assertEquals(dataRules, v.firedRules, "only the data rules: $gen")
             assertEquals(emptyList(), engineErrors(v), "$gen")
         }
     }
@@ -280,14 +280,14 @@ class EvaluateTest {
         val held = snapshot(generation().copy(crlite = CrliteHandle.of(engine.prepare(files))))
         engine.close()
         val v = Run.of(honest, snapshot = held, engine = engine).evaluate().verdict
-        assertEquals(setOf(Rule.ENGINE_ERROR), v.rules)
+        assertEquals(setOf(Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(CrliteQueryResult.ENGINE_ERROR, v.crlite?.result)
         val error = engineErrors(v).single()
         assertEquals(EngineErrorProducer.ENGINE, error.producer)
         assertEquals("kotlin", error.engineName)
         assertIs<Verdict.Accepted>(v, "ENGINE_ERROR allows in DEFAULT")
         val strict = Run.of(honest, RevoktPolicy.STRICT, held, engine).evaluate().verdict
-        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(strict).rule)
+        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(strict).rejectingRule)
     }
 
     @Test
@@ -320,7 +320,7 @@ class EvaluateTest {
                 }
             }
         val v = Run.of(honest, engine = engine).evaluate().verdict
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertContentEquals(intermediateKey.toByteArray(), engine.queries.single().issuerSpkiHash)
         assertContentEquals(
             dev.revokt.engine.walker.WalkerCerts
@@ -345,26 +345,26 @@ class EvaluateTest {
     @Test
     fun `REVOKED on either key fires REVOKED alone, and crlite is the first REVOKED finding`() {
         val v = twoKeys(CrliteQueryResult.NOT_ENROLLED, CrliteQueryResult.REVOKED)
-        assertEquals(setOf(Rule.REVOKED), v.rules)
+        assertEquals(setOf(Rule.REVOKED), v.firedRules)
         assertContentEquals(key(2).toByteArray(), v.crlite?.issuerSpkiSha256)
         assertEquals(2, v.findings.filterIsInstance<Finding.Crlite>().size)
         val first = twoKeys(CrliteQueryResult.REVOKED, CrliteQueryResult.NOT_ENROLLED)
-        assertEquals(setOf(Rule.REVOKED), first.rules)
+        assertEquals(setOf(Rule.REVOKED), first.firedRules)
         assertContentEquals(key(1).toByteArray(), first.crlite?.issuerSpkiSha256)
         val revokedAndError = twoKeys(CrliteQueryResult.ENGINE_ERROR, CrliteQueryResult.REVOKED)
-        assertEquals(setOf(Rule.REVOKED), revokedAndError.rules)
+        assertEquals(setOf(Rule.REVOKED), revokedAndError.firedRules)
         assertEquals(emptyList(), engineErrors(revokedAndError), "the engine's error did not fire")
     }
 
     @Test
     fun `otherwise every key's non-answer fires, and crlite is the first key's`() {
         val v = twoKeys(CrliteQueryResult.NOT_ENROLLED, CrliteQueryResult.NO_SCTS)
-        assertEquals(setOf(Rule.NOT_ENROLLED, Rule.NO_SCTS), v.rules)
+        assertEquals(setOf(Rule.NOT_ENROLLED, Rule.NO_SCTS), v.firedRules)
         assertContentEquals(key(1).toByteArray(), v.crlite?.issuerSpkiSha256)
         val clean = twoKeys(CrliteQueryResult.NOT_REVOKED, CrliteQueryResult.NOT_COVERED)
-        assertEquals(setOf(Rule.NOT_COVERED), clean.rules)
+        assertEquals(setOf(Rule.NOT_COVERED), clean.firedRules)
         val errors = twoKeys(CrliteQueryResult.ENGINE_ERROR, CrliteQueryResult.NO_DATA)
-        assertEquals(setOf(Rule.ENGINE_ERROR), errors.rules)
+        assertEquals(setOf(Rule.ENGINE_ERROR), errors.firedRules)
         assertEquals(2, engineErrors(errors).size, "one EngineError per occurrence")
     }
 
@@ -372,11 +372,11 @@ class EvaluateTest {
     fun `on Budget only REVOKED fires from CRLite and the other answers are findings only`() {
         val revoked =
             twoKeys(CrliteQueryResult.NOT_ENROLLED, CrliteQueryResult.REVOKED, PathStatus.PATH_BUDGET_EXCEEDED)
-        assertEquals(setOf(Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED), revoked.rules)
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(revoked).rule)
+        assertEquals(setOf(Rule.REVOKED, Rule.PATH_BUDGET_EXCEEDED), revoked.firedRules)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(revoked).rejectingRule)
         val other =
             twoKeys(CrliteQueryResult.NOT_ENROLLED, CrliteQueryResult.ENGINE_ERROR, PathStatus.PATH_BUDGET_EXCEEDED)
-        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), other.rules)
+        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), other.firedRules)
         assertEquals(emptyList(), engineErrors(other))
         assertEquals(
             listOf(CrliteQueryResult.NOT_ENROLLED, CrliteQueryResult.ENGINE_ERROR),
@@ -409,7 +409,7 @@ class EvaluateTest {
             if (first === sub) {
                 assertIs<Verdict.Accepted>(v, "$f: the attacker CA's path hides the honest key")
             } else {
-                assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v, "$f").rule)
+                assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v, "$f").rejectingRule)
             }
         }
     }
@@ -479,7 +479,7 @@ class EvaluateTest {
                 assertIs<Verdict.Accepted>(v, limit)
             } else {
                 assertEquals(listOf(honestKey), queried, limit)
-                assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v, limit).rule, limit)
+                assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v, limit).rejectingRule, limit)
             }
         }
     }
@@ -557,9 +557,9 @@ class EvaluateTest {
                 assertEquals(emptyList(), engine.queries, "$case: never queried")
                 assertEquals(emptyList(), v.findings.filterIsInstance<Finding.Crlite>(), case)
                 assertNull(v.crlite, case)
-                assertEquals(setOf(rule), v.rules, "$case: only the status rule")
+                assertEquals(setOf(rule), v.firedRules, "$case: only the status rule")
                 if (policy == RevoktPolicy.STRICT || rule == Rule.PATH_BUDGET_EXCEEDED || rule == Rule.NOT_DER) {
-                    assertEquals(rule, assertIs<Verdict.Rejected>(v, case).rule, case)
+                    assertEquals(rule, assertIs<Verdict.Rejected>(v, case).rejectingRule, case)
                 } else {
                     assertIs<Verdict.Accepted>(v, case)
                 }
@@ -576,8 +576,8 @@ class EvaluateTest {
                 Run(listOf(h.leaf.der), policy = RevoktPolicy.STRICT, engine = engine) {
                     decision(status)
                 }.evaluate().verdict
-            assertEquals(setOf(Rule.ENGINE_ERROR), v.rules, "$status")
-            assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(v).rule, "$status")
+            assertEquals(setOf(Rule.ENGINE_ERROR), v.firedRules, "$status")
+            assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(v).rejectingRule, "$status")
             val error = engineErrors(v).single()
             assertEquals(EngineErrorProducer.BOUNDARY, error.producer, "$status")
             assertTrue("a $status decision with no leaf-issuer key" in error.message, error.message)

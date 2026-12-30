@@ -63,11 +63,17 @@ class ExemptionGuideTest : ExemptionFixtures() {
                     company to "192.0.2.1",
                     other to "git.corp.example",
                 )) {
-                    assertEquals(rule, assertIs<Verdict.Rejected>(revokt.evaluate(chain, host, trusted), "$host").rule)
+                    assertEquals(
+                        rule,
+                        assertIs<Verdict.Rejected>(revokt.evaluate(chain, host, trusted), "$host").rejectingRule,
+                    )
                 }
             }
             answering(rule, RevoktPolicy.STRICT).use { revokt ->
-                assertEquals(rule, assertIs<Verdict.Rejected>(revokt.evaluate(company, "corp.example", trusted)).rule)
+                assertEquals(
+                    rule,
+                    assertIs<Verdict.Rejected>(revokt.evaluate(company, "corp.example", trusted)).rejectingRule,
+                )
             }
         }
     }
@@ -131,7 +137,7 @@ class ExemptionGuideTest : ExemptionFixtures() {
             assertIs<Verdict.Accepted>(lifted)
             for (host in listOf("corp.example.test", null)) {
                 val refused = assertIs<Verdict.Rejected>(revokt.evaluate(company, host, trusted), "$host")
-                assertEquals(Rule.NO_ISSUER, refused.rule)
+                assertEquals(Rule.NO_ISSUER, refused.rejectingRule)
             }
         }
     }

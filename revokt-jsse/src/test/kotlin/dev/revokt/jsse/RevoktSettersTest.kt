@@ -209,7 +209,7 @@ class RevoktSettersTest {
         val event = events.last()
         assertEquals(1, event.policyEpoch)
         assertEquals(Enforcement.OBSERVE, event.enforcement, "the enforcement setter took effect at this handshake")
-        assertEquals(Rule.NO_DATA, event.verdict.rule, "the new policy applies at the next handshake")
+        assertEquals(Rule.NO_DATA, event.verdict.rejectingRule, "the new policy applies at the next handshake")
         assertEquals(1, revokt.status().wouldRejects.getValue(Rule.NO_DATA))
         revokt.policy = RevoktPolicy.STRICT
         assertEquals(2, revokt.policyEpoch, "the same policy again is a new epoch")

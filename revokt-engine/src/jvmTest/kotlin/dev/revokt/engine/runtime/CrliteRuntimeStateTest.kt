@@ -140,7 +140,7 @@ internal class CrliteRuntimeStateTest : SeedFixture() {
     }
 
     @Test
-    fun `a restart serving a stored seed generation past rejectStaleAfter has SEED_PAST_REJECT_THRESHOLD, kept`() {
+    fun `a restart serving a stored seed generation past fireStaleAfter has SEED_PAST_REJECT_THRESHOLD, kept`() {
         installedAt(ts)
         reset(keepStore = true)
         val past = ts + 31 * day
@@ -154,7 +154,7 @@ internal class CrliteRuntimeStateTest : SeedFixture() {
         assertEquals(1, runtime.at(ts + hour).diagnostics.count { it.code == code })
         assertEquals(1, runtime.at(nowMillis = null).diagnostics.count { it.code == code })
         assertEquals(emptyList(), runtime.at(lifecycle = RevoktLifecycle.CLOSED).diagnostics)
-        // A restart at a time under rejectStaleAfter raises nothing.
+        // A restart at a time under fireStaleAfter raises nothing.
         reset(keepStore = true)
         val early = runtime(null, RevoktPolicy.STRICT)
         early.startTask(loadSeed = false) { ts + hour }

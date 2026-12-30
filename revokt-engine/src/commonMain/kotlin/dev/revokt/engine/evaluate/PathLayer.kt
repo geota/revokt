@@ -51,10 +51,10 @@ internal class FoundPath(
  *
  * [distrusted] are the certificates the policy's condition distrusts, ordered as [hits], and [conditionTested] is
  * whether the path reported was tested in full with it (spec §4.1 "On a path"): false without a condition, and until
- * such a test is done. [distrustTested] is the same for the distrust dates (§4.2), whose hits are [hits] of `DISTRUST`
- * after the others; where the test was not done [rules] has `DISTRUST_UNCHECKED`. [distrustCleared] is whether a clean path
+ * such a test is done. [distrustTested] is the same for the distrust dates (§4.2), whose hits are [hits] of `DISTRUST_AFTER`
+ * after the others; where the test was not done [rules] has `DISTRUST_AFTER_UNCHECKED`. [distrustCleared] is whether a clean path
  * was confirmed and held against the dates in full, and [heldPastDate] whether the path reported was, and is past its date.
- * `DISTRUST` in [rules] does not say that, since a path the platform refused fires it too. [rootKnown] is false when
+ * `DISTRUST_AFTER` in [rules] does not say that, since a path the platform refused fires it too. [rootKnown] is false when
  * the platform can be asked about the path reported and has not accepted it, or its root was not placed for the dates.
  */
 internal data class PathLayerResult(
@@ -105,8 +105,8 @@ private typealias HitKey = Triple<Rule, ByteString, String?>
  *   a certificate on several paths gives one finding; `onReportedPath` says whether this hit was made on the reported
  *   path, since a CRLSet serial hit also depends on the path's parent key.
  * - **The condition** (spec §4.1 "On a path") is asked about every path too: a certificate it distrusts is a hit of
- *   `POLICY` on that path, and a path it could not be asked about in full is not clean.
- * - **The distrust dates** (§4.2) are asked about the root of every path: a root past its date is a hit of `DISTRUST` on
+ *   `DISTRUST_CONDITION` on that path, and a path it could not be asked about in full is not clean.
+ * - **The distrust dates** (§4.2) are asked about the root of every path: a root past its date is a hit of `DISTRUST_AFTER` on
  *   that path. They add a hit or an open question to a path and are otherwise treated as the condition is.
  * - **Aggregation** ([result]). The paths aggregated are the `ANCHOR`-terminal ones, or every path when none ends at an
  *   anchor (the `PRELOAD`-terminal ones). A path is clean when it is in date and carries no hit. When one aggregated
@@ -115,7 +115,7 @@ private typealias HitKey = Triple<Rule, ByteString, String?>
  *   rule with a hit on it fires, so a hit elsewhere fires nothing by itself. When no aggregated path is in date
  *   ([anyInDate]), none can be the platform's: each rule with a hit on any path fires, and the first path with one is
  *   reported, an aggregated one before any other. One that is not aggregated never answers the condition: a
- *   certificate it distrusts there still fires `POLICY`, but the test is not complete. Nothing here reads the policy: an `ALLOW` outcome or an exemption
+ *   certificate it distrusts there still fires `DISTRUST_CONDITION`, but the test is not complete. Nothing here reads the policy: an `ALLOW` outcome or an exemption
  *   applies afterwards, to the rules fired.
  *
  * An unavailable certificate or a nonfatal matcher failure leaves that path unevaluable, not clean. The first such
@@ -290,8 +290,8 @@ internal class PathTester(
         tested: Boolean,
     ): Set<Rule> =
         setOfNotNull(
-            Rule.DISTRUST.takeIf { outOfDate && paths.any { it.datedInDate } },
-            Rule.DISTRUST_UNCHECKED.takeIf { rules.dates != null && !tested },
+            Rule.DISTRUST_AFTER.takeIf { outOfDate && paths.any { it.datedInDate } },
+            Rule.DISTRUST_AFTER_UNCHECKED.takeIf { rules.dates != null && !tested },
         )
 }
 
@@ -326,13 +326,13 @@ private class TestedPath(
     val rules: Set<Rule> get() = hits.mapTo(HashSet()) { it.first }
 
     /** [rules], and the dates' when it is one that counts where no path is in date. */
-    val evidenceRules: Set<Rule> get() = if (datedInDate) rules + Rule.DISTRUST else rules
+    val evidenceRules: Set<Rule> get() = if (datedInDate) rules + Rule.DISTRUST_AFTER else rules
 
     /** The rules of the condition and of the dates that hit it. */
     val ownRules: Set<Rule> get() =
         setOfNotNull(
-            Rule.POLICY.takeIf { condition.hits.isNotEmpty() },
-            Rule.DISTRUST.takeIf { dates.passed != null },
+            Rule.DISTRUST_CONDITION.takeIf { condition.hits.isNotEmpty() },
+            Rule.DISTRUST_AFTER.takeIf { dates.passed != null },
         )
 }
 
@@ -344,8 +344,8 @@ private fun pastDate(
     paths.mapNotNull { it.dates.passed }.distinct().map {
         Finding.PathHit
             .Builder()
-            .rule(Rule.DISTRUST)
-            .dataset(Dataset.DISTRUST)
+            .rule(Rule.DISTRUST_AFTER)
+            .dataset(Dataset.DISTRUST_AFTER)
             .certSha256(it.toByteArray())
             .onReportedPath(it == reported)
             .build()
@@ -786,10 +786,10 @@ private fun together(
 ): List<Finding.PathHit> =
     (hits + more)
         .distinctBy { Triple(it.rule, it.certSha256.toByteString(), it.recordId) }
-        .sortedBy { it.rule == Rule.DISTRUST }
+        .sortedBy { it.rule == Rule.DISTRUST_AFTER }
 
 /**
- * [layered] with [status] in place of its path: its hits and fired rules stay, `DISTRUST_UNCHECKED` among them (spec §4.2
+ * [layered] with [status] in place of its path: its hits and fired rules stay, `DISTRUST_AFTER_UNCHECKED` among them (spec §4.2
  * "On a path"), and no path is reported.
  */
 private fun pathless(

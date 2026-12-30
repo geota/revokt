@@ -39,7 +39,7 @@ internal class DataRuleRow(
  * The two data rules, one row each in `Rule.PRECEDENCE` order (spec §4 "Data rules", §8):
  * - `NO_DATA` for a required dataset with no generation that is not `pending` (never with a generation installed from
  *   a seed, §5.1 decision step 7);
- * - `STALE` for a dataset with a staleness entry whose `rejectStaleAfter` is set, when `ageMillis > rejectStaleAfter`
+ * - `STALE` for a dataset with a staleness entry whose `fireStaleAfter` is set, when `ageMillis > fireStaleAfter`
  *   and, for a `fromSeed` generation, the persisted seed gate is open (a sync attempt has completed since the seed
  *   install, or no fetching source is configured).
  *
@@ -50,7 +50,7 @@ internal val DATA_RULES: List<DataRuleRow> =
     listOf(
         DataRuleRow(Rule.NO_DATA) { it.required && it.generationId == null && !it.pending },
         DataRuleRow(Rule.STALE) { f ->
-            val reject = f.staleness?.rejectStaleAfterMillis
+            val reject = f.staleness?.fireStaleAfterMillis
             val age = f.ageMillis
             val gateOpen = f.generation?.let { !it.fromSeed || it.staleGateOpen } == true
             reject != null && age != null && age > reject && gateOpen
@@ -65,7 +65,7 @@ internal val DATA_RULES: List<DataRuleRow> =
  * which needs no time, still does.
  *
  * `ageMillis = now − sourceTimestampMillis`, clamped at 0 (a signed timestamp ahead of the local clock, §4);
- * `stale` is `ageMillis > staleAfter` for a dataset with a staleness entry, the loud flag that fires no rule; `rules` is
+ * `stale` is `ageMillis > staleAfter` for a dataset with a staleness entry, the loud flag that fires no rule; `firedRules` is
  * what [DATA_RULES] fire. A required dataset the snapshot does not hold has no generation and is not pending.
  * `INTERMEDIATES` is read from [intermediates], the generation of the set the decision's index holds, not from
  * [snapshot] (spec §7.4 "The preload set"; `EvaluationInput.intermediates`).
@@ -98,7 +98,7 @@ internal fun dataStates(
                     .pending(facts.pending)
                     .seedFormat(generation?.seedFormat)
                     .stale(staleness != null && age != null && age > staleness.staleAfterMillis)
-                    .rules(DATA_RULES.filter { it.fires(facts) }.mapTo(HashSet()) { it.rule })
+                    .firedRules(DATA_RULES.filter { it.fires(facts) }.mapTo(HashSet()) { it.rule })
                     .build(),
             )
         }

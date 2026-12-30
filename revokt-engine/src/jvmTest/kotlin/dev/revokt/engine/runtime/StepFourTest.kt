@@ -190,7 +190,7 @@ class StepFourTest {
         val verdict = handshake(platform = platform { listOf(verifiedPath[0], structure) })
         assertEquals(ChainSource.PLATFORM, verdict.path.source)
         assertTrue(verdict.path.issuerSpkiSha256s.isEmpty())
-        assertTrue(Rule.ENGINE_ERROR in verdict.rules, "${verdict.rules}")
+        assertTrue(Rule.ENGINE_ERROR in verdict.firedRules, "${verdict.firedRules}")
     }
 
     @Test
@@ -208,7 +208,7 @@ class StepFourTest {
                 chain = certificates(h.leaf.der),
             )
         assertEquals(PathStatus.NOT_DER, only.path.status)
-        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(only).rule)
+        assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(only).rejectingRule)
     }
 
     @Test

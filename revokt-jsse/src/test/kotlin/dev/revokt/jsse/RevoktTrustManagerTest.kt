@@ -262,7 +262,7 @@ class RevoktTrustManagerTest {
         val thrown = assertNotNull(handshake(enforced.trustManager, port))
         val e = assertNotNull(revoktCause(thrown), "$thrown")
         val verdict = assertNotNull(e.verdict)
-        assertEquals(Rule.NO_ISSUER, verdict.rule)
+        assertEquals(Rule.NO_ISSUER, verdict.rejectingRule)
         assertEquals(PathReason.PLATFORM_ONLY, verdict.path.reason, "the platform accepted it: PLATFORM_ONLY")
         val cause = assertIs<CertPathValidatorException>(e.cause)
         assertEquals(CertPathValidatorException.BasicReason.UNDETERMINED_REVOCATION_STATUS, cause.reason)
@@ -270,7 +270,7 @@ class RevoktTrustManagerTest {
         // The same verdict through a direct 2-arg call.
         val direct =
             assertFailsWith<RevoktCertificateException> { enforced.trustManager.checkServerTrusted(chain, "UNKNOWN") }
-        assertEquals(Rule.NO_ISSUER, direct.verdict?.rule)
+        assertEquals(Rule.NO_ISSUER, direct.verdict?.rejectingRule)
 
         val observed = refusing(enforcement = Enforcement.OBSERVE).open()
         observed.start()
@@ -303,7 +303,7 @@ class RevoktTrustManagerTest {
         val thrown = assertNotNull(handshake(enforced.trustManager, port), "ENFORCE refuses the revoked chain")
         val e = assertNotNull(revoktCause(thrown), "$thrown")
         val verdict = assertIs<Verdict.Rejected>(e.verdict)
-        assertEquals(Rule.REVOKED, verdict.rule)
+        assertEquals(Rule.REVOKED, verdict.rejectingRule)
         assertEquals(CrliteQueryResult.REVOKED, verdict.crlite?.result)
         val cause = assertIs<CertPathValidatorException>(e.cause)
         assertEquals(CertPathValidatorException.BasicReason.REVOKED, cause.reason)
@@ -351,7 +351,7 @@ class RevoktTrustManagerTest {
         // The platform accepts the chain (SunJSSE stops at the first trusted certificate).
         TestPki.recordingTrustManager().checkServerTrusted(long, "UNKNOWN")
         val e = assertFailsWith<RevoktCertificateException> { revokt.trustManager.checkServerTrusted(long, "UNKNOWN") }
-        assertEquals(Rule.PATH_BUDGET_EXCEEDED, e.verdict?.rule)
+        assertEquals(Rule.PATH_BUDGET_EXCEEDED, e.verdict?.rejectingRule)
         assertEquals(PathReason.EXPLORATION_BUDGET, e.verdict?.path?.reason)
     }
 
@@ -722,7 +722,7 @@ class RevoktTrustManagerTest {
                         "UNKNOWN",
                     )
                 }
-            assertEquals(Rule.ENGINE_ERROR, e.verdict?.rule)
+            assertEquals(Rule.ENGINE_ERROR, e.verdict?.rejectingRule)
         }
         // A getEncoded() that throws a CertificateEncodingException is no bytes: the leaf is PARSE_FAILED.
         val encoding = Arming(TestPki.recordingTrustManager()) { java.security.cert.CertificateEncodingException("x") }
@@ -730,7 +730,7 @@ class RevoktTrustManagerTest {
         revokt.start()
         val e =
             assertFailsWith<RevoktCertificateException> { revokt.trustManager.checkServerTrusted(armed(), "UNKNOWN") }
-        assertEquals(Rule.PARSE_FAILED, e.verdict?.rule)
+        assertEquals(Rule.PARSE_FAILED, e.verdict?.rejectingRule)
         assertEquals(PathReason.STRUCTURE, e.verdict?.path?.reason)
     }
 

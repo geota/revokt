@@ -11,74 +11,73 @@ import java.time.Duration
 /**
  * A dataset's staleness thresholds (spec §4, §8), stored as milliseconds with `java.time.Duration` accessors and
  * factories; Kotlin also has `Staleness.of` over `kotlin.time.Duration`. [staleAfterMillis] is the loud threshold only
- * (`DataState.stale`); [rejectStaleAfterMillis] is the only threshold at which `Rule.STALE` fires, and null means it
- * never fires for the dataset. Both are non-negative. A reject threshold below the loud one is accepted here and
+ * (`DataState.stale`); [fireStaleAfterMillis] is the only threshold at which `Rule.STALE` fires, and null means it
+ * never fires for the dataset. Both are non-negative. A fire threshold below the loud one is accepted here and
  * refused by `RevoktPolicy.Builder.build()` (§4 B check). A value: equality is by both thresholds.
  */
 public class Staleness private constructor(
     public val staleAfterMillis: Long,
-    public val rejectStaleAfterMillis: Long?,
+    public val fireStaleAfterMillis: Long?,
 ) {
     init {
         require(staleAfterMillis >= 0) { "staleAfter is non-negative, got $staleAfterMillis ms" }
-        require(rejectStaleAfterMillis == null || rejectStaleAfterMillis >= 0) {
-            "rejectStaleAfter is non-negative, got $rejectStaleAfterMillis ms"
+        require(fireStaleAfterMillis == null || fireStaleAfterMillis >= 0) {
+            "fireStaleAfter is non-negative, got $fireStaleAfterMillis ms"
         }
     }
 
     public fun staleAfter(): Duration = Duration.ofMillis(staleAfterMillis)
 
-    public fun rejectStaleAfter(): Duration? = rejectStaleAfterMillis?.let(Duration::ofMillis)
+    public fun fireStaleAfter(): Duration? = fireStaleAfterMillis?.let(Duration::ofMillis)
 
-    internal fun toTable(): StalenessTable = StalenessTable(staleAfterMillis, rejectStaleAfterMillis)
+    internal fun toTable(): StalenessTable = StalenessTable(staleAfterMillis, fireStaleAfterMillis)
 
     override fun equals(other: Any?): Boolean =
         other is Staleness &&
             staleAfterMillis == other.staleAfterMillis &&
-            rejectStaleAfterMillis == other.rejectStaleAfterMillis
+            fireStaleAfterMillis == other.fireStaleAfterMillis
 
-    override fun hashCode(): Int = 31 * staleAfterMillis.hashCode() + rejectStaleAfterMillis.hashCode()
+    override fun hashCode(): Int = 31 * staleAfterMillis.hashCode() + fireStaleAfterMillis.hashCode()
 
     override fun toString(): String =
-        "Staleness(staleAfterMillis=$staleAfterMillis, rejectStaleAfterMillis=$rejectStaleAfterMillis)"
+        "Staleness(staleAfterMillis=$staleAfterMillis, fireStaleAfterMillis=$fireStaleAfterMillis)"
 
     public companion object {
         @JvmStatic
         public fun ofMillis(
             staleAfter: Long,
-            rejectStaleAfter: Long?,
-        ): Staleness = Staleness(staleAfter, rejectStaleAfter)
+            fireStaleAfter: Long?,
+        ): Staleness = Staleness(staleAfter, fireStaleAfter)
 
         /**
-         * [staleAfter] and [rejectStaleAfter] in whole milliseconds, truncated toward zero. Any negative duration, a
+         * [staleAfter] and [fireStaleAfter] in whole milliseconds, truncated toward zero. Any negative duration, a
          * sub-millisecond one included, and one beyond `Long` milliseconds throw `IllegalArgumentException`.
          */
         @JvmStatic
         public fun of(
             staleAfter: Duration,
-            rejectStaleAfter: Duration?,
+            fireStaleAfter: Duration?,
         ): Staleness {
-            val reject = rejectStaleAfter?.let { durationMillis("rejectStaleAfter", it) }
-            return ofMillis(durationMillis("staleAfter", staleAfter), reject)
+            val fire = fireStaleAfter?.let { durationMillis("fireStaleAfter", it) }
+            return ofMillis(durationMillis("staleAfter", staleAfter), fire)
         }
 
-        internal fun of(table: StalenessTable): Staleness =
-            ofMillis(table.staleAfterMillis, table.rejectStaleAfterMillis)
+        internal fun of(table: StalenessTable): Staleness = ofMillis(table.staleAfterMillis, table.fireStaleAfterMillis)
     }
 }
 
 /**
- * [staleAfter] and [rejectStaleAfter] in whole milliseconds (Kotlin only; Java uses the `java.time` overload), under that
+ * [staleAfter] and [fireStaleAfter] in whole milliseconds (Kotlin only; Java uses the `java.time` overload), under that
  * overload's rule, so an infinite duration throws too.
  */
 @JvmSynthetic
 public fun Staleness.Companion.of(
     staleAfter: kotlin.time.Duration,
-    rejectStaleAfter: kotlin.time.Duration?,
+    fireStaleAfter: kotlin.time.Duration?,
 ): Staleness =
     ofMillis(
         durationMillis("staleAfter", staleAfter),
-        rejectStaleAfter?.let { durationMillis("rejectStaleAfter", it) },
+        fireStaleAfter?.let { durationMillis("fireStaleAfter", it) },
     )
 
 /**

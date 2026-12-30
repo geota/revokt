@@ -93,7 +93,7 @@ class CtDeviceTest {
         assertTrue("${verdict.findings}", verdict.findings.none { it is Finding.EngineError })
         assertEquals(listOfNotNull(status), verdict.findings.filterIsInstance<Finding.Ct>().map { it.status })
         val expected = setOfNotNull(rule)
-        assertEquals(expected, verdict.rules.filter { it in CT_RULES || it == PolicyRule.ENGINE_ERROR }.toSet())
+        assertEquals(expected, verdict.firedRules.filter { it in CT_RULES || it == PolicyRule.ENGINE_ERROR }.toSet())
     }
 
     @Test
@@ -137,11 +137,11 @@ class CtDeviceTest {
                     .build(),
             )
         assertCt(CtStatus.MET, null, asked(logs.tls(without[0])))
-        assertCt(CtStatus.NOT_MET, PolicyRule.CT, asked(ByteArray(0)))
+        assertCt(CtStatus.NOT_MET, PolicyRule.CT_NOT_MET, asked(ByteArray(0)))
         assertCt(CtStatus.TLS_SCTS_NOT_OBSERVED, PolicyRule.CT_UNVERIFIED, asked(null))
     }
 
     private companion object {
-        val CT_RULES = setOf(PolicyRule.CT, PolicyRule.CT_UNVERIFIED, PolicyRule.CT_LIST_UNUSABLE)
+        val CT_RULES = setOf(PolicyRule.CT_NOT_MET, PolicyRule.CT_UNVERIFIED, PolicyRule.CT_LIST_UNUSABLE)
     }
 }

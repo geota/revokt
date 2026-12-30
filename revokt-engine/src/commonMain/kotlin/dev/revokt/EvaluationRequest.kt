@@ -132,7 +132,7 @@ public class EvaluationRequest private constructor(
          *
          * An empty array says that the client asked for the extension in a full handshake and the server sent none.
          * Null, the default, says that the caller did not see it: the client did not ask, the session was resumed, or its
-         * TLS stack does not show it. Certificate Transparency then answers `CT_UNVERIFIED` where it would answer `CT`, so
+         * TLS stack does not show it. Certificate Transparency then answers `CT_UNVERIFIED` where it would answer `CT_NOT_MET`, so
          * never turn a null into an empty array (`?: ByteArray(0)`): that accuses a server of what nobody looked at.
          * Bytes that are no SCT list count as observed and are ignored. Copied.
          */

@@ -279,8 +279,8 @@ class PathLayerTest {
                 }
             }
         val v = Run.of(honest, snapshot = layers(Dataset.ONECRL to byIssuerAndSerial)).evaluate().verdict
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.ONECRL), v.rules)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.ONECRL), v.firedRules)
         assertEquals(listOf(hit(Rule.ONECRL, h.intermediate, true, "rec-i")), hits(v))
         assertEquals(PathStatus.FOUND, v.path.status)
     }
@@ -300,7 +300,7 @@ class PathLayerTest {
                 }
             }
         val v = Run.of(honest, snapshot = layers(Dataset.ONECRL to bySubjectAndKey)).evaluate().verdict
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(listOf(hit(Rule.ONECRL, h.root, true, "rec-root")), hits(v))
         assertEquals(h.root.bytesHash, held, "the anchor is read with the bytes the snapshot holds")
     }
@@ -319,8 +319,8 @@ class PathLayerTest {
                 .build()
         val snapshot = layers(Dataset.DENYLIST to bySpki, Dataset.ONECRL to listing(h.intermediate, "rec-i"))
         val v = Run.of(honest, policy, snapshot).evaluate().verdict
-        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.DENYLIST, Rule.ONECRL), v.rules)
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.ONECRL), v.firedRules)
         assertEquals(listOf(Rule.ONECRL), exempted(v))
         assertEquals(
             listOf(hit(Rule.DENYLIST, h.intermediate, true, null), hit(Rule.ONECRL, h.intermediate, true, "rec-i")),
@@ -342,17 +342,18 @@ class PathLayerTest {
         }
         val exempt = under(h.root.bytesHash)
         assertIs<Verdict.Accepted>(exempt)
-        assertEquals(setOf(Rule.ONECRL), exempt.rules)
+        assertEquals(setOf(Rule.ONECRL), exempt.firedRules)
         assertEquals(listOf(Rule.ONECRL), exempted(exempt))
         assertEquals(listOf(hit(Rule.ONECRL, h.intermediate, true, "rec-i")), hits(exempt), "the hit is still reported")
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(under(h.intermediate.bytesHash)).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(under(h.intermediate.bytesHash)).rejectingRule)
         // exemptAnchors never writes an evidence rule's exemption (spec §4), so it leaves the hit rejected.
         val anchors =
             RevoktPolicy.DEFAULT
                 .newBuilder()
                 .exemptAnchors(listOf(h.root.bytesHash.toByteArray()))
                 .build()
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(Run.of(honest, anchors, snapshot).evaluate().verdict).rule)
+        val left = Run.of(honest, anchors, snapshot).evaluate().verdict
+        assertEquals(Rule.ONECRL, left.rejectingRule)
         // An ALLOW outcome applies after the aggregation, to the rule fired on the reported path.
         val allow =
             RevoktPolicy.DEFAULT
@@ -361,7 +362,7 @@ class PathLayerTest {
                 .build()
         val allowed = Run.of(honest, allow, snapshot).evaluate().verdict
         assertIs<Verdict.Accepted>(allowed)
-        assertEquals(setOf(Rule.ONECRL), allowed.rules)
+        assertEquals(setOf(Rule.ONECRL), allowed.firedRules)
     }
 
     @Test
@@ -376,7 +377,7 @@ class PathLayerTest {
             )
         val evaluated = Run.of(f, snapshot = layers(Dataset.ONECRL to listing(h.leaf, "rec-leaf"))).evaluate()
         val v = evaluated.verdict
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(listOf(hit(Rule.ONECRL, h.leaf, true, "rec-leaf")), hits(v))
         assertEquals(1, evaluated.decision!!.detail.pathsFound)
     }
@@ -391,13 +392,13 @@ class PathLayerTest {
                     .verifiedPath(h.path.map { it.der })
                     .build(),
             )
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(ChainSource.PLATFORM, v.path.source)
         assertEquals(listOf(hit(Rule.ONECRL, h.intermediate, true, "rec-i")), hits(v))
         assertEquals(1, rig.detail(v).pathsFound)
         // The same request presented, through the public evaluator: the walk's path is tested.
         val presented = rig.presented(listOf(h.leaf.der, h.intermediate.der))
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(presented).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(presented).rejectingRule)
     }
 
     @Test
@@ -425,7 +426,7 @@ class PathLayerTest {
                 ).evaluate()
         val v = evaluated.verdict
         assertTrue(evaluated.decision!!.detail.usedFallback)
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(listOf(hit(Rule.ONECRL, intermediate, true, "rec-i")), hits(v))
     }
 
@@ -485,8 +486,8 @@ class PathLayerTest {
                 .verdict
         // The hit runs step 5's walk as the re-walk, which finds no path from the leaf alone: the source stays.
         assertEquals(ChainSource.PLATFORM, v.path.source)
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.ONECRL), v.rules, "tested, not unevaluable")
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.ONECRL), v.firedRules, "tested, not unevaluable")
         assertEquals(
             listOf(hit(Rule.ONECRL, h.intermediate, true, "rec-i"), hit(Rule.ONECRL, h.root, true, "rec-root")),
             hits(v),
@@ -526,8 +527,8 @@ class PathLayerTest {
         assertEquals(PathStatus.FOUND, v.path.status)
         assertEquals(listOf(h.intermediate.keyHashHex), v.path.issuerSpkiSha256s.map { it.toByteString().hex() })
         assertEquals(CrliteQueryResult.NOT_REVOKED, v.crlite?.result, "the issuer key is valid: step 7 answered")
-        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.DENYLIST, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(listOf(hit(Rule.DENYLIST, h.leaf, true, null), hit(Rule.DENYLIST, h.root, true, null)), hits(v))
         assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
     }
@@ -547,8 +548,8 @@ class PathLayerTest {
         assertEquals(PathStatus.FOUND, v.path.status)
         assertEquals(listOf(h.intermediate.keyHashHex), v.path.issuerSpkiSha256s.map { it.toByteString().hex() })
         assertEquals(CrliteQueryResult.NOT_REVOKED, v.crlite?.result, "the issuer key is valid: step 7 answered")
-        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.DENYLIST, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(listOf(hit(Rule.DENYLIST, h.leaf, true, null), hit(Rule.DENYLIST, h.root, true, null)), hits(v))
         assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
     }
@@ -581,7 +582,7 @@ class PathLayerTest {
     fun `step 2's anchor leaf is tested`() {
         val f = h.fixture("anchor-leaf", presented = listOf(h.root), walk = ExpectedWalk.found(listOf(h.root)))
         val v = Run.of(f, snapshot = layers(Dataset.DENYLIST to listing(h.root, null))).evaluate().verdict
-        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(listOf(hit(Rule.DENYLIST, h.root, true, null)), hits(v))
     }
 
@@ -597,7 +598,7 @@ class PathLayerTest {
         val snapshot = layers(Dataset.ONECRL to listing(h.intermediate, "rec-i"))
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
             val failed = Run(honest.presented, policy, snapshot, decide = { unknown }).evaluate().verdict
-            assertEquals(setOf(Rule.ENGINE_ERROR), failed.rules, "never read as a clean path")
+            assertEquals(setOf(Rule.ENGINE_ERROR), failed.firedRules, "never read as a clean path")
             assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(failed).map { it.producer })
             // ENGINE_ERROR is unevaluable (§8): DEFAULT allows it, STRICT rejects.
             assertEquals(policy == RevoktPolicy.STRICT, failed is Verdict.Rejected, "$policy")
@@ -609,8 +610,8 @@ class PathLayerTest {
         val budget = decisionWithPath(h.path.map { it.bytesHash }, PathStatus.PATH_BUDGET_EXCEEDED, h.path.map(::cert))
         val snapshot = layers(Dataset.ONECRL to listing(h.intermediate, "rec-i"))
         val verdict = Run(honest.presented, snapshot = snapshot) { budget }.evaluate().verdict
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(verdict).rule)
-        assertEquals(setOf(Rule.ONECRL, Rule.PATH_BUDGET_EXCEEDED), verdict.rules)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(verdict).rejectingRule)
+        assertEquals(setOf(Rule.ONECRL, Rule.PATH_BUDGET_EXCEEDED), verdict.firedRules)
     }
 
     @Test
@@ -623,8 +624,8 @@ class PathLayerTest {
                 Dataset.CRLSET to listing(h.root, "BlockedSPKIs"),
             )
         val v = Run.of(honest, RevoktPolicy.DEFAULT, snapshot).evaluate().verdict
-        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.DENYLIST, Rule.CRLSET, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.CRLSET, Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(
             listOf(hit(Rule.DENYLIST, h.intermediate, true, null), hit(Rule.CRLSET, h.root, true, "BlockedSPKIs")),
             hits(v),
@@ -638,8 +639,8 @@ class PathLayerTest {
         val boom = PathEvidence { _, i -> if (i == 1) error("evidence") else emptyList() }
         val snapshot = layers(Dataset.ONECRL to boom, Dataset.CRLSET to listing(h.intermediate, "BlockedSPKIs"))
         val v = Run.of(honest, RevoktPolicy.DEFAULT, snapshot).evaluate().verdict
-        assertEquals(Rule.CRLSET, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.CRLSET, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(Rule.CRLSET, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.CRLSET, Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(listOf(hit(Rule.CRLSET, h.intermediate, true, "BlockedSPKIs")), hits(v))
     }
 
@@ -652,8 +653,8 @@ class PathLayerTest {
             )
         val snapshot = layers(Dataset.DENYLIST to listing(h.leaf to listOf(null), h.root to listOf(null)))
         val v = Run(honest.presented, snapshot = snapshot, decide = { path }).evaluate().verdict
-        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.DENYLIST, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(Rule.DENYLIST, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.DENYLIST, Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(listOf(hit(Rule.DENYLIST, h.leaf, true, null), hit(Rule.DENYLIST, h.root, true, null)), hits(v))
         assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
     }
@@ -670,14 +671,14 @@ class PathLayerTest {
                     decide = { decisionWithPath(emptyList()) },
                 ).evaluate().verdict
             assertEquals(PathStatus.FOUND, v.path.status)
-            assertEquals(setOf(Rule.ENGINE_ERROR), v.rules, "$policy")
+            assertEquals(setOf(Rule.ENGINE_ERROR), v.firedRules, "$policy")
             assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer }, "$policy")
             assertEquals(policy == RevoktPolicy.STRICT, v is Verdict.Rejected, "$policy")
         }
         // A decision that legitimately has no path has nothing to test, and the layer adds nothing to it.
         val budget = decisionWithPath(emptyList(), PathStatus.PATH_BUDGET_EXCEEDED)
         val v = Run(honest.presented, snapshot = snapshot, decide = { budget }).evaluate().verdict
-        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), v.rules)
+        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), v.firedRules)
         assertEquals(emptyList(), engineErrors(v))
     }
 
@@ -691,7 +692,7 @@ class PathLayerTest {
             )
         val snapshot = layers(Dataset.ONECRL to listing(b.intermediate, "rec-b"))
         val v = Run(honest.presented, snapshot = snapshot, decide = { path }).evaluate().verdict
-        assertEquals(setOf(Rule.ENGINE_ERROR), v.rules, "neither clean nor a hit on another certificate")
+        assertEquals(setOf(Rule.ENGINE_ERROR), v.firedRules, "neither clean nor a hit on another certificate")
         assertEquals(emptyList(), hits(v))
         assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
     }
@@ -701,8 +702,8 @@ class PathLayerTest {
         val engine = StubEngine { error("engine") }
         val snapshot = layers(Dataset.ONECRL to listing(h.intermediate, "rec-i"))
         val v = Run.of(honest, snapshot = snapshot, engine = engine).evaluate().verdict
-        assertEquals(setOf(Rule.ONECRL, Rule.ENGINE_ERROR), v.rules)
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(setOf(Rule.ONECRL, Rule.ENGINE_ERROR), v.firedRules)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(listOf(hit(Rule.ONECRL, h.intermediate, true, "rec-i")), hits(v))
     }
 
@@ -710,7 +711,7 @@ class PathLayerTest {
     fun `the shadow reads the same hits under its own policy and exemptions`() {
         val snapshot = layers(Dataset.ONECRL to listing(h.intermediate, "rec-i"))
         val evaluated = Run.of(honest, snapshot = snapshot).evaluate(keepAnswers = true)
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluated.verdict).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluated.verdict).rejectingRule)
         val shadowPolicy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
@@ -719,7 +720,7 @@ class PathLayerTest {
         val shadow = assertIs<Verdict.Accepted>(evaluated.shadow(shadowPolicy.form))
         assertEquals(listOf(Rule.ONECRL), exempted(shadow))
         assertEquals(hits(evaluated.verdict), hits(shadow))
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluated.shadow(RevoktPolicy.STRICT.form)).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(evaluated.shadow(RevoktPolicy.STRICT.form)).rejectingRule)
     }
 
     @Test

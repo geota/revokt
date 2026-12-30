@@ -81,8 +81,8 @@ class MtcRevocationTest {
                     val generation = layers(Dataset.valueOf(rule.name) to evidence)
                     val rig = mtcRig(listOf(BoringMtc.ca), policy, generation, engine)
                     val v = assertIs<Verdict.Rejected>(route.evaluate(rig, BoringMtc.path), "$route $n")
-                    assertEquals(rule, v.rule, "$route $n")
-                    assertEquals(setOf(rule, Rule.MTC_UNCHECKED), v.rules, "$route $n")
+                    assertEquals(rule, v.rejectingRule, "$route $n")
+                    assertEquals(setOf(rule, Rule.MTC_UNCHECKED), v.firedRules, "$route $n")
                     assertEquals(PathStatus.FOUND, v.path.status)
                     assertEquals(emptyList(), engine.queries)
                 }
@@ -94,10 +94,10 @@ class MtcRevocationTest {
     fun `with no platform path a listed MTC CA in the trust store rejects, and an unlisted one is PARSE_FAILED`() {
         val presented = EvaluationRequest.Builder().presented(listOf(BoringMtc.leaf)).build()
         val unlisted = mtcRig(listOf(BoringMtc.ca), generation = layers(Dataset.DENYLIST to byKey(leaf.issuerless())))
-        assertEquals(setOf(Rule.PARSE_FAILED), unlisted.evaluate(presented).rules)
+        assertEquals(setOf(Rule.PARSE_FAILED), unlisted.evaluate(presented).firedRules)
         val rig = mtcRig(listOf(BoringMtc.ca), generation = layers(Dataset.DENYLIST to byKey(ca)))
         val v = assertIs<Verdict.Rejected>(rig.evaluate(presented))
-        assertEquals(setOf(Rule.DENYLIST, Rule.PARSE_FAILED), v.rules)
+        assertEquals(setOf(Rule.DENYLIST, Rule.PARSE_FAILED), v.firedRules)
         assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
     }
 
@@ -124,7 +124,7 @@ class MtcRevocationTest {
                 for ((ca, leaf) in dates.flatMap { a -> dates.map { a to it } }) {
                     val v = verdict(ca, leaf)
                     val at = "$route, listed $listed, CA in date ${ca === IN_DATE}, leaf ${leaf === IN_DATE}"
-                    assertEquals(expected, v.rules, at)
+                    assertEquals(expected, v.firedRules, at)
                     assertEquals(listed != null, v is Verdict.Rejected, at)
                     assertEquals(PathStatus.FOUND, v.path.status, at)
                     assertEquals(ChainSource.PLATFORM, v.path.source, at)
@@ -184,12 +184,12 @@ class MtcRevocationTest {
             assertEquals(other.bytesHash, v.path.anchorSha256?.toByteString())
             if (keyable) {
                 assertEquals(PathStatus.FOUND, v.path.status)
-                assertEquals(emptySet(), v.rules)
+                assertEquals(emptySet(), v.firedRules)
                 assertEquals(listOf(issuer.keyHash, m.ca.keyHash), keys(v))
                 assertEquals(2, engine.queries.size)
             } else {
                 assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
-                assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
+                assertEquals(setOf(Rule.PARSE_FAILED), v.firedRules)
                 assertEquals(emptyList(), keys(v))
                 assertEquals(emptyList(), engine.queries)
             }
@@ -216,11 +216,11 @@ class MtcRevocationTest {
             assertIs<Verdict.Accepted>(v)
             assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString())
             if (keyable) {
-                assertEquals(emptySet(), v.rules)
+                assertEquals(emptySet(), v.firedRules)
                 assertEquals(listOf(m.ca.keyHash, issuer.keyHash), keys(v))
                 assertEquals(2, engine.queries.size)
             } else {
-                assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
+                assertEquals(setOf(Rule.PARSE_FAILED), v.firedRules)
                 assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
                 assertEquals(emptyList(), engine.queries)
             }
@@ -232,8 +232,8 @@ class MtcRevocationTest {
         val m = MtcWorld()
         val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
         val v = stepFour(m, listOf(m.leaf, m.ca), listOf(m.ca), listOf(m.leaf), listed = m.ca, engine)
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.ONECRL, Rule.MTC_UNCHECKED), v.rules)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.ONECRL, Rule.MTC_UNCHECKED), v.firedRules)
         assertEquals(PathStatus.FOUND, v.path.status)
         assertEquals(listOf(m.ca.keyHash), keys(v))
     }

@@ -262,7 +262,7 @@ An open Phase-0 task, as the core stated it: observe two full-filter cuts for re
 
 **`DEFAULT` with stale data, stated plainly:** `DEFAULT` with stale data is "reject what the stale filter says is
 revoked, allow the rest", with `STALE` never firing; `DEFAULT.newBuilder().rule(STALE, REJECT)` alone changes nothing
-until a `rejectStaleAfter` is set.
+until a `fireStaleAfter` is set.
 
 ## 10. Security considerations
 

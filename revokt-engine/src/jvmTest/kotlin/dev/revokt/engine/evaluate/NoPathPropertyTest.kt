@@ -249,7 +249,7 @@ class NoPathPropertyTest {
         val honest = evaluate(h, listOf(h.leaf.der, h.intermediate.der), evidence, policy)
         assertIs<Verdict.Rejected>(honest, "seed $seed: the honest chain")
         val v = evaluate(h, attack.presented, evidence, policy)
-        if (v !is Verdict.Rejected) fail("seed $seed, ${evidence.first}: accepted with ${v.rules}, ${v.path}")
+        if (v !is Verdict.Rejected) fail("seed $seed, ${evidence.first}: accepted with ${v.firedRules}, ${v.path}")
         return v.path.status
     }
 
