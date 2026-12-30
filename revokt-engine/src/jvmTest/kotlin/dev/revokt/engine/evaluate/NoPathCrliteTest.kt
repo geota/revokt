@@ -78,8 +78,8 @@ class NoPathCrliteTest : NoPathFixtures() {
             )) {
                 val engine = engine(refused)
                 val v = assertIs<Verdict.Rejected>(run(engine, presented, policy).evaluate().verdict)
-                assertEquals(Rule.REVOKED, v.rule)
-                assertEquals(setOf(Rule.REVOKED, Rule.NO_ISSUER), v.rules)
+                assertEquals(Rule.REVOKED, v.rejectingRule)
+                assertEquals(setOf(Rule.REVOKED, Rule.NO_ISSUER), v.firedRules)
                 assertEquals(PathStatus.NO_ISSUER, v.path.status)
                 assertEquals(emptyList(), v.path.issuerSpkiSha256s, "no path has an issuer key")
                 val found = assertNotNull(v.crlite)
@@ -99,7 +99,7 @@ class NoPathCrliteTest : NoPathFixtures() {
         for (answer in CrliteQueryResult.entries - CrliteQueryResult.REVOKED) {
             for (policy in presets) {
                 val v = run(engine(otherwise = answer), presented, policy).evaluate().verdict
-                assertEquals(setOf(Rule.NO_ISSUER), v.rules, "$answer")
+                assertEquals(setOf(Rule.NO_ISSUER), v.firedRules, "$answer")
                 assertNull(v.crlite, "$answer")
                 assertEquals(emptyList(), answers(v), "$answer")
             }
@@ -111,12 +111,12 @@ class NoPathCrliteTest : NoPathFixtures() {
         val presented = ders(leaf, refused, h.intermediate, stray)
         val others = run(engine(h.intermediate, stray), presented).evaluate().verdict
         assertIs<Verdict.Accepted>(others)
-        assertEquals(setOf(Rule.NO_ISSUER), others.rules)
+        assertEquals(setOf(Rule.NO_ISSUER), others.firedRules)
         assertEquals(emptyList(), answers(others))
         for (answer in listOf({ VerifyResult.INVALID }, { VerifyResult.UNSUPPORTED }, { error("provider") })) {
             val verifier = Undecided(setOf(leaf), answer)
             val v = run(engine(refused), presented, verifier = verifier).evaluate().verdict
-            assertEquals(setOf(Rule.NO_ISSUER), v.rules)
+            assertEquals(setOf(Rule.NO_ISSUER), v.firedRules)
         }
     }
 
@@ -167,7 +167,7 @@ class NoPathCrliteTest : NoPathFixtures() {
         val run = run(engine(refused), ders(leaf, refused), verifier = verifier, snapshot = snapshot, anchors = anchors)
         val v = run.evaluate().verdict
         assertTrue(verifier.calls >= RevoktLimits.MAX_EXPLORED, "the bound is spent: ${verifier.calls}")
-        assertEquals(setOf(Rule.REVOKED, Rule.NO_ISSUER), v.rules)
+        assertEquals(setOf(Rule.REVOKED, Rule.NO_ISSUER), v.firedRules)
     }
 
     @Test
@@ -217,7 +217,7 @@ class NoPathCrliteTest : NoPathFixtures() {
                 val e = run(engine, ders(leaf, refused, stray)).evaluate(keepAnswers = true)
                 val asked = engine.queries.size
                 val v = assertNotNull(e.shadow(shadow.form))
-                assertEquals(revoked.isNotEmpty(), Rule.REVOKED in v.rules)
+                assertEquals(revoked.isNotEmpty(), Rule.REVOKED in v.firedRules)
                 assertEquals(answers(e.verdict), answers(v))
                 assertEquals(asked, engine.queries.size)
             }
@@ -232,8 +232,8 @@ class NoPathCrliteTest : NoPathFixtures() {
             val run = run(engine, ders(leaf, refused, stray), policy)
             val v = assertIs<Verdict.Rejected>(run.evaluate().verdict)
             assertEquals(listOf(refused, stray).map { it.keyHash }, keysAsked(engine))
-            assertEquals(Rule.REVOKED, v.rule)
-            assertEquals(setOf(Rule.REVOKED, Rule.ENGINE_ERROR, Rule.NO_ISSUER), v.rules)
+            assertEquals(Rule.REVOKED, v.rejectingRule)
+            assertEquals(setOf(Rule.REVOKED, Rule.ENGINE_ERROR, Rule.NO_ISSUER), v.firedRules)
             assertEquals(refused.keyHash, assertNotNull(v.crlite).issuerSpkiSha256?.toByteString())
             assertEquals(1, engineErrors(v).size)
         }
@@ -279,7 +279,7 @@ class NoPathCrliteTest : NoPathFixtures() {
                 .build()
         val shadow = assertNotNull(e.shadow(conditioned.form))
         assertEquals(hits(e.verdict), hits(shadow))
-        assertTrue(Rule.DENYLIST in shadow.rules)
+        assertTrue(Rule.DENYLIST in shadow.firedRules)
     }
 
     @Test
@@ -297,7 +297,7 @@ class NoPathCrliteTest : NoPathFixtures() {
         val (asked, unrevoked) = List(2) { counting() }
         run(engine(), ders(leaf, refused), verifier = unrevoked, snapshot = snapshot).evaluate()
         val v = run(engine(refused), ders(leaf, refused), verifier = asked, snapshot = snapshot).evaluate().verdict
-        assertEquals(setOf(Rule.REVOKED, Rule.CRLSET, Rule.NO_ISSUER), v.rules)
+        assertEquals(setOf(Rule.REVOKED, Rule.CRLSET, Rule.NO_ISSUER), v.firedRules)
         assertEquals(unrevoked.calls, asked.calls, "the CRLSet's serial had the link verified already")
     }
 }

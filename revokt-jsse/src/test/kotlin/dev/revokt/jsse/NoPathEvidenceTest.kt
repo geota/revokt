@@ -129,14 +129,14 @@ class NoPathEvidenceTest : EvidenceFixtures() {
                 val noPath = chain == listOf(constrained.certificate)
                 val status = if (noPath) PathStatus.NO_ISSUER else PathStatus.FOUND
                 val rules = if (noPath) setOf(Rule.REVOKED, Rule.NO_ISSUER) else setOf(Rule.REVOKED)
-                assertEquals(Rule.REVOKED, v.rule)
+                assertEquals(Rule.REVOKED, v.rejectingRule)
                 assertEquals(status, v.path.status)
-                assertEquals(rules, v.rules)
+                assertEquals(rules, v.firedRules)
                 assertRefused(guarded, Case("revoked", listOf(revoked) + chain, status), platform)
                 serving(listOf(revoked) + chain) { port ->
                     val causes = generateSequence<Throwable>(connect(guarded.single(), port)) { it.cause }
                     val overTls = causes.firstNotNullOf { (it as? RevoktCertificateException)?.verdict }
-                    assertEquals(rules, overTls.rules)
+                    assertEquals(rules, overTls.firedRules)
                     assertEquals(status, overTls.path.status)
                 }
                 assertIs<Verdict.Accepted>(revokt.evaluate(listOf(good) + chain, null, platform))

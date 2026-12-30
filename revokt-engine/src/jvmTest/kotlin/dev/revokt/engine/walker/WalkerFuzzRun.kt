@@ -450,7 +450,7 @@ internal class WalkerFuzzRun(
                     sym.verify(leaf.tbsSigAlg, it.spki, leaf.tbs, leaf.sig) == VerifyResult.VERIFIED
             }
         val want = input.revoked && issued
-        val fired = Rule.REVOKED in d.verdict.rules
+        val fired = Rule.REVOKED in d.verdict.firedRules
         ensure(fired == want || (want && input.throwKind != ThrowKind.NONE)) {
             "P2: no path, the honest key revoked ${input.revoked}, presented and verifying $issued: ${d.verdict}"
         }

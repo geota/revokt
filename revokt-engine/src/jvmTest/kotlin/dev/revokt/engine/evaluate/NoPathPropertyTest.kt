@@ -255,13 +255,13 @@ class NoPathPropertyTest {
             for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
                 val revoked = StubEngine { if (it == key) CrliteQueryResult.REVOKED else CrliteQueryResult.NOT_REVOKED }
                 val v = Run.of(world(h, presented), policy, engine = revoked).evaluate().verdict
-                if (v !is Verdict.Rejected) fail("seed $seed: accepted with ${v.rules}, ${v.path}")
-                assertEquals(Rule.REVOKED, v.rule, "seed $seed: ${v.rules}, ${v.path}")
+                if (v !is Verdict.Rejected) fail("seed $seed: accepted with ${v.firedRules}, ${v.path}")
+                assertEquals(Rule.REVOKED, v.rejectingRule, "seed $seed: ${v.firedRules}, ${v.path}")
                 seen.merge(v.path.status, 1, Int::plus)
                 // Only another key's answer: it is not the leaf's issuer.
                 val other = StubEngine { if (it == key) CrliteQueryResult.NOT_REVOKED else CrliteQueryResult.REVOKED }
                 val good = Run.of(world(h, presented), policy, engine = other).evaluate().verdict
-                assertTrue(Rule.REVOKED !in good.rules, "seed $seed: ${good.rules}")
+                assertTrue(Rule.REVOKED !in good.firedRules, "seed $seed: ${good.firedRules}")
             }
         }
         for (status in listOf(PathStatus.FOUND, PathStatus.NO_ISSUER)) {
