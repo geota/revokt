@@ -97,7 +97,7 @@ publication's; an evaluation reports the metadata of the publication its index h
 the same `<ts>` (a reinstall after a reset). Republication runs on every loader write, `close()`'s included, and not
 for `close()`'s final clear, after the loader has stopped. A `refreshAnchors()` rebuild keeps
 the published set, rebuilds and republications run on the loader one at a time, and a rebuild keeps the current
-snapshot and id only when both its anchors' `sha256` and its `preloadGenerationId` equal the current ones
+snapshot and id only when its anchors' `sha256`, its `preloadGenerationId` and the shipped roots it read (§4.1) equal the current ones
 (`RefreshAnchorsTest`). `Verdict.dataStates[INTERMEDIATES]` is the state of the set held by the index the decision read at flow step 2
 (`PreloadIndexTest`).
 

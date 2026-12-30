@@ -20,7 +20,7 @@ in Android 16 via NSC. The eMudhra compromise (8 intermediate keys recoverable f
 certificates, 2026-10-17, CVE-2026-111943) showed the gap.
 
 revokt fills the gap in stages, natively on the JVM by default: no JNI, no `.so`, no second TLS
-stack, one line into OkHttp and every Ktor engine.
+stack, one line into OkHttp and four Ktor engines.
 
 ## 3. Modules, dependencies and licensing
 
