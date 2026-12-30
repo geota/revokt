@@ -59,9 +59,9 @@ jobs:
   # github.token may do (a PR it may not: "Actions may not create or approve pull requests"), and closes the issue once
   # the files match again; the committed files change in an ordinary PR. The rulesets' bypass list is readable only
   # with RULESETS_AUDIT_TOKEN (a fine-grained token with Administration: read on this repository, kept in the audit
-  # environment), and so are seven merge settings. rulesets_compare.sh leaves out only those allow-listed members, only
-  # when they come back absent or null without the token, and names each one; any other absent or null member, a
-  # removed protection included, is a difference, and so is an allow-listed one that is unreadable with the token.
+  # environment). rulesets_compare.sh leaves out only that list, only when it comes back absent or null without the
+  # token, and names it; any other absent or null member, a removed protection or a merge setting included, is a
+  # difference, and so is a bypass list that is unreadable with the token.
   rulesets-audit:
     name: rulesets-audit
     if: >-

@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests of rulesets_compare.sh's exclusion rule (#241), run by ci.yml's static job with the other test_*.py.
 
-Only the allow-listed members that need an admin read (a ruleset's bypass_actors, seven merge settings) are ever left
-out, and only when they come back absent or null without the admin token; anything else absent or null, a removed
-protection included, is a difference, and so is an allow-listed member that is unreadable with the token. Python 3.10 or later, standard library only, with bash and jq on the PATH.
+Only a ruleset's bypass_actors, which needs an admin read, is ever left out, and only when it comes back absent or null
+without the admin token; anything else absent or null, a removed protection or a merge setting included, is a
+difference, and so is a bypass list that is unreadable with the token. Python 3.10 or later, standard library only, with
+bash and jq on the PATH.
 """
 import json
 import os
@@ -69,14 +70,29 @@ class RulesetsCompareTest(unittest.TestCase):
         self.assertIn("Not compared", news)
         self.assertIn("bypass_actors", news)
 
-    def test_null_merge_settings_are_left_out_and_readable_ones_compared(self):
-        live = {"allow_squash_merge": None, "allow_merge_commit": None, "has_issues": False, "web_commit_signoff_required": False}
-        code, out, news = self.run_compare(self.files(), self.files(repository=live))
+    def test_a_merge_setting_that_cannot_be_read_is_a_difference_with_and_without_the_admin_token(self):
+        for admin in (False, True):
+            with self.subTest(admin=admin):
+                live = dict(REPOSITORY, allow_squash_merge=None)
+                code, out, news = self.run_compare(self.files(), self.files(repository=live), admin=admin)
+                self.assertEqual(code, 0)
+                self.assertIn("::warning::", out)
+                self.assertIn('`repository.json`: ["allow_squash_merge"]', news)
+                self.assertIn('-  "allow_squash_merge": true', news.split("```diff")[1])
+                self.assertNotIn("Not compared", news)
+
+    def test_a_merge_setting_missing_from_the_live_export_is_a_difference(self):
+        live = {k: v for k, v in REPOSITORY.items() if k != "allow_squash_merge"}
+        code, _, news = self.run_compare(self.files(), self.files(repository=live))
         self.assertEqual(code, 0)
-        self.assertIn("has_issues", news)
-        self.assertIn("allow_squash_merge", out)
-        self.assertIn("::warning::", out)
-        self.assertNotIn('"allow_squash_merge": true', news.split("```diff")[1])
+        self.assertIn('-  "allow_squash_merge": true', news)
+
+    def test_a_null_setting_is_reported_even_when_the_committed_file_holds_null_too(self):
+        null = dict(REPOSITORY, allow_squash_merge=None)
+        code, out, news = self.run_compare(self.files(repository=null), self.files(repository=null))
+        self.assertEqual(code, 0)
+        self.assertNotIn("no change", out)
+        self.assertIn("allow_squash_merge", news)
 
     def test_a_removed_rule_is_reported(self):
         live = dict(RULESET, rules=[])
@@ -103,14 +119,8 @@ class RulesetsCompareTest(unittest.TestCase):
         code, out, news = self.run_compare(self.files(), self.files(ruleset=live), admin=True)
         self.assertEqual(code, 0)
         self.assertNotIn("no change", out)
-        self.assertIn("Unreadable although RULESETS_AUDIT_TOKEN was set", news)
+        self.assertIn("Unreadable, so reported as a difference", news)
         self.assertIn("bypass_actors", news.split("```diff")[1])
-
-    def test_with_the_admin_token_null_merge_settings_are_a_difference(self):
-        live = dict(REPOSITORY, allow_squash_merge=None)
-        code, _, news = self.run_compare(self.files(), self.files(repository=live), admin=True)
-        self.assertEqual(code, 0)
-        self.assertIn("allow_squash_merge", news.split("```diff")[1])
 
     def test_a_ruleset_missing_from_the_live_export_is_a_difference(self):
         live = {"repository.json": REPOSITORY}
