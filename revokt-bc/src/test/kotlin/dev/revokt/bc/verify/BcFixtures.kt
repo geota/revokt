@@ -64,7 +64,7 @@ internal object BcFixtures {
             .flatMap { h -> listOf("128", "192", "256").flatMap { n -> listOf("s", "f").map { "SLH-DSA-$h-$n$it" } } }
             .mapIndexed { i, name -> "$NIST_SIG.${20 + i}" to name }
 
-    /** The composite ML-DSA OIDs of draft-ietf-lamps-pq-composite-sigs, `id-MLDSA44-RSA2048-PSS-SHA256` (.37) on. */
+    /** The composite ML-DSA OIDs of RFC 10073, `id-MLDSA44-RSA2048-PSS-SHA256` (.37) on. */
     val COMPOSITE: List<String> = (37..54).map { "1.3.6.1.5.5.7.6.$it" }
 
     val NULL: ByteArray = bytes(0x05, 0x00)

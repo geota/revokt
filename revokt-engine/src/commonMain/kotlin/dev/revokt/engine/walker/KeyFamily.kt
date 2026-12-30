@@ -12,9 +12,9 @@ package dev.revokt.engine.walker
  * - [RSA]: the key `rsaEncryption`, the signatures RSA PKCS#1 v1.5 and `id-RSASSA-PSS`. An `id-RSASSA-PSS` key is
  *   [UNKNOWN]: the verifier refuses it (spec §3), and the platform, which may not, lets it make any RSA signature.
  * - [EC]: the key `id-ecPublicKey`, the ECDSA signatures.
- * - [EDDSA], [ML_DSA], [SLH_DSA]: one OID names both the key and the signature, so a key is compatible with exactly
- *   its own OID.
- * - [UNKNOWN]: any other OID, compatible with everything (composite included until spec §3's "as drafts settle").
+ * - [EDDSA], [ML_DSA], [SLH_DSA], [COMPOSITE] (composite ML-DSA, RFC 10073): one OID names both the key and the
+ *   signature, so a key is compatible with exactly its own OID.
+ * - [UNKNOWN]: any other OID, compatible with everything.
  */
 internal enum class KeyFamily {
     RSA,
@@ -22,6 +22,7 @@ internal enum class KeyFamily {
     EDDSA,
     ML_DSA,
     SLH_DSA,
+    COMPOSITE,
     UNKNOWN,
     ;
 
@@ -36,11 +37,15 @@ internal enum class KeyFamily {
                 "1.2.840.10045.2.1" to EC, // id-ecPublicKey
             )
 
-        /** One OID for the key and the signature: Ed25519, Ed448 (RFC 8410), ML-DSA-44/65/87, the 12 SLH-DSA sets. */
+        /**
+         * One OID for the key and the signature: Ed25519, Ed448 (RFC 8410), ML-DSA-44/65/87, the 12 SLH-DSA sets, the 18
+         * composites of ML-DSA with RSA, ECDSA or EdDSA (RFC 10073).
+         */
         private val SAME_OID: Map<String, KeyFamily> =
             mapOf("1.3.101.112" to EDDSA, "1.3.101.113" to EDDSA) +
                 (17..19).associate { "$NIST_SIG.$it" to ML_DSA } +
-                (20..31).associate { "$NIST_SIG.$it" to SLH_DSA }
+                (20..31).associate { "$NIST_SIG.$it" to SLH_DSA } +
+                (37..54).associate { "1.3.6.1.5.5.7.6.$it" to COMPOSITE }
 
         private val SIGNATURES: Map<String, KeyFamily> =
             // PKCS#1 v1.5 with MD2, MD4, MD5, SHA-1, SHA-256/384/512/224, SHA-512/224 and SHA-512/256 (RFC 8017), and PSS.
