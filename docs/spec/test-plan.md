@@ -1374,7 +1374,7 @@ tests; **live checks** are informational.
     both in the shadow too; dates of an unrelated root beside a refused path → the report and its anchor's exemptions as before; a OneCRL
     hit lifted by a path the platform refuses → accepted with `DISTRUST_UNCHECKED`; two clean alternatives, the store's refused →
     rejected; the platform's own path not strict DER and dated, beside
-    one it refuses, an expired one or one it accepts with an allowed OneCRL hit → `NOT_DER`; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
+    one it refuses, dated or not, an expired one or one it accepts with an allowed OneCRL hit → `NOT_DER`; beside a dated one it accepts → `DISTRUST` alone; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
     that is neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date →
     no hit and no anchor for an exemption; a dated path in place of a clean one, itself listed by the denylist, OneCRL or a CRLSet →
     that rule too; a delegate that leaves a dated root out → a hit when it verifies the whole path, else unchecked;
@@ -1392,7 +1392,7 @@ tests; **live checks** are informational.
   - `PlacedRootTest`: which last certificate is a root: an anchor by name and key with nothing verified; a self-issued one its key
     verifies, its name in one encoding or two; any other, or a verifier that throws → none.
   - `NamedRootErrorTest`: a verifier that throws for the root's own signature, asked by a condition, the dates, a compiled exemption and all three →
-    one `VerifierError`, and the root not known; nobody asks → none; the shadow alone asks → in its verdict alone; another path reported, the platform's path set aside, a `verifiedPath` → one.
+    one `VerifierError`, and the root not known; nobody asks → none; the shadow alone asks → in its verdict alone; the enforced policy alone → in both; another path reported, the platform's path set aside, no path left to report, a `verifiedPath` → one; the verifier asked once at most in every case.
   - `DistrustLoadTest`, `DistrustStartTest`: each malformed file → `SEED_UNREADABLE` with `dataset = DISTRUST` and no generation, the
     denylist loaded beside it, and the reverse; absent → no generation and no warning.
   - `DistrustJobTest`: NSS's `certdata.txt` at `b6ab982f` and the history recorded with it → 33 dates, 7 and 26, byte-identical on a second

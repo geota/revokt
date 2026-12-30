@@ -204,7 +204,7 @@ class DistrustPathTest {
                 val without = run(*presented.toTypedArray(), snapshot = snapshot)
                 assertEquals(emptySet(), assertIs<Verdict.Accepted>(without.verdict).rules)
                 val e = run(*presented.toTypedArray(), snapshot = snapshot.distrusting(a))
-                e.rejectedBy(Rule.NOT_DER)
+                e.rejectedBy(Rule.NOT_DER, Rule.DISTRUST_UNCHECKED)
                 assertEquals(PathStatus.NOT_DER, e.verdict.path.status)
                 assertEquals(
                     listOf(hit(a, onReportedPath = false)),

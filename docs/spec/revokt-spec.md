@@ -945,7 +945,7 @@ test ([onecrl.md](onecrl.md) §4), and also when neither has a generation. Two r
   `Finding.PathHit`, with the root's `certSha256` and no `recordId`, after the L1 and L2 hits.
 - **`DISTRUST_UNCHECKED`** fires when there is a reported path, and neither it nor a clean path found was held against the dates in full
   and, where the platform can be asked, confirmed. It is set until such a
-  test clears it, so a throw leaves it set. With no path it does not fire: the path's own rule speaks (`NO_ISSUER`, for example).
+  test clears it, so a throw leaves it set. A chain with no path from the start does not fire it: the path's own rule speaks (`NO_ISSUER`, for example). Where `NOT_DER` or `PATH_BUDGET_EXCEEDED` takes the place of a path that fired it, it stays, as every rule already fired does (onecrl.md §4): else a hit hidden above that path would turn a reject into an accept under a policy that allows `NOT_DER` (`DistrustUncheckedTest`).
 
 Only the root is tested, as Firefox, Chrome and the JDK do. A dated root that is an intermediate on the path, cross-signed by a root with
 no date, is no hit. An unreadable certificate between the leaf and the root takes nothing from the answer. A leaf that is itself
@@ -989,8 +989,8 @@ another path (`DistrustEvidenceTest`, over the JDK). Two rules prevent it, and e
 - With no aggregated path in date, the paths are found once more with those certificates in, as onecrl.md §4 says, for the dates as for
   L1 and L2 and also when neither is loaded. One in date past its root's date is a hit; one in date that carries nothing new lets
   the decision stand. A spent budget there is `PATH_BUDGET_EXCEEDED`.
-- When the platform named a path that step 4 set aside because it is not strict DER, and no confirmed path was held in full
-  and is clean or past its date, the root of the platform's path is held against the dates. A confirmed path with a hit of L1, L2 or a condition
+- When the platform named a path that step 4 set aside because it is not strict DER, the root of the platform's path is held against the dates, unless a
+  confirmed path held in full answers for the chain: a clean one, or `Verdict.path` when it is past its date. One that the platform refused answers for nothing, also when `DISTRUST` fires for it. A confirmed path with a hit of L1, L2 or a condition
   vouches for nothing, also when that rule is allowed or exempt: to Firefox and webpki such a path is a failed one like any other.
 
 So dates that touch no path found change no other rule, nor `Verdict.path`: they add `DISTRUST_UNCHECKED` at most. A throw while the
@@ -998,8 +998,8 @@ re-walk runs for the dates alone is an `ENGINE_ERROR` like any other. What two q
 are both refused, a path past its date that the platform would verify is not asked about, and `DISTRUST_UNCHECKED` alone fires (§10
 residual 22).
 
-These are upper bounds. A chain whose path the platform named, with a root that is known and not past its date, costs no question for the dates. One whose first path it did not name costs at most one, and
-a refusal at most a re-walk and one more. A path past its date costs at most two.
+These are upper bounds. A chain whose path the platform named, clean and with a root that is known, costs no question for the dates. One whose first path it did not name costs at most one, and
+a refusal at most a re-walk and one more. A named path past its date, or with another hit, costs at most two.
 
 A preload certificate's missing root does not start the re-walk by itself; a leaf or root that cannot be read does. A condition and the dates each keep their own answer on a path.
 
@@ -2035,7 +2035,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | [M3] `CT_UNVERIFIED` | non-answer | allow | reject (exemptable) | n/a | n/a | n/a | L4: the SCTs seen do not meet the policy, and some could not be judged or those of the TLS extension were not observed, as revokt's trust managers never do (§5.7); this is why it allows in `DEFAULT`; `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
 | [M3] `CT_LIST_UNUSABLE` | non-answer | allow | reject (exemptable) | n/a: a list too old is not enforced | n/a (same) | n/a | L4: no log list, or one last verified 70 days ago or more (§5.7); fires only with a source of `CT_LOGS`; `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
 | [M4] `DISTRUST` | evidence | reject (exemptable by an explicit `exempt()`, never by `exemptAnchors`) | reject (same) | reject: the leaf's `notBefore` against the date compiled in; a root the user added is exempt | reject: its own dates, against verified SCTs; same exemption | n/a | L5: the reported path ends at a root past its date (§4.2); fires only with a `DISTRUST` generation; `REJECT` from 0.4 (onecrl.md §5) |
-| [M4] `DISTRUST_UNCHECKED` | unevaluable (goal 3) | allow | reject (exemptable; `exemptAnchors` skips it) | n/a: it builds the path it accepts | n/a (same) | n/a | a `DISTRUST` generation, and a reported path that was not held against it in full (§4.2) |
+| [M4] `DISTRUST_UNCHECKED` | unevaluable (goal 3) | allow | reject (exemptable; `exemptAnchors` skips it) | n/a: it builds the path it accepts | n/a (same) | n/a | a `DISTRUST` generation, and a reported path, or one that `NOT_DER` or `PATH_BUDGET_EXCEEDED` replaced, that was not held against it in full (§4.2) |
 
 - **Data rules are per dataset.** `NO_DATA` fires for a dataset in `requiredDatasets` with no
   generation and `DataState.pending == false` (the start task has installed a generation or ended; `pending` is false at the end of the start task whether or not a fetching source is configured, with `generationEpoch++` when it clears without a generation, so a seed-only configuration can never sit in `pending`); presets' `requiredDatasets` is `{CRLITE}`. `STALE` fires for a dataset present in the staleness map

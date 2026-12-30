@@ -51,8 +51,9 @@ internal class FoundPath(
  * [distrusted] are the certificates the policy's condition distrusts, ordered as [hits], and [conditionTested] is
  * whether the path reported was tested in full with it (spec §4.1 "On a path"): false without a condition, and until
  * such a test is done. [distrustTested] is the same for the distrust dates (§4.2), whose hits are [hits] of `DISTRUST`
- * after the others; where the test was not done [rules] has `DISTRUST_UNCHECKED`. [distrustCleared] is whether a clean path
- * was confirmed and held against the dates in full. [rootKnown] is false when
+ * after the others; where the test was not done [rules] has `DISTRUST_UNCHECKED`. [distrustAnswered] is whether a confirmed
+ * path held against the dates in full answers for the chain: a clean one, or the reported one when it is past its date.
+ * `DISTRUST` in [rules] does not say so, since a path the platform refused fires it too. [rootKnown] is false when
  * the platform can be asked about the path reported and has not accepted it, or its root was not placed for the dates.
  */
 internal data class PathLayerResult(
@@ -63,7 +64,7 @@ internal data class PathLayerResult(
     val distrusted: List<Finding.DistrustedCertificate> = emptyList(),
     val conditionTested: Boolean = false,
     val distrustTested: Boolean = false,
-    val distrustCleared: Boolean = false,
+    val distrustAnswered: Boolean = false,
     val rootKnown: Boolean = true,
 ) {
     companion object {
@@ -246,9 +247,10 @@ internal class PathTester(
         // §4.2 "Which path counts", 3: the rules of the path it replaces stay, beside those of its own hits.
         val reported = pastDateInstead() ?: chosen
         val fired = if (clean != null) emptySet() else listRules(chosen, inDate.isEmpty())
-        val distrustCleared = inDate.any { paths[it].clean && held(it) }
-        val distrustTested = distrustCleared || (reported in aggregated && held(reported))
         val shown = paths[reported]
+        val cleared = inDate.any { paths[it].clean && held(it) }
+        val reportedHeld = reported in aggregated && held(reported)
+        val distrustTested = cleared || reportedHeld
         return PathLayerResult(
             hits = pathHits(found) { it in shown.made } + pastDate(paths, shown.dates.passed),
             reported = reported,
@@ -259,7 +261,7 @@ internal class PathTester(
             distrusted = distrusted(paths, shown.condition),
             conditionTested = listOf(chosen, reported).all { it in aggregated && conditionTested(it) },
             distrustTested = distrustTested,
-            distrustCleared = distrustCleared,
+            distrustAnswered = cleared || (reportedHeld && shown.dates.passed != null),
             rootKnown = isConfirmed(reported) && !shown.dates.unread,
         )
     }
@@ -758,8 +760,7 @@ private fun besideSetAside(
     rules: PathRules,
 ): Layered? {
     val before = layered.result
-    if (rules.dates == null || setAside == null) return null
-    if (before.distrustCleared || Rule.DISTRUST in before.rules) return null
+    if (rules.dates == null || setAside == null || before.distrustAnswered) return null
     val tester = PathTester(PathRules(emptyMap(), dates = rules.dates))
     tester.add(FoundPath(setAside.certs, TerminalKind.ANCHOR, placed = setAside.placed))
     if (!tester.datedInDate(0)) return null
@@ -776,7 +777,10 @@ private fun together(
         .distinctBy { Triple(it.rule, it.certSha256.toByteString(), it.recordId) }
         .sortedBy { it.rule == Rule.DISTRUST }
 
-/** [layered] with [status] in place of its path: its hits and fired rules stay, and no path is reported. */
+/**
+ * [layered] with [status] in place of its path: its hits and fired rules stay, `DISTRUST_UNCHECKED` among them (spec §4.2
+ * "On a path"), and no path is reported.
+ */
 private fun pathless(
     layered: Layered,
     status: PathStatus,

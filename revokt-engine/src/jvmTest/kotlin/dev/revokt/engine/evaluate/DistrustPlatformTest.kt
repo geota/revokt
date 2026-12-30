@@ -243,7 +243,7 @@ class DistrustPlatformTest : NoPathFixtures() {
                 assertEquals(setOf(Rule.DISTRUST), e.rules(rejected = false))
                 assertEquals(listOf(b.bytesHash to true), e.pastDate())
             } else {
-                assertEquals(setOf(Rule.DISTRUST, Rule.NOT_DER), e.rules(rejected = true))
+                assertEquals(setOf(Rule.DISTRUST, Rule.NOT_DER, unchecked), e.rules(rejected = true))
                 assertEquals(setOf(a.bytesHash to false, b.bytesHash to false), e.pastDate().toSet())
             }
         }

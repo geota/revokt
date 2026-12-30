@@ -73,7 +73,7 @@ class DistrustEvidenceTest : EvidenceFixtures() {
                 assertTrue(accepts(platform, chain))
                 val v = assertIs<Verdict.Rejected>(revokt.evaluate(chain, null, platform))
                 assertEquals(PathStatus.NOT_DER, v.path.status)
-                assertEquals(setOf(Rule.NOT_DER), v.rules)
+                assertEquals(setOf(Rule.NOT_DER, Rule.DISTRUST_UNCHECKED), v.rules)
                 val case = Case("not strict DER", chain, PathStatus.NOT_DER)
                 assertRefused(listOf(revokt.sslContext(platform)), case, platform)
             }

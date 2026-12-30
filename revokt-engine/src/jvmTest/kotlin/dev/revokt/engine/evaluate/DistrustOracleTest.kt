@@ -200,9 +200,9 @@ class DistrustOracleTest : NoPathFixtures() {
             (own && Rule.DISTRUST in ways[0].adds(emptySet(), dates)) ||
                 (!oracle.inDate && hides(ways.filter { it.placed }.map { it.inDate to it.adds(base.rules, dates) }))
         if (!hidden) return base
-        // With no path reported a condition was tested on none (§4.1), and the dates have nothing left open (§4.2).
+        // With no path reported a condition was tested on none (§4.1). Every rule already fired stays.
         val gone = setOfNotNull(Rule.NOT_DER, Rule.POLICY_UNCHECKED.takeIf { asked != null })
-        return Outcome(NO_PATH, base.rules - Rule.DISTRUST_UNCHECKED + gone, base.asked)
+        return Outcome(NO_PATH, base.rules + gone, base.asked)
     }
 
     /** The rules a path adds to those [fired]. */

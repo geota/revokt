@@ -3147,4 +3147,9 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-29 (agent, #646; for the maintainer to confirm): **beside a platform path set aside as not strict DER, only a clean confirmed path spares its dated root (B294).** The spec said so and the code let a confirmed path with a L1, L2 or
   condition hit do it as well. The text is the strict side. In webpki a path with a revoked or distrusted certificate is a failed candidate like any other (`verify_cert.rs`, `build_chain_inner`: every such error goes on to the next
   one), and in mozilla::pkix too (`pkixbuild.cpp`: `CheckRevocation` and `IsChainValid`, which holds the distrust-after dates, both only record an error), so there a listed path never vouches for another. Neither uses a
-  certificate that is not strict DER. upki has no such dates. Both readings reject under the presets; they differ only where the hit's rule is allowed or exempt.
+  certificate that is not strict DER. upki has no such dates. Where every matcher answered, both readings reject under the presets, and differ only where the hit's rule is allowed or
+  exempt. Where L1 or L2 could not be asked about the confirmed path in full, `DEFAULT`, which allows `ENGINE_ERROR`, now rejects such a chain for `NOT_DER`. A path past its date vouches only when it is confirmed, held in full and
+  `Verdict.path`: `DISTRUST` also fires for one the platform refused, and that kept the platform's own root from being looked at.
+- 2026-12-29 (agent, #646; for the maintainer to confirm): **`DISTRUST_UNCHECKED` stays when `NOT_DER` or `PATH_BUDGET_EXCEEDED` takes the place of a path that fired it (B295).** §4.2 said that it does not fire with no path, while the
+  code kept it, as onecrl.md §4 says of every rule already fired. The text changes. Dropping it was tried: under `STRICT` with `NOT_DER` allowed, a chain that ends at a preload certificate is rejected as unchecked, and a listed certificate
+  that is not strict DER above it then made the chain accepted (`DistrustUncheckedTest`). A chain with no path from the start still does not fire it.
