@@ -21,3 +21,6 @@ __pycache__/
 
 # Jazzer writes its generated corpus next to the module when fuzzing locally (JAZZER_FUZZ=1).
 .cifuzz-corpus/
+
+# lychee link-check cache (lychee.toml; docs/dev/local.md).
+.lycheecache
