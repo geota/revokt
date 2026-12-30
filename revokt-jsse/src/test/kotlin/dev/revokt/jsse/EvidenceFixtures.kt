@@ -19,6 +19,7 @@ import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.onecrl.OneCrlRecords
 import dev.revokt.testing.FakeRevokt
+import org.conscrypt.Conscrypt
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -48,6 +49,8 @@ import java.util.Base64
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import javax.net.ServerSocketFactory
+import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
 import javax.net.ssl.SSLServerSocket
@@ -232,8 +235,54 @@ open class EvidenceFixtures {
         block: (Int) -> Unit,
     ) {
         val context = SSLContext.getInstance("TLS").apply { init(arrayOf(Presenting(chain, keys)), null, null) }
+        serving(context.serverSocketFactory, block)
+    }
+
+    /**
+     * A Conscrypt server of [chain], for what the JDK's cannot send: [setter] is that of Conscrypt's own settings, which
+     * no app can reach, and takes [value].
+     */
+    internal fun servingWithConscrypt(
+        chain: List<X509Certificate>,
+        setter: String,
+        value: ByteArray?,
+        block: (Int) -> Unit,
+    ) {
+        val store = KeyStore.getInstance("PKCS12").apply { load(null) }
+        store.setKeyEntry("leaf", leafKeys.private, CharArray(0), chain.toTypedArray())
+        val keys =
+            KeyManagerFactory
+                .getInstance(
+                    KeyManagerFactory.getDefaultAlgorithm(),
+                ).apply { init(store, CharArray(0)) }
+        val context =
+            SSLContext
+                .getInstance(
+                    "TLS",
+                    Conscrypt.newProvider(),
+                ).apply { init(keys.keyManagers, null, null) }
+        val factory = context.serverSocketFactory
+        if (value != null) {
+            val settings =
+                factory.javaClass
+                    .getDeclaredField(
+                        "sslParameters",
+                    ).apply { isAccessible = true }
+                    .get(factory)
+            settings.javaClass
+                .getDeclaredMethod(setter, ByteArray::class.java)
+                .apply { isAccessible = true }
+                .invoke(settings, value)
+        }
+        serving(factory, block)
+    }
+
+    private fun serving(
+        factory: ServerSocketFactory,
+        block: (Int) -> Unit,
+    ) {
         val loopback = InetAddress.getByName("127.0.0.1")
-        (context.serverSocketFactory.createServerSocket(0, 50, loopback) as SSLServerSocket).use { server ->
+        (factory.createServerSocket(0, 50, loopback) as SSLServerSocket).use { server ->
             val accepting =
                 thread(isDaemon = true) {
                     while (!server.isClosed) {
