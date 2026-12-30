@@ -338,7 +338,10 @@ class TestOutputsTest {
         for (verdict in listOf(TestOutputs.accepted(path).build(), TestOutputs.rejected(Rule.REVOKED, path).build())) {
             for (enforcement in Enforcement.entries) {
                 val event = TestOutputs.revoktEvent(1, 2, ByteArray(32), verdict, enforcement).build()
-                assertEquals(verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE, event.rejectedUnderEnforce)
+                assertEquals(
+                    verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE,
+                    event.rejectedUnderEnforce,
+                )
             }
         }
     }
@@ -503,6 +506,22 @@ class TestOutputsTest {
     }
 
     // ---- copies ----
+
+    /** `Finding` is not sealed (spec §4), so no `when` fails to compile when a subtype has no factory: this fails. */
+    @Test
+    fun `every finding has a factory`() {
+        val made =
+            TestOutputs::class.java.declaredMethods.flatMapTo(HashSet()) { factory ->
+                val built =
+                    factory.returnType.declaredMethods
+                        .filter { it.name == "build" }
+                        .map { it.returnType }
+                built + factory.returnType
+            }
+        val findings = Finding::class.java.declaredClasses.filter { Finding::class.java.isAssignableFrom(it) }
+        assertEquals(12, findings.size)
+        assertEquals(emptyList(), findings.filterNot { it in made })
+    }
 
     @Test
     @OptIn(RevoktInternalApi::class)
@@ -831,6 +850,10 @@ class TestOutputsTest {
 
                 is Finding.PathHit -> {
                     TestOutputs.pathHit(f.rule, f.dataset, f.certSha256, f.onReportedPath, f.recordId)
+                }
+
+                else -> {
+                    error("no factory for ${f.javaClass.name}")
                 }
             }
 

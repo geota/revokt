@@ -5,7 +5,6 @@
 
 package dev.revokt.android
 
-import dev.revokt.DiagnosticCode
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktStorage
 import dev.revokt.SeedSource
@@ -62,7 +61,7 @@ class KtorCioRefusalTest {
                     thrown = assertThrows(IllegalStateException::class.java) { revokt(revokt) }
                 },
             )
-        assertTrue("${thrown.message}", "${DiagnosticCode.CIO_ON_ANDROID}" in thrown.message.orEmpty())
+        assertTrue("${thrown.message}", "CIO_ON_ANDROID" in thrown.message.orEmpty())
         assertNull((client.engine.config as CIOEngineConfig).https.trustManager)
         assertEquals(before, revokt.status().trustManagerCount)
     }
@@ -71,7 +70,7 @@ class KtorCioRefusalTest {
     fun `build() with the fetcher over a CIO client throws naming CIO_ON_ANDROID`() {
         val fetcher = KtorHttpFetcher(track(HttpClient(CIO)))
         val e = assertThrows(IllegalArgumentException::class.java) { builder().http(fetcher).build() }
-        assertTrue("${e.message}", e.message.orEmpty().startsWith("${DiagnosticCode.CIO_ON_ANDROID}:"))
+        assertTrue("${e.message}", e.message.orEmpty().startsWith("CIO_ON_ANDROID:"))
     }
 
     @Test

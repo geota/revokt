@@ -130,18 +130,18 @@ class AndroidPlatformTrustTest {
     fun `a JvmPlatformTrust on an Android runtime is R PLATFORM_TRUST_MISMATCH`() {
         val builder = builder().platformTrust(JvmPlatformTrust())
         val e = assertThrows(IllegalArgumentException::class.java) { builder.build() }
-        assertTrue(e.message, e.message!!.startsWith("${DiagnosticCode.PLATFORM_TRUST_MISMATCH}:"))
+        assertTrue(e.message, e.message!!.startsWith("PLATFORM_TRUST_MISMATCH:"))
     }
 
     @Test
     fun `AndroidPlatformTrust with no storage is R STORAGE_UNSET, and an explicit inMemory() builds`() {
         val e = assertThrows(IllegalArgumentException::class.java) { builder(storage = null).build() }
-        assertTrue(e.message, e.message!!.startsWith("${DiagnosticCode.STORAGE_UNSET}:"))
+        assertTrue(e.message, e.message!!.startsWith("STORAGE_UNSET:"))
         val explicit =
             assertThrows(IllegalArgumentException::class.java) {
                 builder(storage = null).platformTrust(AndroidPlatformTrust()).build()
             }
-        assertTrue(explicit.message, explicit.message!!.startsWith("${DiagnosticCode.STORAGE_UNSET}:"))
+        assertTrue(explicit.message, explicit.message!!.startsWith("STORAGE_UNSET:"))
         builder(storage = RevoktStorage.inMemory()).open()
     }
 

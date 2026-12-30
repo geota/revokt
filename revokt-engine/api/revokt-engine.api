@@ -115,8 +115,6 @@ public final class dev/revokt/Dataset : java/lang/Enum {
 
 public final class dev/revokt/DiagnosticCode : java/lang/Enum {
 	public static final field BUDGET_ALLOWS Ldev/revokt/DiagnosticCode;
-	public static final field CHANNEL_UNSET Ldev/revokt/DiagnosticCode;
-	public static final field CIO_ON_ANDROID Ldev/revokt/DiagnosticCode;
 	public static final field CONDITION_ON_PLAIN_DELEGATE Ldev/revokt/DiagnosticCode;
 	public static final field CT_REJECTS_WITHOUT_LIST Ldev/revokt/DiagnosticCode;
 	public static final field EVIDENCE_LOWERED_BELOW_PRESET Ldev/revokt/DiagnosticCode;
@@ -130,12 +128,10 @@ public final class dev/revokt/DiagnosticCode : java/lang/Enum {
 	public static final field NO_FETCHING_SOURCE Ldev/revokt/DiagnosticCode;
 	public static final field NO_REQUIRED_DATASETS Ldev/revokt/DiagnosticCode;
 	public static final field NO_REVOCATION_SOURCE Ldev/revokt/DiagnosticCode;
-	public static final field PLATFORM_TRUST_MISMATCH Ldev/revokt/DiagnosticCode;
 	public static final field RULE_FLIPPED_THIS_MINOR Ldev/revokt/DiagnosticCode;
 	public static final field SEED_PAST_REJECT_THRESHOLD Ldev/revokt/DiagnosticCode;
 	public static final field STALENESS_CLEARED_FOR_REQUIRED_DATASET Ldev/revokt/DiagnosticCode;
 	public static final field STALE_REJECTS_WITHOUT_THRESHOLD Ldev/revokt/DiagnosticCode;
-	public static final field STORAGE_UNSET Ldev/revokt/DiagnosticCode;
 	public static final field STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION Ldev/revokt/DiagnosticCode;
 	public static final field UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP Ldev/revokt/DiagnosticCode;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;

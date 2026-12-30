@@ -8,7 +8,6 @@
 
 package dev.revokt.ktor
 
-import dev.revokt.DiagnosticCode
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktInternalApi
@@ -165,7 +164,7 @@ public class KtorHttpFetcher internal constructor(
             }
 
             base.engine.javaClass.name == CIO_ENGINE && isAndroid() -> {
-                "${DiagnosticCode.CIO_ON_ANDROID}: KtorHttpFetcher's client runs Ktor's CIO engine on Android, " +
+                "CIO_ON_ANDROID: KtorHttpFetcher's client runs Ktor's CIO engine on Android, " +
                     "whose 2-arg checkServerTrusted fails with any network security config domain-config; use the " +
                     "OkHttp or Android engine (spec §4, §5.4)"
             }
