@@ -158,8 +158,8 @@ internal class Evaluated(
     }
 
     /**
-     * The shadow verdict of a throw outside step 8's own catch: `ENGINE_ERROR`, `POLICY_UNCHECKED` when [policy] has a
-     * condition and `DISTRUST_UNCHECKED` when the dates are loaded and there is a path, at its outcomes, with the path,
+     * The shadow verdict of a throw outside step 8's own catch: `ENGINE_ERROR`, `DISTRUST_CONDITION_UNCHECKED` when [policy] has a
+     * condition and `DISTRUST_AFTER_UNCHECKED` when the dates are loaded and there is a path, at its outcomes, with the path,
      * the CRLite findings and one `EngineError(BOUNDARY)`; no data states, since computing them may be
      * what threw. For a shadow with a path of its own, the path is the first walk's, with nothing found on it.
      */
@@ -183,8 +183,8 @@ internal class Evaluated(
         val rules =
             setOfNotNull(
                 Rule.ENGINE_ERROR,
-                Rule.POLICY_UNCHECKED.takeIf { policy.distrustCondition != null },
-                Rule.DISTRUST_UNCHECKED.takeIf {
+                Rule.DISTRUST_CONDITION_UNCHECKED.takeIf { policy.distrustCondition != null },
+                Rule.DISTRUST_AFTER_UNCHECKED.takeIf {
                     a.input.snapshot.dates != null && decision.detail.terminalKind != null
                 },
             )
@@ -470,7 +470,7 @@ private fun PathDecision.pathFor(
     rule: Rule,
     layer: PathLayerResult,
 ): Finding.Path {
-    val dates = rule == Rule.DISTRUST || rule == Rule.DISTRUST_UNCHECKED
+    val dates = rule == Rule.DISTRUST_AFTER || rule == Rule.DISTRUST_AFTER_UNCHECKED
     val seen = inDate && (layer.rootKnown || !dates)
     return if (seen) path else path.newBuilder().anchorSha256(null).build()
 }
@@ -669,9 +669,9 @@ private class Accumulator(
             preloadKeys = preloadKeys,
             mtc = decision?.mtc == true,
             // Set until a full test clears it, so a missing path or a throw leaves it set.
-            policyUnchecked = hasCondition && !layer.conditionTested,
+            conditionUnchecked = hasCondition && !layer.conditionTested,
             // The same, but a missing path has a rule of its own.
-            distrustUnchecked = hasDates && !layer.distrustTested && decision?.detail?.terminalKind != null,
+            distrustAfterUnchecked = hasDates && !layer.distrustTested && decision?.detail?.terminalKind != null,
             ctRule = ct?.rule,
         )
 

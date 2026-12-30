@@ -401,7 +401,7 @@ public abstract class Finding private constructor() {
         // The constructor takes its Builder, so the accessor Kotlin emits for the nested Builder keeps one signature as
         // fields are added (the class is growable).
 
-        /** The path-level evidence rule the hit is for: `DENYLIST`, `ONECRL`, `CRLSET` or `DISTRUST`. */
+        /** The path-level evidence rule the hit is for: `DENYLIST`, `ONECRL`, `CRLSET` or `DISTRUST_AFTER`. */
         public val rule: Rule = requireNotNull(builder.rule) { "rule is not set" }
 
         /** The dataset whose generation hit. */
@@ -414,7 +414,7 @@ public abstract class Finding private constructor() {
 
         /**
          * The record that hit: the OneCRL record's `id`, the part of the CRLSet that matched (crlset.md), null for the
-         * denylist and for `DISTRUST`.
+         * denylist and for `DISTRUST_AFTER`.
          */
         public val recordId: String? = builder.recordId
 

@@ -161,7 +161,7 @@ class RevoktKtorJavaTest {
             }
         assertEquals(OK_TEXT, client("other.example").fetch(server.url("localhost", "/ok")))
         val thrown = assertFailsWith<IOException> { client("localhost").fetch(server.url("localhost", "/ok")) }
-        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
         assertEquals(1, server.hits("/ok"))
     }
 
@@ -172,7 +172,7 @@ class RevoktKtorJavaTest {
         val client = track(HttpClient(Java) { revokt(revokt, TestPki.recordingTrustManager()) })
         assertEquals(OK_TEXT, client.fetch(server.url("127.0.0.1", "/ok")))
         val thrown = assertFailsWith<IOException> { client.fetch(server.url("localhost", "/ok")) }
-        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
         assertEquals(2L, revokt.status().evaluations)
         assertEquals(1, server.hits("/ok"))
     }

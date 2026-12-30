@@ -75,7 +75,7 @@ class ConditionHostTest {
             assertEquals(emptyList(), distrusted(v))
             return null
         }
-        assertEquals(setOf(Rule.POLICY), v.rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION), v.rules)
         val hit = distrusted(v).single()
         assertEquals(
             distrusted(leaf, isIssuer = false, key = KeyAlgorithm.ED25519, restedOnUnknown = hit.restedOnUnknown),

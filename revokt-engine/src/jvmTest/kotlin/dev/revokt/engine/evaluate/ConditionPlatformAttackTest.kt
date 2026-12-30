@@ -46,7 +46,7 @@ import kotlin.test.assertTrue
  * its paths, only a path the platform verified for this host answers the condition, whatever route it came by.
  */
 @Timeout(120)
-class PolicyPlatformAttackTest : NoPathFixtures() {
+class ConditionPlatformAttackTest : NoPathFixtures() {
     private val cw = ConditionWorld()
     private val a = cw.root("A", cw.p256())
     private val b = cw.root("B")
@@ -95,7 +95,7 @@ class PolicyPlatformAttackTest : NoPathFixtures() {
     ) {
         val refused = run { refuse() }.evaluate(keepAnswers = true)
         for (v in listOf(refused.verdict, assertNotNull(refused.shadow(policy.form)))) {
-            assertEquals(setOf(Rule.POLICY_UNCHECKED), assertIs<Verdict.Rejected>(v, name).rules, name)
+            assertEquals(setOf(Rule.DISTRUST_CONDITION_UNCHECKED), assertIs<Verdict.Rejected>(v, name).rules, name)
         }
         assertEquals(1, asked, "$name: one question")
         assertEquals(emptySet(), assertIs<Verdict.Accepted>(run { it }.evaluate().verdict, name).rules, name)
@@ -135,19 +135,22 @@ class PolicyPlatformAttackTest : NoPathFixtures() {
                 // The platform's path goes on to a root.
                 it + b.der
             }.evaluate().verdict
-        assertEquals(setOf(Rule.POLICY_UNCHECKED), assertIs<Verdict.Rejected>(v).rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION_UNCHECKED), assertIs<Verdict.Rejected>(v).rules)
     }
 
     @Test
-    fun `an exempt anchor on a path the platform refuses lifts POLICY alone`() {
+    fun `an exempt anchor on a path the platform refuses lifts DISTRUST_CONDITION alone`() {
         val exempting =
             policy
                 .newBuilder()
-                .exempt(Rule.POLICY, Exemption.anchorIn(listOf(a.bytesHash.toByteArray())))
+                .exempt(Rule.DISTRUST_CONDITION, Exemption.anchorIn(listOf(a.bytesHash.toByteArray())))
                 .build()
         val v = run(listOf(end, i), policy = exempting, chain = { refuse() }) { refuse() }.evaluate().verdict
-        assertEquals(setOf(Rule.POLICY, Rule.POLICY_UNCHECKED), assertIs<Verdict.Rejected>(v).rules)
-        assertEquals(Rule.POLICY_UNCHECKED, v.rule)
+        assertEquals(
+            setOf(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED),
+            assertIs<Verdict.Rejected>(v).rules,
+        )
+        assertEquals(Rule.DISTRUST_CONDITION_UNCHECKED, v.rule)
         assertIs<Verdict.Accepted>(
             run(listOf(end, i), policy = exempting, chain = { refuse() }) { it }.evaluate().verdict,
         )
@@ -170,11 +173,11 @@ class PolicyPlatformAttackTest : NoPathFixtures() {
 
     @Test
     fun `a platform path that ends at no shipped root and no anchor of the snapshot is under an unknown root`() {
-        val rejected = setOf(Rule.POLICY)
+        val rejected = setOf(Rule.DISTRUST_CONDITION)
         val p = cw.ca("P", b, cw.p256())
         val leaf = cw.leaf(p)
         assertEquals(rejected, named(listOf(leaf, p, b), P256_ISSUERS, listOf(b)).rules)
-        val open = rejected + Rule.POLICY_UNCHECKED
+        val open = rejected + Rule.DISTRUST_CONDITION_UNCHECKED
         assertEquals(open, named(listOf(leaf, p), P256_ISSUERS, listOf(b)).rules, "without its root")
         assertEquals(rejected, named(listOf(leaf, p, b), P256_ISSUERS, listOf(a)).rules, "not in the snapshot")
         assertIs<Verdict.Accepted>(named(listOf(leaf, p, b), P256_ISSUERS, listOf(a, b), added = listOf(b)))
@@ -200,7 +203,11 @@ class PolicyPlatformAttackTest : NoPathFixtures() {
             for (anchors in listOf(listOf(b), listOf(a, b))) {
                 val v = named(path, condition, anchors)
                 // With A in the snapshot the walk finds the path that has it, and this platform accepts no other path.
-                assertEquals(setOf(Rule.POLICY_UNCHECKED), assertIs<Verdict.Rejected>(v).rules, "$condition")
+                assertEquals(
+                    setOf(Rule.DISTRUST_CONDITION_UNCHECKED),
+                    assertIs<Verdict.Rejected>(v).rules,
+                    "$condition",
+                )
             }
         }
         for (condition in listOf(P256_LEAF, P256_LEAF_SYSTEM)) {
@@ -241,7 +248,7 @@ class PolicyPlatformAttackTest : NoPathFixtures() {
         }
         assertEquals(emptySet(), assertIs<Verdict.Accepted>(verdict(a, b)).rules, "an anchor of the snapshot")
         val open = verdict(b)
-        assertEquals(setOf(Rule.POLICY), assertIs<Verdict.Rejected>(open).rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION), assertIs<Verdict.Rejected>(open).rules)
         assertEquals(listOf(true), distrusted(open).map { it.restedOnUnknown })
     }
 
@@ -253,7 +260,7 @@ class PolicyPlatformAttackTest : NoPathFixtures() {
         assertEquals(emptySet(), assertIs<Verdict.Accepted>(v.verdict).rules)
         assertEquals(listOf(end, iB, b).map { it.bytesHash }, v.detail().reportedPathSha256s)
         val refused = run(listOf(end, iB), chain = shown) { refuse() }.evaluate().verdict
-        assertEquals(setOf(Rule.POLICY_UNCHECKED), assertIs<Verdict.Rejected>(refused).rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION_UNCHECKED), assertIs<Verdict.Rejected>(refused).rules)
         // Without a condition nothing is asked.
         val plain = run(listOf(end, iB), policy = RevoktPolicy.DEFAULT, chain = shown) { refuse() }.evaluate().verdict
         assertIs<Verdict.Accepted>(plain)

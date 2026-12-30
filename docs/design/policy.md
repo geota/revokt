@@ -222,16 +222,16 @@ formats it can read.
 
 | `Rule` | Class | Layer | Exemptable | Both presets | `BasicReason` | Fires when a condition is configured and |
 |---|---|---|---|---|---|---|
-| `POLICY` | `EVIDENCE` | none | yes, by an explicit `exempt()` | reject | `UNSPECIFIED` | a certificate on the reported path is distrusted |
-| `POLICY_UNCHECKED` | `UNEVALUABLE` | none | no | reject | `UNDETERMINED_REVOCATION_STATUS` | there is no reported path that was tested in full |
+| `DISTRUST_CONDITION` | `EVIDENCE` | none | yes, by an explicit `exempt()` | reject | `UNSPECIFIED` | a certificate on the reported path is distrusted |
+| `DISTRUST_CONDITION_UNCHECKED` | `UNEVALUABLE` | none | no | reject | `UNDETERMINED_REVOCATION_STATUS` | there is no reported path that was tested in full |
 
 - With nothing configured neither fires.
-- **`POLICY_UNCHECKED` starts true and is cleared only by a full test.** A missing path, an unreadable certificate, a clock or
+- **`DISTRUST_CONDITION_UNCHECKED` starts true and is cleared only by a full test.** A missing path, an unreadable certificate, a clock or
   walker failure all leave it set, with the exception below. For revocation, `DEFAULT` allows what it cannot
   evaluate, which is right when a missing answer usually means an honest server. Here a forger chooses the chain's shape.
 - It is an exception to goal 3, which the consumer opts into. An app that prefers to connect sets its outcome to allow.
 - It is not exemptable at first, because `exemptAnchors` would cover it silently. `false` to `true` stays possible later.
-- An operator whose private CA is hit exempts `POLICY` by anchor or host. **The exemption covers the whole condition**, on that
+- An operator whose private CA is hit exempts `DISTRUST_CONDITION` by anchor or host. **The exemption covers the whole condition**, on that
   anchor or host. A condition with `root.isSystem` leaves out only roots known to be `ADDED`; where the platform does not
   say, a private CA needs the exemption.
 
@@ -245,7 +245,7 @@ the test is incomplete.
 | Either example of §2 | incomplete: the missing root may be P-256 |
 | `!cert.isIssuer && cert.key == "EC_P256"` | full: no issuer can match |
 
-A hit on a certificate revokt can read stands beside an incomplete test, and both rules fire (evaluation.md §2). A `POLICY` that
+A hit on a certificate revokt can read stands beside an incomplete test, and both rules fire (evaluation.md §2). A `DISTRUST_CONDITION` that
 fired also stands when the search among certificates that are not strict DER takes the reported path away (evaluation.md §3).
 
 **Another path can clear a hit.** A P-256 issuer cross-signed by a system root and an added one passes `p256-issuers` through the
@@ -258,7 +258,7 @@ Otherwise another root can give another answer.
 
 **When it does not apply.** Before `start()` and after `close()` only the platform's checks run, as for every rule.
 
-**Android's plain delegate** cannot always name the path (`NO_ISSUER(PLATFORM_ONLY)`). Those chains are `POLICY_UNCHECKED`.
+**Android's plain delegate** cannot always name the path (`NO_ISSUER(PLATFORM_ONLY)`). Those chains are `DISTRUST_CONDITION_UNCHECKED`.
 `validate()` warns when a condition meets that binding.
 
 ## 5. Turning it on
@@ -299,7 +299,7 @@ Otherwise another root can give another answer.
 1. **Check** the signature, the purpose, and that it is for this app. Refuse a revision that is lower, or equal with other
    content. To undo a change, sign a newer one.
 2. **Build** the policy from `revokt.policy.newBuilder()`, on one thread. `distrustWhen` **replaces** the condition in force, so
-   the new one must cover it, as `p256-anywhere` covers `p256-issuers`. Exemptions for `POLICY` still apply: review them.
+   the new one must cover it, as `p256-anywhere` covers `p256-issuers`. Exemptions for `DISTRUST_CONDITION` still apply: review them.
 3. **Store** the signed instruction in one atomic write, beside the last one that worked, before it takes effect. revokt stores
    neither. Every start applies the newest before any traffic, so a crash here cannot bring the old condition back.
 4. **Set** `revokt.policy`. If `parse`, `build` or the setter throws, the old policy stays; report it. When the app starts and
@@ -308,7 +308,7 @@ Otherwise another root can give another answer.
    on. A client over `revokt.sslContext()` resumes no TLS session made before the change (§8 "Resumed sessions"), so the
    `Revokt` instance stays. A context the app built around `revokt.trustManager` can resume one, for up to a day by the JDK's default: replace it.
 6. **Verify**: `STARTED`, `ENFORCE`, both rules' outcomes `REJECT`, the exemptions, and a fresh connection to a
-   test host with a P-256 key, which must fail with `POLICY`.
+   test host with a P-256 key, which must fail with `DISTRUST_CONDITION`.
 
 revokt provides no channel and publishes no emergency feed.
 
@@ -358,10 +358,10 @@ still holds the answers. One general table replaces the one of §3 before anythi
 
     | Chain | `p256-issuers` | `p256-any-issuer` | `p256-anywhere` |
     |---|---|---|---|
-    | P-256 intermediate, system root | `POLICY` | `POLICY` | `POLICY` |
-    | P-256 system root | `POLICY` | `POLICY` | `POLICY` |
-    | P-256 intermediate, added root | passes | `POLICY` | `POLICY` |
-    | P-256 leaf, RSA issuers | passes | passes | `POLICY` |
+    | P-256 intermediate, system root | `DISTRUST_CONDITION` | `DISTRUST_CONDITION` | `DISTRUST_CONDITION` |
+    | P-256 system root | `DISTRUST_CONDITION` | `DISTRUST_CONDITION` | `DISTRUST_CONDITION` |
+    | P-256 intermediate, added root | passes | `DISTRUST_CONDITION` | `DISTRUST_CONDITION` |
+    | P-256 leaf, RSA issuers | passes | passes | `DISTRUST_CONDITION` |
     | no P-256 | passes | passes | passes |
 
   - The guide is a declared input of the test task. `ci.yml` skips Gradle for a PR that changes only documentation, so its
@@ -370,11 +370,11 @@ still holds the answers. One general table replaces the one of §3 before anythi
   app.
 - `ConditionGoldenTest`: the JSON of every release still loads and gives the same answer for a fixed set of SPKIs, among them
   a curve and an ML-DSA parameter set that a test-only newer `facts` version names.
-- `PolicyPathTest`: P-256 as leaf, intermediate and root; cross-signed with a clean RSA path; two paths that share
+- `ConditionPathTest`: P-256 as leaf, intermediate and root; cross-signed with a clean RSA path; two paths that share
   an intermediate, one to a `SYSTEM` and one to an `ADDED` root; an anchor leaf; a leaf hit that depends on the root.
 - `AlternativePathTest`, on each Android image: a `<domain-config>` that allows only one of two cross-signed roots; one that
   allows both; a host in the CT gap; a plain delegate.
-- `PolicyUncheckedTest`: every path status; a preload terminal, an unreadable certificate and an unreadable key, each with both
+- `ConditionUncheckedTest`: every path status; a preload terminal, an unreadable certificate and an unreadable key, each with both
   rows of §4's table; an expired issuer; a path taken away after a hit; a throwing clock; no L1/L2 data. Each rejects in `DEFAULT`
   with a condition where §4 says so, and is unchanged without.
 - The properties of [evaluation.md §7](evaluation.md#7-what-can-and-cannot-be-promised).
@@ -400,7 +400,7 @@ fails.
    comes is [condition-facts.md §8](condition-facts.md#8-open-points) point 8.
 3. **What the guide recommends.** `p256-issuers` for the March change and `p256-anywhere` for a real break (recommended).
 4. **A chain revokt cannot check while a condition is on.** Reject (recommended, §4), or allow and leave a way around it.
-5. **The rules' names.** `POLICY` and `POLICY_UNCHECKED` (recommended): later facts are not about keys, and a rule's name is fixed
+5. **The rules' names.** `DISTRUST_CONDITION` and `DISTRUST_CONDITION_UNCHECKED` (recommended): later facts are not about keys, and a rule's name is fixed
    from 1.0. Or keep `DISTRUSTED_KEY` and `KEY_UNCHECKED`.
 6. **If Android's question about another path cannot be built** (evaluation.md §9 item 5). The hit stands (recommended). It then
    rejects an honest chain whose platform path has a hit though the platform would accept a clean one. That needs an issuer

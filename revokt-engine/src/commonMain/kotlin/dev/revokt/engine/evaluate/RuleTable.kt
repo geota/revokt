@@ -23,7 +23,7 @@ import okio.ByteString
  *   the snapshot held a CRLite generation (an engine's `NO_DATA` is then its error, §4);
  * - [dataStates], whose `rules` the data-rule rows have already filled;
  * - [boundaryError] and [exemptionError], whether the catch boundary caught a throw and whether an exemption threw;
- * - [pathRules], the path-level evidence rules (L1/L2, `POLICY`) with a hit on a presented certificate, or on an
+ * - [pathRules], the path-level evidence rules (L1/L2, `DISTRUST_CONDITION`) with a hit on a presented certificate, or on an
  *   anchor that issued one, when no path was found
  *   (onecrl.md §4 "With no path"), or on `Verdict.path` once the path aggregation found no
  *   clean path (onecrl.md §4 "Aggregation"); empty when a path is clean or no L1/L2 dataset has a generation. After
@@ -32,8 +32,8 @@ import okio.ByteString
  * - [crliteKeys], the key each of [crliteResults] answered for, and [preloadKeys], the preload keys of the set the
  *   decision's index holds, null when it holds none: the `NOT_ENROLLED` split (spec §7.4);
  * - [mtc], whether the reported path is an MTC path (spec §5.1 step 3), for which CRLite is not asked;
- * - [policyUnchecked], whether the policy has a condition and no reported path was tested in full with it (spec §4.1);
- * - [distrustUnchecked], whether the distrust dates are loaded and the reported path was not held against them in full
+ * - [conditionUnchecked], whether the policy has a condition and no reported path was tested in full with it (spec §4.1);
+ * - [distrustAfterUnchecked], whether the distrust dates are loaded and the reported path was not held against them in full
  *   (§4.2); false with no reported path;
  * - [ctRule], the rule the CT layer's answer fires (§5.7), null when it fires none or the layer had nothing to say.
  */
@@ -48,8 +48,8 @@ internal data class RuleFacts(
     val crliteKeys: List<ByteString?> = emptyList(),
     val preloadKeys: Set<ByteString>? = null,
     val mtc: Boolean = false,
-    val policyUnchecked: Boolean = false,
-    val distrustUnchecked: Boolean = false,
+    val conditionUnchecked: Boolean = false,
+    val distrustAfterUnchecked: Boolean = false,
     val ctRule: Rule? = null,
 ) {
     /** The rule the path status fires (spec §4 "Status-to-rule mappings"), or null. */
@@ -122,9 +122,9 @@ internal val RULE_TABLE: List<RuleRow> =
         RuleRow(Rule.DENYLIST) { Rule.DENYLIST in it.pathRules },
         RuleRow(Rule.ONECRL) { Rule.ONECRL in it.pathRules },
         RuleRow(Rule.CRLSET) { Rule.CRLSET in it.pathRules },
-        RuleRow(Rule.POLICY) { Rule.POLICY in it.pathRules },
-        RuleRow(Rule.DISTRUST) { Rule.DISTRUST in it.pathRules },
-        RuleRow(Rule.CT) { it.ctRule == Rule.CT },
+        RuleRow(Rule.DISTRUST_CONDITION) { Rule.DISTRUST_CONDITION in it.pathRules },
+        RuleRow(Rule.DISTRUST_AFTER) { Rule.DISTRUST_AFTER in it.pathRules },
+        RuleRow(Rule.CT_NOT_MET) { it.ctRule == Rule.CT_NOT_MET },
         RuleRow(Rule.PATH_BUDGET_EXCEEDED) {
             it.pathRule == Rule.PATH_BUDGET_EXCEEDED || Rule.PATH_BUDGET_EXCEEDED in it.pathRules
         },
@@ -133,8 +133,11 @@ internal val RULE_TABLE: List<RuleRow> =
         RuleRow(Rule.PARSE_FAILED) { it.pathRule == Rule.PARSE_FAILED || Rule.PARSE_FAILED in it.pathRules },
         RuleRow(Rule.NO_ISSUER) { it.pathRule == Rule.NO_ISSUER },
         RuleRow(Rule.NOT_DER) { it.pathRule == Rule.NOT_DER },
-        RuleRow(Rule.POLICY_UNCHECKED) { it.policyUnchecked },
-        RuleRow(Rule.DISTRUST_UNCHECKED) { it.distrustUnchecked || Rule.DISTRUST_UNCHECKED in it.pathRules },
+        RuleRow(Rule.DISTRUST_CONDITION_UNCHECKED) { it.conditionUnchecked },
+        RuleRow(Rule.DISTRUST_AFTER_UNCHECKED) {
+            it.distrustAfterUnchecked ||
+                Rule.DISTRUST_AFTER_UNCHECKED in it.pathRules
+        },
         RuleRow(Rule.NOT_ENROLLED) { Rule.NOT_ENROLLED in it.crliteRules },
         RuleRow(Rule.NO_SCTS) { Rule.NO_SCTS in it.crliteRules },
         RuleRow(Rule.NOT_COVERED) { Rule.NOT_COVERED in it.crliteRules },

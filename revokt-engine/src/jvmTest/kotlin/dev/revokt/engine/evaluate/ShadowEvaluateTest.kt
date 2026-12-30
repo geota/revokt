@@ -287,7 +287,7 @@ class ShadowEvaluateTest {
     }
 
     @Test
-    fun `a throw outside step 8's catch leaves a shadow with a condition POLICY_UNCHECKED too`() {
+    fun `a throw outside step 8's catch leaves a shadow with a condition DISTRUST_CONDITION_UNCHECKED too`() {
         val enforced = RevoktPolicy.DEFAULT.form
         val answers = StubEngine.always(CrliteQueryResult.REVOKED)
         val evaluated =
@@ -301,8 +301,12 @@ class ShadowEvaluateTest {
                 keepAnswers = true,
             )
         val shadow = evaluated.shadow(RevoktPolicy.DEFAULT.distrusting(Conditions.P256_ISSUERS).form)
-        assertEquals(Rule.POLICY_UNCHECKED, assertIs<Verdict.Rejected>(shadow).rule, "DEFAULT allows ENGINE_ERROR")
-        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.POLICY_UNCHECKED), shadow.rules)
+        assertEquals(
+            Rule.DISTRUST_CONDITION_UNCHECKED,
+            assertIs<Verdict.Rejected>(shadow).rule,
+            "DEFAULT allows ENGINE_ERROR",
+        )
+        assertEquals(setOf(Rule.ENGINE_ERROR, Rule.DISTRUST_CONDITION_UNCHECKED), shadow.rules)
         assertEquals(evaluated.verdict.path, shadow.path)
         assertNull(shadow.crlite, "the enforced answers are for the enforced path")
     }

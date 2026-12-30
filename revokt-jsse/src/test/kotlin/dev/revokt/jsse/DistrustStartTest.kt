@@ -66,7 +66,7 @@ class DistrustStartTest {
     @Test
     fun `both files are generations when start returns, and a resetState keeps them`() {
         val revokt = started(mapOf(DENYLIST to denylist, DISTRUST to distrust))
-        val data = assertNotNull(revokt.state.value.dataStates[Dataset.DISTRUST])
+        val data = assertNotNull(revokt.state.value.dataStates[Dataset.DISTRUST_AFTER])
         assertEquals("2026.12.28", data.generationId)
         assertEquals(Freshness.ARTIFACT_DATE, data.freshness)
         assertEquals(1_798_416_000_000, data.sourceTimestampMillis)
@@ -74,7 +74,7 @@ class DistrustStartTest {
         assertEquals("2026.12.07", revokt.id(Dataset.DENYLIST))
         assertEquals(emptyList(), revokt.unreadable())
         revokt.resetStateBlocking()
-        assertEquals("2026.12.28", revokt.id(Dataset.DISTRUST))
+        assertEquals("2026.12.28", revokt.id(Dataset.DISTRUST_AFTER))
         assertEquals("2026.12.07", revokt.id(Dataset.DENYLIST))
     }
 
@@ -82,22 +82,22 @@ class DistrustStartTest {
     fun `each bad file is its own warning, and the other loads`() {
         val badDates = started(mapOf(DENYLIST to denylist, DISTRUST to distrust.replace("1732924800", "0")))
         assertEquals(RevoktLifecycle.STARTED, badDates.state.value.lifecycle)
-        assertEquals(listOf<Dataset?>(Dataset.DISTRUST), badDates.unreadable())
-        assertNull(badDates.id(Dataset.DISTRUST))
+        assertEquals(listOf<Dataset?>(Dataset.DISTRUST_AFTER), badDates.unreadable())
+        assertNull(badDates.id(Dataset.DISTRUST_AFTER))
         assertEquals("2026.12.07", badDates.id(Dataset.DENYLIST))
         badDates.resetStateBlocking()
-        assertEquals(listOf<Dataset?>(Dataset.DISTRUST), badDates.unreadable(), "sticky")
+        assertEquals(listOf<Dataset?>(Dataset.DISTRUST_AFTER), badDates.unreadable(), "sticky")
 
         val badList = started(mapOf(DENYLIST to denylist.replace(hash, "x"), DISTRUST to distrust))
         assertEquals(listOf<Dataset?>(Dataset.DENYLIST), badList.unreadable())
         assertNull(badList.id(Dataset.DENYLIST))
-        assertEquals("2026.12.28", badList.id(Dataset.DISTRUST))
+        assertEquals("2026.12.28", badList.id(Dataset.DISTRUST_AFTER))
     }
 
     @Test
     fun `an absent file is neither a generation nor a warning, as in a jar of the denylist alone`() {
         val revokt = started(mapOf(DENYLIST to denylist))
-        assertNull(revokt.state.value.dataStates[Dataset.DISTRUST])
+        assertNull(revokt.state.value.dataStates[Dataset.DISTRUST_AFTER])
         assertEquals("2026.12.07", revokt.id(Dataset.DENYLIST))
         assertEquals(emptyList(), revokt.unreadable())
     }

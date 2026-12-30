@@ -21,7 +21,7 @@ public class ExemptionContext private constructor(
     /**
      * The verdict's path finding; for an empty reported path its `anchorSha256` is null, and also, whatever the [rule], when the
      * reported path is out of date by revokt's clock (onecrl.md §4 "In date"), since a server could choose its anchor (`Verdict.path` keeps it). For
-     * [Rule.DISTRUST] and [Rule.DISTRUST_UNCHECKED] it is null too when the platform was asked about
+     * [Rule.DISTRUST_AFTER] and [Rule.DISTRUST_AFTER_UNCHECKED] it is null too when the platform was asked about
      * the path and did not accept it, or when its last certificate is not known to be the root (spec §4.2 "Exemptions"). A custom
      * predicate that matches a missing anchor matches in these cases too.
      */

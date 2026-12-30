@@ -41,7 +41,7 @@ Enough SCTs mean that logs promised to publish the certificate. They do not prov
 | a Merkle Tree Certificate | `MTC_UNCHECKED` | works | works | refused |
 
 "This page" is the policy below. The table shows these rules alone: `STRICT` has more, and they refuse most private CAs, and servers that
-send their SCTs only by TLS. A third rule, `CT`, says that a server has too few SCTs for certain. revokt's trust managers never say that,
+send their SCTs only by TLS. A third rule, `CT_NOT_MET`, says that a server has too few SCTs for certain. revokt's trust managers never say that,
 since they do not get the SCTs of the TLS handshake: they say `CT_UNVERIFIED`.
 
 ## Turn it on
@@ -53,7 +53,7 @@ To add only Certificate Transparency to your policy:
 // Revokt { ...; policy = RevoktPolicy.DEFAULT.requiringCt() }
 fun RevoktPolicy.requiringCt(): RevoktPolicy =
     newBuilder()
-        .rule(Rule.CT, Outcome.REJECT)
+        .rule(Rule.CT_NOT_MET, Outcome.REJECT)
         .rule(Rule.CT_UNVERIFIED, Outcome.REJECT)
         .rule(Rule.CT_LIST_UNUSABLE, Outcome.REJECT)
         .rule(Rule.NO_ISSUER, Outcome.REJECT)
@@ -129,7 +129,7 @@ fun ctExceptUnder(privateRoot: X509Certificate): RevoktPolicy {
     return RevoktPolicy.DEFAULT
         .requiringCt()
         .newBuilder()
-        .exempt(Rule.CT, root)
+        .exempt(Rule.CT_NOT_MET, root)
         .exempt(Rule.CT_UNVERIFIED, root)
         .exempt(Rule.CT_LIST_UNUSABLE, root)
         .build()
@@ -139,7 +139,7 @@ fun sha256Of(root: X509Certificate): ByteArray = MessageDigest.getInstance("SHA-
 ```
 
 All other rules still apply to those servers. **A rule has one exemption: a new one replaces the old.** If you start from a policy that
-exempts one of these rules already, [join the two](#both). `validate` warns about the exemption of `CT`, which is what you want here.
+exempts one of these rules already, [join the two](#both). `validate` warns about the exemption of `CT_NOT_MET`, which is what you want here.
 
 ## A server that sends its SCTs only by TLS
 
@@ -180,7 +180,7 @@ fun ctExcept(
     return RevoktPolicy.DEFAULT
         .requiringCt()
         .newBuilder()
-        .exempt(Rule.CT, root)
+        .exempt(Rule.CT_NOT_MET, root)
         .exempt(Rule.CT_UNVERIFIED, root or Exemption.hostIn(hosts)) // import dev.revokt.or
         .exempt(Rule.CT_LIST_UNUSABLE, root)
         .build()
@@ -221,7 +221,7 @@ True means that your policy allows the connection, also where it could not check
   certificates the server sent, in place of `verifiedPath`.
 - **The SCTs** are the extension's content as received, which begins with the list's own two-byte length.
 - **An empty array** says that your client asked and the server sent none. If the SCTs in the certificate are not enough either, revokt
-  answers `CT`.
+  answers `CT_NOT_MET`.
 - **Null** says that you do not know: your client did not ask, or the TLS session was resumed. Never turn null into an empty array.
 
 ## When there is no list

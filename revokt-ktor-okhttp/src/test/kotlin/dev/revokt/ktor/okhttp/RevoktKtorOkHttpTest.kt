@@ -223,7 +223,7 @@ class RevoktKtorOkHttpTest {
             )
         assertEquals(OK_TEXT, client.fetch(server.at("/a", TestPki.HOST_A), HttpProtocolVersion.HTTP_2_0))
         val thrown = assertFailsWith<IOException> { client.fetch(server.at("/b", TestPki.HOST_B)) }
-        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
         assertEquals(2L, revokt.status().evaluations)
         assertEquals(1, server.requestCount, "nothing is sent to the refused host")
     }

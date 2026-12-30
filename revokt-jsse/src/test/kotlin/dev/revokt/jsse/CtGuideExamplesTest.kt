@@ -206,7 +206,7 @@ class CtGuideExamplesTest : CtFixtures() {
         val path = (private + privateRoot.certificate).map { it.encoded }
         val fires =
             mapOf<Rule, (RevoktPolicy) -> Verdict>(
-                Rule.CT to { running(platform, privateRoot, policy = it).verified(path, ByteArray(0)) },
+                Rule.CT_NOT_MET to { running(platform, privateRoot, policy = it).verified(path, ByteArray(0)) },
                 Rule.CT_UNVERIFIED to { running(platform, privateRoot, policy = it).asks(private) },
                 Rule.CT_LIST_UNUSABLE to { running(platform, privateRoot, listed = false, policy = it).asks(private) },
             )
@@ -221,7 +221,11 @@ class CtGuideExamplesTest : CtFixtures() {
             val policy = ctExceptUnder(privateRoot.certificate)
             assertIs<Verdict.Rejected>(running(platform, root, listed, policy).asks(without))
         }
-        val warned = running(platform, policy = joined).validate(Enforcement.ENFORCE).filter { it.rule == Rule.CT }
+        val warned =
+            running(platform, policy = joined).validate(Enforcement.ENFORCE).filter {
+                it.rule ==
+                    Rule.CT_NOT_MET
+            }
         assertEquals(listOf(DiagnosticCode.EXEMPTION_ON_EVIDENCE_RULE), warned.map { it.code })
     }
 
@@ -287,10 +291,10 @@ class CtGuideExamplesTest : CtFixtures() {
     }
 
     private companion object {
-        /** The rules that the guide's table names, and `CT`, which no trust manager gives. */
+        /** The rules that the guide's table names, and `CT_NOT_MET`, which no trust manager gives. */
         val NAMED =
             setOf(
-                Rule.CT,
+                Rule.CT_NOT_MET,
                 Rule.CT_UNVERIFIED,
                 Rule.CT_LIST_UNUSABLE,
                 Rule.NO_ISSUER,

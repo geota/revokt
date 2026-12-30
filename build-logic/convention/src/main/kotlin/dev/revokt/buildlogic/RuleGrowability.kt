@@ -23,6 +23,7 @@ const val RULE_FIXTURE = "revokt-engine/src/jvmTest/resources/dev/revokt/engine/
  * end of its class group; make a preset's one-minor `ALLOW → REJECT` flip, setting that preset's `flippedIn`; turn
  * `exemptable` from false to true; and add a dataset's rows outside the staleness map. Existing rules keep their
  * relative order, which is the precedence. Anything else fails, naming the row and field and saying what to do (#73).
+ * The renames of B304, before 1.0, are the one exception ([RuleGrowability.problems] applies the exact list).
  * The contract holds within a major: when the base's `revokt.version` has a lower major than the current one, the
  * fixture is not compared.
  */
@@ -85,6 +86,27 @@ object RuleGrowability {
     private val PRESETS = listOf("DEFAULT", "STRICT")
     private val SECTIONS = listOf("rules", "presets", "datasets")
     private val FROZEN = listOf("class", "layer", "emptyPath", "basicReason", "introducedIn")
+
+    /**
+     * The renames before 1.0 (B304), old name to new, by section and column. Exact and closed: any other rename is a
+     * removal. A base that has the new names already matches none of them.
+     */
+    private val RENAMED =
+        mapOf(
+            "rules" to
+                mapOf(
+                    "rule" to
+                        mapOf(
+                            "POLICY" to "DISTRUST_CONDITION",
+                            "POLICY_UNCHECKED" to "DISTRUST_CONDITION_UNCHECKED",
+                            "DISTRUST" to "DISTRUST_AFTER",
+                            "DISTRUST_UNCHECKED" to "DISTRUST_AFTER_UNCHECKED",
+                            "CT" to "CT_NOT_MET",
+                        ),
+                    "layer" to mapOf("DISTRUST" to "DISTRUST_AFTER"),
+                ),
+            "datasets" to mapOf("dataset" to mapOf("DISTRUST" to "DISTRUST_AFTER")),
+        )
 
     /** What the task does with a comparison: pass (with a note to log, if any) or fail with a message. */
     sealed interface Outcome {
@@ -180,11 +202,26 @@ object RuleGrowability {
         return sections
     }
 
+    /**
+     * [base] with the names of [RENAMED] that [head] renamed: the old name is gone from the head's column and the new
+     * one is not in the base's. Only the names change, so every other cell, and the order, is compared as before.
+     */
+    private fun renamed(base: Map<String, Section>, head: Map<String, Section>): Map<String, Section> =
+        base.mapValues { (name, section) ->
+            val columns =
+                RENAMED[name].orEmpty().mapValues { (column, names) ->
+                    val was = section.rows.map { it[column] }.toSet()
+                    val now = head[name]?.rows.orEmpty().map { it[column] }.toSet()
+                    names.filter { (old, new) -> old !in now && new in now && new !in was }
+                }
+            Section(section.header, section.rows.map { row -> row.mapValues { (column, cell) -> columns[column]?.get(cell) ?: cell } })
+        }
+
     /** Every way [head] departs from [base] beyond what the contract permits; empty when the diff is allowed. */
     fun problems(base: String, head: String, currentMinor: String): List<String> {
         val (b, h) =
             try {
-                parse(base, "base") to parse(head, "head")
+                parse(head, "head").let { renamed(parse(base, "base"), it) to it }
             } catch (e: Malformed) {
                 return listOf("${e.message}")
             }

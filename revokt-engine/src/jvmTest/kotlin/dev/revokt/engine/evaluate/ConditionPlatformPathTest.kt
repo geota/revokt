@@ -35,7 +35,7 @@ import kotlin.test.assertTrue
  * for another path with what each test gives it.
  */
 @Timeout(60)
-class PolicyPlatformPathTest : NoPathFixtures() {
+class ConditionPlatformPathTest : NoPathFixtures() {
     private val cw = ConditionWorld()
     private val a = cw.root("A", cw.p256())
     private val b = cw.root("B")
@@ -95,7 +95,14 @@ class PolicyPlatformPathTest : NoPathFixtures() {
         at: String,
         named: Boolean = true,
     ) {
-        val rules = if (named) setOf(Rule.POLICY) else setOf(Rule.POLICY, Rule.POLICY_UNCHECKED)
+        val rules =
+            if (named) {
+                setOf(
+                    Rule.DISTRUST_CONDITION,
+                )
+            } else {
+                setOf(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED)
+            }
         assertEquals(rules, assertIs<Verdict.Rejected>(e.verdict, at).rules, at)
         assertEquals(first.map { it.label }, reported(e), at)
         assertEquals(listOf(distrusted(a, isIssuer = true)), distrusted(e.verdict), at)
@@ -181,7 +188,7 @@ class PolicyPlatformPathTest : NoPathFixtures() {
         val expired = cw.expired { cw.cross(i, b) }
         val presented = listOf(end, expired, iC)
         val refused = run(presented, chain = { refuse() }) { refuse() }.evaluate()
-        assertEquals(Rule.POLICY_UNCHECKED, assertIs<Verdict.Rejected>(refused.verdict).rule)
+        assertEquals(Rule.DISTRUST_CONDITION_UNCHECKED, assertIs<Verdict.Rejected>(refused.verdict).rule)
         assertEquals(listOf(listOf(end, iC, c)), asked.map { it.second })
         assertIs<Verdict.Accepted>(run(presented, chain = { refuse() }, answer = ::same).evaluate().verdict)
     }
@@ -216,14 +223,14 @@ class PolicyPlatformPathTest : NoPathFixtures() {
             val e = r.evaluate(keepAnswers = true)
             assertEquals(listOf(end, iC, c).map { it.label }, reported(e))
             for (verdict in listOf(e.verdict, assertNotNull(e.shadow(allowing.form)))) {
-                assertEquals(Rule.POLICY_UNCHECKED, assertIs<Verdict.Rejected>(verdict).rule)
-                assertEquals(setOf(Rule.ONECRL, Rule.POLICY_UNCHECKED), verdict.rules)
+                assertEquals(Rule.DISTRUST_CONDITION_UNCHECKED, assertIs<Verdict.Rejected>(verdict).rule)
+                assertEquals(setOf(Rule.ONECRL, Rule.DISTRUST_CONDITION_UNCHECKED), verdict.rules)
             }
         }
     }
 
     @Test
-    fun `past a distrusted path out of date an allowed hit on another does not hide POLICY`() {
+    fun `past a distrusted path out of date an allowed hit on another does not hide DISTRUST_CONDITION`() {
         val expired = cw.expired { cw.cross(i, a) }
         val allowing = policy.newBuilder().rule(Rule.ONECRL, Outcome.ALLOW).build()
         val e =
@@ -231,7 +238,7 @@ class PolicyPlatformPathTest : NoPathFixtures() {
                 .evaluate(keepAnswers = true)
         for (verdict in listOf(e.verdict, assertNotNull(e.shadow(allowing.form)))) {
             assertEquals(
-                setOf(Rule.POLICY, Rule.ONECRL, Rule.POLICY_UNCHECKED),
+                setOf(Rule.DISTRUST_CONDITION, Rule.ONECRL, Rule.DISTRUST_CONDITION_UNCHECKED),
                 assertIs<Verdict.Rejected>(verdict).rules,
             )
         }

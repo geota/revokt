@@ -100,12 +100,12 @@ says what to add. `parse` checks the same. An IP address is not absent: it is kn
 | Root origin unknown, or an unnamed curve | a match | the same, with `restedOnUnknown` when it applies |
 | Root key unknown | no such fact | tried as every key |
 | Host, a time or an RSA length unknown | no such fact | tried as every value |
-| A certificate that was read, whose key's algorithm was not | `POLICY_UNCHECKED` | tried as every algorithm: a match, `POLICY` (§8 point 1) |
-| A certificate that was not read, or one missing above a preload certificate or above a last certificate that is not placed (§8 point 2) | `POLICY_UNCHECKED` if any key in that position can match; above one that is not placed, the path counts as tested in full | `POLICY_UNCHECKED` over every value of every `cert.*` fact |
-| No path, a path not in date, one the platform refuses, a throw | `POLICY_UNCHECKED` | the same |
+| A certificate that was read, whose key's algorithm was not | `DISTRUST_CONDITION_UNCHECKED` | tried as every algorithm: a match, `DISTRUST_CONDITION` (§8 point 1) |
+| A certificate that was not read, or one missing above a preload certificate or above a last certificate that is not placed (§8 point 2) | `DISTRUST_CONDITION_UNCHECKED` if any key in that position can match; above one that is not placed, the path counts as tested in full | `DISTRUST_CONDITION_UNCHECKED` over every value of every `cert.*` fact |
+| No path, a path not in date, one the platform refuses, a throw | `DISTRUST_CONDITION_UNCHECKED` | the same |
 
 When the distrust dates put another path in the report (spec §4.2 "Which path counts", 3), the rules of the path it replaces stay, and
-`POLICY_UNCHECKED` must fire too unless both were tested in full. Today only the replaced one is checked (#646).
+`DISTRUST_CONDITION_UNCHECKED` must fire too unless both were tested in full. Today only the replaced one is checked (#646).
 
 The line is whether a finding can name the certificate. `DistrustedCertificate.key` becomes nullable: null when the algorithm
 could not be read.
@@ -217,7 +217,7 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
   `<domain-config>` trusts for one host cannot be exempted by `root.certSha256`, only by host.
 - It reads the same `ExemptionContext` as `anchorIn`, already filtered for its rule. Where that shows no root, the root is unknown:
   an empty path, one that ends at a preload certificate, a path out of date, and the other cases spec §4.2 hides it in.
-- What can be exempted does not change. `POLICY_UNCHECKED`, `REVOKED`, `DENYLIST` and `CRLSET` cannot. An exemption of `POLICY`
+- What can be exempted does not change. `DISTRUST_CONDITION_UNCHECKED`, `REVOKED`, `DENYLIST` and `CRLSET` cannot. An exemption of `DISTRUST_CONDITION`
   still lifts the whole condition, so an exception for one root belongs in the condition (§1, last row).
 - **#81 asked for the presented chain. It is left out.** A server can add any certificate to what it sends, a private CA's
   included, so "a presented certificate has this key" proves nothing.
@@ -240,7 +240,7 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
 | `leaf.key`, `leaf.spkiSha256` | no | `!cert.isIssuer` with the `cert.*` fact says it |
 | `issuer.*` | later | `cert.isIssuer` with a key hash covers most of it |
 | root's key algorithm, name, store, "is private" | no | names identify nobody, and private cannot be known |
-| root's distrust date | no | M4's `DISTRUST` applies it |
+| root's distrust date | no | M4's `DISTRUST_AFTER` applies it |
 | `host.ip`, address ranges | later | no use yet |
 | the leaf's list of names | no | an honest-looking entry proves nothing |
 | "every name of the leaf is within a suffix" | later | useful, but wildcards, IP and other name forms need a design |
@@ -258,12 +258,12 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
 
 ## 8. Open points
 
-1. **A certificate whose key's algorithm cannot be read.** A match, so `POLICY` (recommended): one rule for unknown values, and
-   the finding names the certificate. Both presets reject either way. The difference: `POLICY` can be exempted by root or host,
-   `POLICY_UNCHECKED` cannot. Such an exemption already accepts there every key the condition distrusts, so it accepts nothing worse. Or keep `POLICY_UNCHECKED` for this case alone.
+1. **A certificate whose key's algorithm cannot be read.** A match, so `DISTRUST_CONDITION` (recommended): one rule for unknown values, and
+   the finding names the certificate. Both presets reject either way. The difference: `DISTRUST_CONDITION` can be exempted by root or host,
+   `DISTRUST_CONDITION_UNCHECKED` cannot. Such an exemption already accepts there every key the condition distrusts, so it accepts nothing worse. Or keep `DISTRUST_CONDITION_UNCHECKED` for this case alone.
 2. **A path whose last certificate M4 cannot place.** Treat the root as missing, as above a preload certificate (recommended): it
    may be the blocked key. Today a condition calls such a path tested in full, which B197 leaves open. The cost: an app whose
-   `<domain-config>` trusts an intermediate for one host gets `POLICY_UNCHECKED` there under a condition on issuers, and cannot
+   `<domain-config>` trusts an intermediate for one host gets `DISTRUST_CONDITION_UNCHECKED` there under a condition on issuers, and cannot
    exempt it.
 3. **A call without a host, under a condition on the host.** Reject what could match (recommended; it follows from the decision).
    The shadow counts these calls first, and `restedOnUnknown` marks them.
@@ -280,7 +280,7 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
    `exempt()` names the rule. A signed remote instruction must then sign the rule too.
 8. **When.** The new table and `cert.spkiSha256` before the first release that has conditions, so only one format is ever
    published (recommended). The other facts and exemptions after CT and before 1.0, as planned.
-9. **A throw after the paths were tested**, in a CRLite query for example. Spec §4.1 says `POLICY_UNCHECKED` stays set. The code
+9. **A throw after the paths were tested**, in a CRLite query for example. Spec §4.1 says `DISTRUST_CONDITION_UNCHECKED` stays set. The code
    clears it, because the test was complete (`Accumulator.facts`; the recommended answer was taken, B235). Correct the spec's sentence and add a
    test (recommended): `ENGINE_ERROR` reports the throw, and the condition did pass the path. Or keep the sentence and change the
    code: then a failing CRLite query rejects in `DEFAULT` whenever a condition is set, and only then. A reviewer preferred this.

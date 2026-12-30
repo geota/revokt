@@ -181,8 +181,8 @@ class RevoktPolicyTest {
             )
             assertEquals(condition("10"), first.distrustCondition, "a built policy stays")
             assertNull(builder.distrustWhen(null).build().distrustCondition)
-            assertEquals(Outcome.REJECT, first.outcome(Rule.POLICY))
-            assertEquals(Outcome.REJECT, first.outcome(Rule.POLICY_UNCHECKED))
+            assertEquals(Outcome.REJECT, first.outcome(Rule.DISTRUST_CONDITION))
+            assertEquals(Outcome.REJECT, first.outcome(Rule.DISTRUST_CONDITION_UNCHECKED))
         }
     }
 

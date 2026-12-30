@@ -135,7 +135,7 @@ class CtDecisionOracleTest {
             val fires =
                 when (expected) {
                     null, CtStatus.MET -> null
-                    CtStatus.NOT_MET -> Rule.CT
+                    CtStatus.NOT_MET -> Rule.CT_NOT_MET
                     CtStatus.LIST_UNUSABLE -> Rule.CT_LIST_UNUSABLE
                     else -> Rule.CT_UNVERIFIED
                 }

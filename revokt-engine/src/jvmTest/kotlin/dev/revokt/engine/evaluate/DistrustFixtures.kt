@@ -36,7 +36,7 @@ internal fun DistrustFile.generation(): DatasetGeneration =
 
 /** This snapshot with the distrust dates [dates], each a root and the last second it is trusted for. */
 internal fun GenerationSnapshot.dated(vararg dates: Pair<FixtureCert, Long>): GenerationSnapshot =
-    GenerationSnapshot(generationEpoch, datasets + (Dataset.DISTRUST to distrustFile(*dates).generation()))
+    GenerationSnapshot(generationEpoch, datasets + (Dataset.DISTRUST_AFTER to distrustFile(*dates).generation()))
 
 /** A date every fixture certificate was issued after. */
 internal const val PAST: Long = 1_700_000_000

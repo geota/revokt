@@ -137,7 +137,7 @@ class DistrustOracleTest : NoPathFixtures() {
             found.any { ways[it].listed }
         }
 
-        /** 3 and 4: whether `DISTRUST` fires. */
+        /** 3 and 4: whether `DISTRUST_AFTER` fires. */
         private fun distrusts(
             found: List<Int>,
             plain: Int,
@@ -172,10 +172,10 @@ class DistrustOracleTest : NoPathFixtures() {
             val rules =
                 setOfNotNull(
                     Rule.ONECRL.takeIf { lists(found, plain) || ways[reported].listed },
-                    Rule.DISTRUST.takeIf { distrusts(found, plain, reported) },
-                    Rule.POLICY.takeIf { policy(plain) || policy(reported) },
-                    Rule.DISTRUST_UNCHECKED.takeIf { dates && reported !in held && !cleared },
-                    Rule.POLICY_UNCHECKED.takeIf { condition && !tested },
+                    Rule.DISTRUST_AFTER.takeIf { distrusts(found, plain, reported) },
+                    Rule.DISTRUST_CONDITION.takeIf { policy(plain) || policy(reported) },
+                    Rule.DISTRUST_AFTER_UNCHECKED.takeIf { dates && reported !in held && !cleared },
+                    Rule.DISTRUST_CONDITION_UNCHECKED.takeIf { condition && !tested },
                 )
             return Outcome(reported, rules, asked)
         }
@@ -209,7 +209,7 @@ class DistrustOracleTest : NoPathFixtures() {
             )
         if (taken.isEmpty()) return base
         // With no path reported a condition was tested on none (§4.1). Every rule already fired stays.
-        val open = setOfNotNull(Rule.POLICY_UNCHECKED.takeIf { asked != null })
+        val open = setOfNotNull(Rule.DISTRUST_CONDITION_UNCHECKED.takeIf { asked != null })
         return Outcome(NO_PATH, base.rules + open + taken, base.asked)
     }
 
@@ -223,7 +223,7 @@ class DistrustOracleTest : NoPathFixtures() {
     ): Boolean {
         if (ways.all { it.strict }) return false
         val own = named && !ways[0].strict && !oracle.answered
-        if (own && Rule.DISTRUST in ways[0].adds(emptySet(), dates)) return true
+        if (own && Rule.DISTRUST_AFTER in ways[0].adds(emptySet(), dates)) return true
         // A spent budget leaves no second search.
         if (oracle.inDate || oracle.spent) return false
         return hides(ways.filter { it.placed }.map { it.inDate to it.adds(fired, dates) })
@@ -236,7 +236,7 @@ class DistrustOracleTest : NoPathFixtures() {
     ): Set<Rule> =
         setOfNotNull(
             Rule.ONECRL.takeIf { listed },
-            Rule.DISTRUST.takeIf { dates && dated && inDate && placed },
+            Rule.DISTRUST_AFTER.takeIf { dates && dated && inDate && placed },
         ) - fired
 
     /** Whether one of [paths], each in date or not with what it adds, adds something and none in date adds nothing. */
@@ -445,13 +445,13 @@ class DistrustOracleTest : NoPathFixtures() {
     }
 
     @Test
-    fun `dates that touch no path of the chain change nothing but DISTRUST_UNCHECKED`() {
+    fun `dates that touch no path of the chain change nothing but DISTRUST_AFTER_UNCHECKED`() {
         each { ways, mode ->
             if (ways.none { it.dated }) {
                 for (chains in conditions.values) {
                     val with = chains.evaluated(ways, mode, dates = true, shadow = false)
                     val without = chains.evaluated(ways, mode, dates = false, shadow = false)
-                    assertEquals(without.rules, with.rules - Rule.DISTRUST_UNCHECKED, "$mode $ways")
+                    assertEquals(without.rules, with.rules - Rule.DISTRUST_AFTER_UNCHECKED, "$mode $ways")
                     assertEquals(without.reported, with.reported, "$mode $ways")
                 }
             }

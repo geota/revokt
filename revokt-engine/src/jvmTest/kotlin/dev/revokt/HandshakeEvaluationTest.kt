@@ -336,7 +336,7 @@ class HandshakeEvaluationTest {
             val declared =
                 when (rule) {
                     in revocations -> BasicReason.REVOKED
-                    Rule.POLICY, Rule.DISTRUST, Rule.CT -> BasicReason.UNSPECIFIED
+                    Rule.DISTRUST_CONDITION, Rule.DISTRUST_AFTER, Rule.CT_NOT_MET -> BasicReason.UNSPECIFIED
                     else -> BasicReason.UNDETERMINED_REVOCATION_STATUS
                 }
             assertEquals(declared, cause.reason, "$rule")

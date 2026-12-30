@@ -119,6 +119,6 @@ class AlternativePathDeviceTest {
         assertEquals("${accepted.path}", emptySet<Any>(), accepted.rules)
         Log.i(DEVICE_TAG, "API ${Build.VERSION.SDK_INT}: the cross-signed chain is ${accepted.path.source}")
         val alone = DevicePki.trustManagerOver(weak.certificate)
-        assertEquals(setOf(dev.revokt.Rule.POLICY), verdict(alone, leaf, ca.certificate, cross).rules)
+        assertEquals(setOf(dev.revokt.Rule.DISTRUST_CONDITION), verdict(alone, leaf, ca.certificate, cross).rules)
     }
 }

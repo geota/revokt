@@ -121,7 +121,7 @@ class CtLayerTest {
     @Test
     fun `only a root known to be added is excused`() {
         for (root in listOf(Root.SHIPPED, Root.UNKNOWN, Root.PRELOAD)) {
-            assertEquals(setOf(Rule.CT), evaluate(path(bad, root), tls = seen()).rules, "$root")
+            assertEquals(setOf(Rule.CT_NOT_MET), evaluate(path(bad, root), tls = seen()).rules, "$root")
         }
     }
 
@@ -173,25 +173,29 @@ class CtLayerTest {
         val oneOpen = leaf(listOf(sct(Log.A1, Sig.INVALID), sct(Log.ODD_KEY)))
         for (policy in listOf(RevoktPolicy.STRICT, allowsOutage)) {
             for (leaf in listOf(bad, none, leaf(listOf(sct(Log.A1), sct(Log.A2))))) {
-                assertCt(evaluate(path(leaf), tls = seen(), policy = policy), Rule.CT, CtStatus.NOT_MET)
+                assertCt(evaluate(path(leaf), tls = seen(), policy = policy), Rule.CT_NOT_MET, CtStatus.NOT_MET)
                 val unseen = evaluate(path(leaf), policy = policy)
                 assertCt(unseen, Rule.CT_UNVERIFIED, CtStatus.TLS_SCTS_NOT_OBSERVED)
             }
             // One SCT not judged that could not make up for the rest changes neither.
             val seen = evaluate(path(oneOpen), tls = seen(), policy = policy)
-            assertCt(seen, Rule.CT, CtStatus.NOT_MET, CtUnjudged.LOG_KEY)
+            assertCt(seen, Rule.CT_NOT_MET, CtStatus.NOT_MET, CtUnjudged.LOG_KEY)
             val unseen = evaluate(path(oneOpen), policy = policy)
             assertCt(unseen, Rule.CT_UNVERIFIED, CtStatus.TLS_SCTS_NOT_OBSERVED, CtUnjudged.LOG_KEY)
         }
         // A TLS list that does not read was observed all the same.
-        assertCt(evaluate(path(none), tls = "junk".encodeToByteArray().toByteString()), Rule.CT, CtStatus.NOT_MET)
+        assertCt(
+            evaluate(path(none), tls = "junk".encodeToByteArray().toByteString()),
+            Rule.CT_NOT_MET,
+            CtStatus.NOT_MET,
+        )
     }
 
     @Test
     fun `DEFAULT reports what it finds and accepts`() {
         val cases =
             mapOf(
-                Rule.CT to evaluate(path(bad), tls = seen(), policy = RevoktPolicy.DEFAULT),
+                Rule.CT_NOT_MET to evaluate(path(bad), tls = seen(), policy = RevoktPolicy.DEFAULT),
                 Rule.CT_UNVERIFIED to evaluate(path(bad), policy = RevoktPolicy.DEFAULT),
                 Rule.CT_LIST_UNUSABLE to evaluate(path(bad), withLogs(logs(null)), policy = RevoktPolicy.DEFAULT),
             )
@@ -253,7 +257,7 @@ class CtLayerTest {
         assertIs<Verdict.Accepted>(evaluate(path(bad, Root.UNKNOWN), policy = anchors))
         assertIs<Verdict.Accepted>(evaluate(path(bad, Root.UNKNOWN), withLogs(logs(null)), policy = anchors))
         assertIs<Verdict.Rejected>(evaluate(path(bad, Root.UNKNOWN), tls = seen(), policy = anchors))
-        val own = anchors.newBuilder().exempt(Rule.CT, Exemption.anchorIn(listOf(root))).build()
+        val own = anchors.newBuilder().exempt(Rule.CT_NOT_MET, Exemption.anchorIn(listOf(root))).build()
         assertIs<Verdict.Accepted>(evaluate(path(bad, Root.UNKNOWN), tls = seen(), policy = own))
         assertIs<Verdict.Rejected>(evaluate(path(bad), tls = seen(), policy = own), "another root")
     }

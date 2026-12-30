@@ -158,13 +158,13 @@ internal class RevoktConfig(
      * Whether [dataset] has a local data source (spec §4 V): the seed for `CRLITE`; for `ONECRL` a seed whose header names
      * `seedFormat` 2 (onecrl.md §2), any seed until `start()` has read that header, which `start()` then checks again
      * (`seedCarriesOneCrl`), and after it only that format, an absent or unreadable header none (a `start()` that throws forgets the read); the bundled file for
-     * `DENYLIST` and for `DISTRUST`.
+     * `DENYLIST` and for `DISTRUST_AFTER`.
      */
     fun hasLocalSource(dataset: Dataset): Boolean =
         when (dataset) {
             Dataset.CRLITE -> seed != null
             Dataset.ONECRL -> seed != null && runtime.seedCarriesOneCrl() != false
-            Dataset.DENYLIST, Dataset.DISTRUST -> runtime.hasBundledFile(dataset)
+            Dataset.DENYLIST, Dataset.DISTRUST_AFTER -> runtime.hasBundledFile(dataset)
             else -> false
         }
 
@@ -177,7 +177,7 @@ internal class RevoktConfig(
 
     /**
      * Whether any dataset that lists revoked certificates has a source: `INTERMEDIATES` and `CT_LOGS` list none, and
-     * `DISTRUST` only says when a root stopped being trusted.
+     * `DISTRUST_AFTER` only says when a root stopped being trusted.
      */
     val hasRevocationSource: Boolean
         get() =
@@ -187,7 +187,7 @@ internal class RevoktConfig(
                         hasLocalSource(dataset) || hasFetchingSource(dataset)
                     }
 
-                    Dataset.INTERMEDIATES, Dataset.DISTRUST, Dataset.CT_LOGS -> {
+                    Dataset.INTERMEDIATES, Dataset.DISTRUST_AFTER, Dataset.CT_LOGS -> {
                         false
                     }
                 }

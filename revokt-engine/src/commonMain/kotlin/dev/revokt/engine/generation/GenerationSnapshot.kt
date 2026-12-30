@@ -39,10 +39,10 @@ internal class GenerationSnapshot(
             require(generation.pathEvidence != null || !layer || !live) {
                 "$dataset has a generation without the path evidence the L1/L2 layer tests it with"
             }
-            // Two-way (spec §4.2): a DISTRUST generation is its dates, which nothing else carries. One published without
+            // Two-way (spec §4.2): a DISTRUST_AFTER generation is its dates, which nothing else carries. One published without
             // them would look loaded and test nothing.
-            require((dataset == Dataset.DISTRUST && live) == (generation.dates != null)) {
-                "$dataset: distrust dates are set exactly on a live DISTRUST generation"
+            require((dataset == Dataset.DISTRUST_AFTER && live) == (generation.dates != null)) {
+                "$dataset: distrust dates are set exactly on a live DISTRUST_AFTER generation"
             }
             // Two-way (ct-logs.md): a CT_LOGS generation is its list, which nothing else carries.
             require((dataset == Dataset.CT_LOGS && live) == (generation.ctLogs != null)) {
@@ -81,8 +81,8 @@ internal class GenerationSnapshot(
     /** [crlite]'s coverage end, null with no `CRLITE` generation or when the engine cannot tell. */
     val coverageEndMillis: Long? get() = crlite?.coverageEndMillis
 
-    /** The distrust dates of roots (spec §4.2), null with no `DISTRUST` generation: then nothing asks for them. */
-    val dates: DistrustFile? get() = datasets[Dataset.DISTRUST]?.dates
+    /** The distrust dates of roots (spec §4.2), null with no `DISTRUST_AFTER` generation: then nothing asks for them. */
+    val dates: DistrustFile? get() = datasets[Dataset.DISTRUST_AFTER]?.dates
 
     /**
      * The Certificate Transparency log list while it is usable at [nowMillis] (ct-logs.md "Freshness"): under 70 days
@@ -136,7 +136,7 @@ internal class GenerationSnapshot(
  * - [crlite]: a `CRLITE` generation's queryable handle and coverage end (spec §3.2): set exactly when the dataset is
  *   `CRLITE` and [generationId] is set, with the same id, which [GenerationSnapshot] checks. A republication carrying
  *   the generation carries its handle, so it prepares nothing and reads no coverage again.
- * - [dates]: a `DISTRUST` generation's file (spec §4.2): set exactly when the dataset is `DISTRUST` and [generationId] is
+ * - [dates]: a `DISTRUST_AFTER` generation's file (spec §4.2): set exactly when the dataset is `DISTRUST_AFTER` and [generationId] is
  *   set, which [GenerationSnapshot] checks.
  * - [ctLogs]: a `CT_LOGS` generation's list (ct-logs.md): set exactly when the dataset is `CT_LOGS` and [generationId] is
  *   set, which [GenerationSnapshot] checks.

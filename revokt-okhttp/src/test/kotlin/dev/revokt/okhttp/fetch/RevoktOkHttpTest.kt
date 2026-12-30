@@ -226,7 +226,7 @@ class RevoktOkHttpTest {
         val client = twoHostBuilder().revokt(revokt, delegate()).build()
         assertEquals("ok", client.getHttp2("https://${TestPki.HOST_A}:${server.port}/a"))
         val thrown = assertFailsWith<IOException> { client.get("https://${TestPki.HOST_B}:${server.port}/b") }
-        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
         assertEquals(2L, revokt.status().evaluations)
         assertEquals(1, server.requestCount, "nothing is sent to the refused host")
         assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
@@ -252,7 +252,7 @@ class RevoktOkHttpTest {
                     chain.proceed(chain.request())
                 }.build()
         val thrown = assertFailsWith<IOException> { client.get("https://${TestPki.HOST_A}:${server.port}/a") }
-        assertEquals(Rule.POLICY to setOf(false), rejection(thrown))
+        assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
         assertEquals(1, server.requestCount)
         assertEquals(listOf<Protocol?>(Protocol.HTTP_2), legs.toList(), "the redirect came over HTTP/2")
     }

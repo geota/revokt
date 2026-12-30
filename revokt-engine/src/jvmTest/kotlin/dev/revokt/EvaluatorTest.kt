@@ -199,7 +199,7 @@ class EvaluatorTest {
                 )
             rig.indexed = entry
             val v = rig.presented(served.map { it.der })
-            assertEquals(if (entry === shipped) setOf(Rule.POLICY) else emptySet(), v.rules)
+            assertEquals(if (entry === shipped) setOf(Rule.DISTRUST_CONDITION) else emptySet(), v.rules)
             assertEquals(entry.snapshot.id, rig.detail(v).anchorSnapshotId)
         }
     }
@@ -258,12 +258,12 @@ class EvaluatorTest {
         val cases =
             listOf(
                 Triple(null, CtStatus.TLS_SCTS_NOT_OBSERVED, Rule.CT_UNVERIFIED),
-                Triple(ByteArray(0), CtStatus.NOT_MET, Rule.CT),
-                Triple(one, CtStatus.NOT_MET, Rule.CT),
+                Triple(ByteArray(0), CtStatus.NOT_MET, Rule.CT_NOT_MET),
+                Triple(one, CtStatus.NOT_MET, Rule.CT_NOT_MET),
                 Triple(good, CtStatus.MET, null),
                 // Bytes that are no list, and a list with a byte after it: observed, and ignored.
-                Triple(byteArrayOf(1), CtStatus.NOT_MET, Rule.CT),
-                Triple(good + 0, CtStatus.NOT_MET, Rule.CT),
+                Triple(byteArrayOf(1), CtStatus.NOT_MET, Rule.CT_NOT_MET),
+                Triple(good + 0, CtStatus.NOT_MET, Rule.CT_NOT_MET),
             )
         val asked =
             listOf(request(verified = h.path), request(presented = listOf(h.leaf, h.intermediate)))
@@ -280,7 +280,7 @@ class EvaluatorTest {
                     )
                 val at = "${v.path.source}, case $i"
                 assertEquals(status, CtFixtures.ct(v)?.status, at)
-                assertEquals(setOfNotNull(rule), v.rules intersect setOf(Rule.CT, Rule.CT_UNVERIFIED), at)
+                assertEquals(setOfNotNull(rule), v.rules intersect setOf(Rule.CT_NOT_MET, Rule.CT_UNVERIFIED), at)
             }
         }
     }

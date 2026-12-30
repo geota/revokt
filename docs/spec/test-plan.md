@@ -1108,7 +1108,7 @@ tests; **live checks** are informational.
     store of the first CA. No test chain carries SCTs of a log that Android's own CT check trusts, so the CT gap is a delegate over the real
     `RootTrustManager` whose handshake-time call validates at the peer host and whose hostname-only call throws.
   - `CtDeviceTest` [emulator] [M3] (§5.7): over the path the platform names. Under a CA that only a `<domain-config>` trusts, judged as a shipped root is: good embedded
-    SCTs → `MET`; none → `CT_UNVERIFIED`; no list → `CT_LIST_UNUSABLE`; `Evaluator.evaluate` with that path and a TLS list → `MET`, with an empty one → `CT`. On an instance that
+    SCTs → `MET`; none → `CT_UNVERIFIED`; no list → `CT_LIST_UNUSABLE`; `Evaluator.evaluate` with that path and a TLS list → `MET`, with an empty one → `CT_NOT_MET`. On an instance that
     judged such a chain so, one under an added root → accepted over a found path to that root, with no CT finding, with a list and without. The handshake is an engine's trust manager call, not a
     TLS-only server's.
   - `AndroidWiringStrictModeTest` [emulator] ((h)): wiring on the main thread under `StrictMode.detectDiskReads()`
@@ -1267,15 +1267,15 @@ tests; **live checks** are informational.
     a key of Chromium's compiled-in `kSPKIBlockList` absent from the file → no `CRLSET` hit (it is a `DENYLIST` hit,
     onecrl.md §3).
 - **Distrust conditions on a path** (§4.1; 0.4 gates; written with `DistrustCondition.parse`, so without `revokt-cel`):
-  - `PolicyPathTest`: a P-256 leaf or issuer under a shipped, an added and an unknown root against conditions on issuers, on
-    the leaf and on both → `POLICY` where the table says so; a clean path beside it, before and after → accepted, the hit kept
+  - `ConditionPathTest`: a P-256 leaf or issuer under a shipped, an added and an unknown root against conditions on issuers, on
+    the leaf and on both → `DISTRUST_CONDITION` where the table says so; a clean path beside it, before and after → accepted, the hit kept
     off the path; a blocked key in both certificates of a cross-signed CA; a root whose
-    key cannot be read → `POLICY` with no `key`, lifted by another path; `restedOnUnknown` for a known and an unknown root; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a
+    key cannot be read → `DISTRUST_CONDITION` with no `key`, lifted by another path; `restedOnUnknown` for a known and an unknown root; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a
     OneCRL hit on the other path → both rejected; `anchorIn` on a path in date → exempted, on one out of date → rejected.
-  - `PolicyUncheckedTest`: each status with no path, a throw before and during the walk, an unreadable certificate, a
+  - `ConditionUncheckedTest`: each status with no path, a throw before and during the walk, an unreadable certificate, a
     preload terminal, a path out of date, a path taken away by the search among certificates that are not strict DER →
-    `POLICY_UNCHECKED`; the same with a condition that can distrust nothing in that position → accepted; an unreadable
-    key in each position → `POLICY` where one could be distrusted; a throw once the path was tested → `ENGINE_ERROR` alone; a dated path
+    `DISTRUST_CONDITION_UNCHECKED`; the same with a condition that can distrust nothing in that position → accepted; an unreadable
+    key in each position → `DISTRUST_CONDITION` where one could be distrusted; a throw once the path was tested → `ENGINE_ERROR` alone; a dated path
     in place of another, an issuer unreadable on either or both → not tested; no L1 or L2 generation.
   - `ConditionValuesTest`: a CA's root blocked for leaves from a date on → one second before it accepted, at it and after it rejected; the
     lifetime one second below, at and above a bound; a root by its key, under another certificate of that key too; a root that is not placed, and one above a
@@ -1286,7 +1286,7 @@ tests; **live checks** are informational.
   - `HostNameTest`: each row of §4.1's host table, at each limit; for generated names, `==` and `dnsWithin` in a table equal `hostIn` and `hostSuffixIn`; both beside each other for each row.
     `HostNameFuzzTest`: never throws, an address read is one for the JDK, and every address the JDK writes is read.
   - `ConditionHostTest`: a condition for one host, for all but a suffix, and for a host and a root → on paths, for each row of the host table; `evilcorp.example` is
-    not within `corp.example`; an unknown host → `POLICY` with `restedOnUnknown`, on the leaf ending the search, and lifted by
+    not within `corp.example`; an unknown host → `DISTRUST_CONDITION` with `restedOnUnknown`, on the leaf ending the search, and lifted by
     another root where the condition needs one; the shadow. Every trust-manager overload with a host and without one, `Revokt.evaluate` and an
     `EvaluationRequest`; a TLS handshake over a socket, one whose peer host, SNI and certificate name differ too (`TrustManagerHostTest`).
     `ConditionHostDeviceTest` [emulator]: the socket's host in Conscrypt's handshake, not another name of the certificate.
@@ -1295,24 +1295,24 @@ tests; **live checks** are informational.
     while another host's HTTP/2 connection to the same server is open, and as the target of a redirect.
   - `JavaHttpClientTest` [JVM; in `revokt-okhttp`, whose tests have an HTTP/2 server] and rows of `RevoktKtorJavaTest`, `RevoktKtorCioTest` and `RevoktKtorAndroidTest` (§5.1
     "Shared connections"): a second host of the same server gets a handshake and an evaluation of its own.
-  - `PolicyPropertyTest` [seeded worlds against an independent search for every path]: an accepted chain's reported path is in date,
+  - `ConditionPropertyTest` [seeded worlds against an independent search for every path]: an accepted chain's reported path is in date,
     clean and tested in full; a chain with a clean path in date is accepted; where every rule rejects, a condition
     accepts nothing more; without one, where a root comes from changes nothing.
-  - `PolicyPlatformPathTest`: the platform verifies the clean path → accepted; it throws, answers with another path, another
+  - `ConditionPlatformPathTest`: the platform verifies the clean path → accepted; it throws, answers with another path, another
     issuer, another root, a null or nothing → the hit stands; the same root by name and key → accepted; two clean paths → one
     question; no answer from a delegate that named a path → the hit stands; an anchor trusted for another host alone; a
-    refused path reported for its allowed OneCRL hit → `POLICY_UNCHECKED`; a plain delegate, no host, step 4 failed, a first path out of date; no
+    refused path reported for its allowed OneCRL hit → `DISTRUST_CONDITION_UNCHECKED`; a plain delegate, no host, step 4 failed, a first path out of date; no
     condition → never asked; the shadow shares the answer.
-  - `PolicyPlatformAttackTest`: a platform path that is not strict DER, a failed step 4, no host, an anchor leaf, a PKIX fallback path
-    and a preload path → `POLICY_UNCHECKED` where the platform refuses the path, accepted where it verifies it (never for the
+  - `ConditionPlatformAttackTest`: a platform path that is not strict DER, a failed step 4, no host, an anchor leaf, a PKIX fallback path
+    and a preload path → `DISTRUST_CONDITION_UNCHECKED` where the platform refuses the path, accepted where it verifies it (never for the
     preload path); an exempt anchor on a refused path; over generated chains, an accepted one reports a path the platform verifies
     for the host and the condition spares.
     A path that ends at no shipped root and no anchor of the snapshot (no root, a root missing from the snapshot, a shipped root's
-    name with another key, an MTC authority) → as under a shipped root, with `POLICY_UNCHECKED` where the last certificate is not known
-    to be the root; the root left out has the blocked key → `POLICY_UNCHECKED`; a walked path to a known root that the platform
+    name with another key, an MTC authority) → as under a shipped root, with `DISTRUST_CONDITION_UNCHECKED` where the last certificate is not known
+    to be the root; the root left out has the blocked key → `DISTRUST_CONDITION_UNCHECKED`; a walked path to a known root that the platform
     verifies → accepted; a certificate with a shipped root's name and key that the snapshot lacks → its root unknown.
   - `ConditionAttackRouteTest` [Robolectric, Conscrypt]: a CA certificate signed over a BOOLEAN of 1 or key-usage padding bits, for a
-    host with its own anchors → `POLICY_UNCHECKED`; a path without its root → `POLICY` and `POLICY_UNCHECKED`; a root shipped after `start()` → `POLICY`; a CA of
+    host with its own anchors → `DISTRUST_CONDITION_UNCHECKED`; a path without its root → `DISTRUST_CONDITION` and `DISTRUST_CONDITION_UNCHECKED`; a root shipped after `start()` → `DISTRUST_CONDITION`; a CA of
     one host's configuration → rejected, accepted with an exemption of its anchor.
   - `DistrustConditionTest`: each refusal of §4.1 "The compiled form"; the longest of nested suffixes counts; a suffix of 250 characters and of 251; the round trip; equality; every known value answers as written, and
     an unknown one, alone and with others, as every value. `RevoktCelTest`: each refusal of "The language"; for generated expressions the
@@ -1325,7 +1325,7 @@ tests; **live checks** are informational.
   - `ConditionRouteTest` [Robolectric]: the engine and 3-arg overloads' delegate calls, with and without a condition; a condition on the host, by each.
   - `AlternativePathDeviceTest` [emulator]: Conscrypt answers another path with the same path; a host with its own anchors
     refuses the base configuration's path, and the reverse; a cross-signed CA under a condition → accepted.
-  - `ShadowConditionTest`, and `PolicyPropertyTest`'s worlds: with each pair of conditions, none included, on the two policies → the
+  - `ShadowConditionTest`, and `ConditionPropertyTest`'s worlds: with each pair of conditions, none included, on the two policies → the
     enforced verdict as without a shadow, and the shadow's as its policy gives alone; each key queried once; a budget of its own.
   - `ConditionEvidenceTest` [JDK trust manager, TLS]: an expired twin before and after the real chain → refused; a cross-certificate
     in date → accepted; a shipped, an added and an unknown root; a condition set after `start()` → no root is taken
@@ -1358,7 +1358,7 @@ tests; **live checks** are informational.
     way back included.
 - **Distrust dates** (§4.2; onecrl.md §3 "The distrust dates"; 0.4 gates):
   - `DistrustPathTest`: a leaf issued before a root's date, at it and a second after it → accepted, accepted, then
-    `Rejected(DISTRUST)` in both presets; the matcher alone, at the date, one millisecond and half a second after it and with no
+    `Rejected(DISTRUST_AFTER)` in both presets; the matcher alone, at the date, one millisecond and half a second after it and with no
     readable start → no hit, a hit, a hit; through the evaluator, a start with a fraction or one that is no time → `NOT_DER` alone; another certificate of the root's key → the
     same; a dated intermediate under a root with no date → accepted; an anchor leaf → its own date; a path to a root with no date
     beside the dated one, in both orders → accepted; an expired certificate, decoys that spend the re-walk's budget, an
@@ -1366,16 +1366,16 @@ tests; **live checks** are informational.
     path → rejected; a condition and a date in one policy, on one path and on two → each its own answer; `anchorIn` on a path in
     date → exempted, on one out of date → rejected; no generation → as before, the shadow included.
   - `DistrustUncheckedTest`: a preload terminal, a path out of date, a root or leaf that cannot be read, a throw in the
-    path rules → `DISTRUST_UNCHECKED`, allowed in `DEFAULT` and rejected in `STRICT`; each status with no path → that status's rule
+    path rules → `DISTRUST_AFTER_UNCHECKED`, allowed in `DEFAULT` and rejected in `STRICT`; each status with no path → that status's rule
     alone; a fallback path and a caller's `verifiedPath` → judged alone.
-  - `DistrustPlatformTest`: as `PolicyPlatformPathTest` for the dates; a first path the platform did not name → unchecked until it
-    accepts it; a refused first path beside a dated one it verifies, in both orders and with no host → `DISTRUST`; under a condition, a
-    dated path it verifies beside one out of date → `DISTRUST`, one it refuses beside an expired path with a denylist hit → `DENYLIST`,
+  - `DistrustPlatformTest`: as `ConditionPlatformPathTest` for the dates; a first path the platform did not name → unchecked until it
+    accepts it; a refused first path beside a dated one it verifies, in both orders and with no host → `DISTRUST_AFTER`; under a condition, a
+    dated path it verifies beside one out of date → `DISTRUST_AFTER`, one it refuses beside an expired path with a denylist hit → `DENYLIST`,
     both in the shadow too; dates of an unrelated root beside a refused path → the report and its anchor's exemptions as before; a OneCRL
-    hit lifted by a path the platform refuses → accepted with `DISTRUST_UNCHECKED`; two clean alternatives, the store's refused →
+    hit lifted by a path the platform refuses → accepted with `DISTRUST_AFTER_UNCHECKED`; two clean alternatives, the store's refused →
     rejected; the platform's own path not strict DER and dated, beside
-    one it refuses, dated or not, an expired one or one it accepts with an allowed OneCRL hit → `NOT_DER`; beside a dated one it accepts → `DISTRUST` alone; the budget spent by either search, beside a refused dated path → `PATH_BUDGET_EXCEEDED` beside `NOT_DER`, with no CT finding and no SCT verified; a matcher that fails in either search there → `ENGINE_ERROR` stays;
-    a refused dated path replaced with no budget spent → CT's rule stays, and embedded SCTs are checked over that path's own issuer key, once for the enforced policy and either kind of shadow; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
+    one it refuses, dated or not, an expired one or one it accepts with an allowed OneCRL hit → `NOT_DER`; beside a dated one it accepts → `DISTRUST_AFTER` alone; the budget spent by either search, beside a refused dated path → `PATH_BUDGET_EXCEEDED` beside `NOT_DER`, with no CT finding and no SCT verified; a matcher that fails in either search there → `ENGINE_ERROR` stays;
+    a refused dated path replaced with no budget spent → CT's rule stays, and embedded SCTs are checked over that path's own issuer key, once for the enforced policy and either kind of shadow; every path refused, the first out of date, a dated one in date → `DISTRUST_AFTER` and `DISTRUST_AFTER_UNCHECKED`; a last certificate
     that is neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date →
     no hit and no anchor for an exemption; a dated path in place of a clean one, itself listed by the denylist, OneCRL or a CRLSet →
     that rule too; a delegate that leaves a dated root out → a hit when it verifies the whole path, else unchecked;
@@ -1385,7 +1385,7 @@ tests; **live checks** are informational.
     not, dated or not, listed or not, accepted or not, the platform naming the first (with its root or without), failing or with no host,
     under no condition and one that hits no path, the first or the second, enforced and in the shadow → the same reported path, rules and
     questions, two at most for each policy, one both ask put once; the same where some of the paths go through a certificate that is not strict DER, so that a dated root it hides
-    gives `NOT_DER`; both again with decoys that spend the budget, for one and two paths → `PATH_BUDGET_EXCEEDED` with no path in date, beside any `NOT_DER`; no path dated → only `DISTRUST_UNCHECKED` differs from a run with no dates.
+    gives `NOT_DER`; both again with decoys that spend the budget, for one and two paths → `PATH_BUDGET_EXCEEDED` with no path in date, beside any `NOT_DER`; no path dated → only `DISTRUST_AFTER_UNCHECKED` differs from a run with no dates.
   - `DistrustEvidenceTest`, in `revokt-jsse`: over the JDK's trust manager and real handshakes, a CA certificate under a dated root that is
     not strict DER, beside an expired one under a root with no date → `NOT_DER`, in both orders.
   - `DistrustOldStoreTest` [real certificates]: SSL.com's root cross-signed by Entrust G2, on a store without it → rejected; with
@@ -1394,7 +1394,7 @@ tests; **live checks** are informational.
     verifies, its name in one encoding or two; any other, or a verifier that throws → none.
   - `NamedRootErrorTest`: a verifier that throws for the root's own signature, asked by a condition, the dates, a compiled exemption and all three →
     one `VerifierError`, and the root not known; nobody asks → none; the shadow alone asks → in its verdict alone; the enforced policy alone → in both; another path reported, the platform's path set aside, no path left to report, a `verifiedPath` → one; the verifier asked once at most in every case.
-  - `DistrustLoadTest`, `DistrustStartTest`: each malformed file → `SEED_UNREADABLE` with `dataset = DISTRUST` and no generation, the
+  - `DistrustLoadTest`, `DistrustStartTest`: each malformed file → `SEED_UNREADABLE` with `dataset = DISTRUST_AFTER` and no generation, the
     denylist loaded beside it, and the reverse; absent → no generation and no warning.
   - `DistrustJobTest`: NSS's `certdata.txt` at `b6ab982f` and the history recorded with it → 33 dates, 7 and 26, byte-identical on a second
     run; every other form of the file, of a date or of the history → the job fails; a date gone or later than the previous
@@ -1424,8 +1424,8 @@ tests; **live checks** are informational.
   - `CtCorpusTest` [with the large corpus]: every final certificate of the CT seed valid on 2026-10-29 whose issuer the issuer corpus holds, against Mozilla's list of that
     week: the 38,953 with an SCT extension meet the policy but for one test certificate with an empty list, and none of a sample does under another issuer's key; the 141 without one do not.
 - **M3: the CT rules** (§5.7 "The decision", "The shadow"):
-  - `CtLayerTest`: each row, and each pair of neighbouring rows that can hold together → the earlier one's answer; invented SCTs that name real logs → `CT` where
-    TLS was observed and `CT_UNVERIFIED` where it was not, also with `CT_LIST_UNUSABLE` allowed; `exemptAnchors` covers the two non-answers and not `CT`;
+  - `CtLayerTest`: each row, and each pair of neighbouring rows that can hold together → the earlier one's answer; invented SCTs that name real logs → `CT_NOT_MET` where
+    TLS was observed and `CT_UNVERIFIED` where it was not, also with `CT_LIST_UNUSABLE` allowed; `exemptAnchors` covers the two non-answers and not `CT_NOT_MET`;
     the verifier's failures → findings of their own, any other throw, as the leaf is hashed too → `ENGINE_ERROR` beside a CRLite rejection; `DEFAULT` accepts all of it.
   - `CtDecisionOracleTest`: the table stated a second time over each of 4,320 combinations of root, MTC, list, embedded SCTs and TLS SCTs.
   - `CtExpiredPathTest`: a path with an expired intermediate to an added root → judged, and one in date beside it → reported and judged, or excused under an added root,
@@ -1441,9 +1441,9 @@ tests; **live checks** are informational.
   - `CtCorpusTest` [with the large corpus]: `STRICT` accepts every public leaf above but the one, and answers `CT_UNVERIFIED` for the 141.
   - `EvaluationRequestTest`: `tlsScts` unset, empty and with bytes → three requests that differ, also after `newBuilder()`; a caller's later change of its
     array → not seen; 65,537 bytes → accepted, one more → `build()` throws and the setter does not, until a shorter list replaces it; two lists of one length → unequal; `toString` shows a size and no bytes.
-    `EvaluatorTest`: the same three through `evaluate`, for a verified path and a presented chain → `CT_UNVERIFIED`, `CT`, and `MET`; bytes that are no list → `CT`.
+    `EvaluatorTest`: the same three through `evaluate`, for a verified path and a presented chain → `CT_UNVERIFIED`, `CT_NOT_MET`, and `MET`; bytes that are no list → `CT_NOT_MET`.
   - `TlsSctsTest` [TLS]: a Conscrypt server whose SCTs come only by the TLS extension, under a shipped root. A caller that reads them → `MET`; the same with none sent, or with
-    SCTs made for another leaf, received as sent → `CT`; revokt's trust manager, in a handshake that asks for them → `CT_UNVERIFIED`, refused until exempt by host. All under `STRICT` with `NOT_ENROLLED`,
+    SCTs made for another leaf, received as sent → `CT_NOT_MET`; revokt's trust manager, in a handshake that asks for them → `CT_UNVERIFIED`, refused until exempt by host. All under `STRICT` with `NOT_ENROLLED`,
     `NO_SCTS`, `STALE` and `ISSUER_UNKNOWN_TO_MOZILLA` allowed. Under `STRICT` itself → `MET`, and refused with `NO_SCTS`.
   - `CertificateTransparencyTest`: a running instance under an added root → never judged, also by a policy set later; the first list held → accepted; a first sync
     without a list → `CT_LIST_UNUSABLE`.

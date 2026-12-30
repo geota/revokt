@@ -77,12 +77,12 @@ public enum class DiagnosticCode {
     /**
      * The policy has a [DistrustCondition], and on `AndroidPlatformTrust` a trust manager's delegate is a plain one,
      * which does not name the path it verified: a `WARNING`, since a chain revokt cannot complete there is
-     * `POLICY_UNCHECKED`.
+     * `DISTRUST_CONDITION_UNCHECKED`.
      */
     CONDITION_ON_PLAIN_DELEGATE,
 
     /**
-     * `CT`, `CT_UNVERIFIED` or `CT_LIST_UNUSABLE` rejects and no source provides `CT_LOGS`: a `WARNING`, since without the
+     * `CT_NOT_MET`, `CT_UNVERIFIED` or `CT_LIST_UNUSABLE` rejects and no source provides `CT_LOGS`: a `WARNING`, since without the
      * log list none of the three ever fires, and no certificate is held to Certificate Transparency.
      */
     CT_REJECTS_WITHOUT_LIST,

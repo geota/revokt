@@ -30,7 +30,7 @@ import dev.revokt.Rule as PolicyRule
 
 /**
  * Spec §4.1 "On Android" through a trust manager and real certificates: which delegate calls a policy with a condition
- * makes about another path, from the engine and 3-arg overloads. What the answers decide is `PolicyPlatformPathTest`'s.
+ * makes about another path, from the engine and 3-arg overloads. What the answers decide is `ConditionPlatformPathTest`'s.
  */
 @RunWith(RobolectricTestRunner::class)
 class ConditionRouteTest {
@@ -108,12 +108,12 @@ class ConditionRouteTest {
     }
 
     @Test
-    fun `another path the platform refuses leaves the chain rejected by POLICY, with no retry`() {
+    fun `another path the platform refuses leaves the chain rejected by DISTRUST_CONDITION, with no retry`() {
         for ((name, call) in overloads) {
             val delegate = delegate(accepts = false)
             val manager = trustManager(delegate, condition)
             val e = assertThrows(name, RevoktCertificateException::class.java) { call(manager) }
-            assertEquals(name, PolicyRule.POLICY, (e.verdict as Verdict.Rejected).rule)
+            assertEquals(name, PolicyRule.DISTRUST_CONDITION, (e.verdict as Verdict.Rejected).rule)
             assertEquals(name, listOf(HOST to chain.toList(), HOST to other), delegate.calls)
         }
     }
@@ -135,7 +135,7 @@ class ConditionRouteTest {
                 }
             val manager = trustManager(delegate, condition)
             val e = assertThrows(name, RevoktCertificateException::class.java) { call(manager) }
-            assertEquals(name, PolicyRule.POLICY, (e.verdict as Verdict.Rejected).rule)
+            assertEquals(name, PolicyRule.DISTRUST_CONDITION, (e.verdict as Verdict.Rejected).rule)
             // The walk's own first path, at no host, is asked about too.
             val asked = listOf(chain.toList(), other) + listOf(first).filter { name == hostless.first }
             assertEquals(name, asked, delegate.calls.map { it.second })

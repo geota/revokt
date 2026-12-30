@@ -33,7 +33,7 @@ import kotlin.test.assertTrue
  * the server's free choice of what it presents in which order. Each verdict is held against [World.paths], every path
  * there is by a search of its own. A world is a function of its seed, which every message names.
  */
-class PolicyPropertyTest {
+class ConditionPropertyTest {
     /** One certificate of the world, with what the oracle reads. */
     private class Node(
         val cert: FixtureCert,
@@ -179,7 +179,13 @@ class PolicyPropertyTest {
             }
         }
         // The property says something only where each kind of answer is generated.
-        for (kind in listOf("accepted", "moved", "[POLICY]", "[POLICY_UNCHECKED]", "[POLICY, POLICY_UNCHECKED]")) {
+        for (kind in listOf(
+            "accepted",
+            "moved",
+            "[DISTRUST_CONDITION]",
+            "[DISTRUST_CONDITION_UNCHECKED]",
+            "[DISTRUST_CONDITION, DISTRUST_CONDITION_UNCHECKED]",
+        )) {
             assertTrue(seen.getOrDefault(kind, 0) > WORLDS / 50, "$kind is generated: $seen")
         }
     }
@@ -198,7 +204,7 @@ class PolicyPropertyTest {
         val leafOnly = condition == P256_LEAF || condition == P256_LEAF_SYSTEM
         assertTrue(leafOnly || e.detail().terminalKind == TerminalKind.ANCHOR, at)
         assertTrue(distrusted(e.verdict).none { it.onReportedPath }, at)
-        assertTrue(setOf(Rule.POLICY, Rule.POLICY_UNCHECKED).none { it in e.verdict.rules }, at)
+        assertTrue(setOf(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED).none { it in e.verdict.rules }, at)
     }
 
     @Test
@@ -225,7 +231,10 @@ class PolicyPropertyTest {
                 val none = world.evaluate(policy, AnchorOrigins.NONE).verdict
                 assertEquals(none.rules, v.rules, "seed $seed")
                 assertEquals(none.findings, v.findings, "seed $seed")
-                assertTrue(Rule.POLICY !in v.rules && Rule.POLICY_UNCHECKED !in v.rules, "seed $seed")
+                assertTrue(
+                    Rule.DISTRUST_CONDITION !in v.rules && Rule.DISTRUST_CONDITION_UNCHECKED !in v.rules,
+                    "seed $seed",
+                )
                 assertEquals(emptyList(), distrusted(v), "seed $seed")
             }
         }

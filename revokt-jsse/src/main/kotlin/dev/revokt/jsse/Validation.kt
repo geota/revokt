@@ -191,14 +191,14 @@ private fun conditionOnPlainDelegate(
                 null,
                 "the policy has a distrust condition, and the delegate ${it.javaClass.name} does not name the path " +
                     "it verified: a chain whose intermediate the platform completes and revokt cannot is " +
-                    "POLICY_UNCHECKED, which rejects (spec §4.1); use the platform's own trust manager, or one with " +
-                    "the 3-argument checkServerTrusted",
+                    "DISTRUST_CONDITION_UNCHECKED, which rejects (spec §4.1); use the platform's own trust manager, " +
+                    "or one with the 3-argument checkServerTrusted",
             )
         },
     )
 }
 
-private val CT_RULES = listOf(Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)
+private val CT_RULES = listOf(Rule.CT_NOT_MET, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)
 
 /**
  * `CT_REJECTS_WITHOUT_LIST` (spec §4, §5.7): a CT rule rejects and no source provides the log list, so none of them can
@@ -343,7 +343,7 @@ private fun noFetchingSource(
                 DiagnosticCode.NO_FETCHING_SOURCE,
                 Severity.WARNING,
                 dataset,
-                if (dataset == Dataset.DENYLIST || dataset == Dataset.DISTRUST) {
+                if (dataset == Dataset.DENYLIST || dataset == Dataset.DISTRUST_AFTER) {
                     "required dataset $dataset has a bundled file and no fetching source, so its data changes " +
                         "only when the artifact is replaced and the instance restarted"
                 } else {

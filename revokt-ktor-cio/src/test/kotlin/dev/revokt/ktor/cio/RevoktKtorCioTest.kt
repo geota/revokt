@@ -163,7 +163,7 @@ class RevoktKtorCioTest {
             val revokt = builder(policy = onHost(named)).started()
             val client = track(HttpClient(CIO) { revokt(revokt, TestPki.recordingTrustManager()) })
             val thrown = assertFails(named) { client.fetch(server.url("localhost", "/ok")) }
-            assertEquals(Rule.POLICY to setOf(true), rejection(thrown), named)
+            assertEquals(Rule.DISTRUST_CONDITION to setOf(true), rejection(thrown), named)
         }
         assertEquals(0, server.hits("/ok"))
     }

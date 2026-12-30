@@ -143,7 +143,7 @@ class RevoktValidateTest {
             assertTrue(noLogList in quiet().policy(RevoktPolicy.STRICT).seen(enforcement), "$enforcement")
             assertFalse(noLogList in quiet().policy(RevoktPolicy.DEFAULT).seen(enforcement), "$enforcement")
         }
-        for (rule in listOf(Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)) {
+        for (rule in listOf(Rule.CT_NOT_MET, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)) {
             val one =
                 RevoktPolicy.DEFAULT
                     .newBuilder()

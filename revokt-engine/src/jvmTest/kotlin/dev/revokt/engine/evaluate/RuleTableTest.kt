@@ -157,11 +157,15 @@ class RuleTableTest {
     }
 
     @Test
-    fun `POLICY fires from the path rules and POLICY_UNCHECKED on its own fact, whatever the status`() {
-        assertEquals(setOf(Rule.POLICY), fired(facts().copy(pathRules = setOf(Rule.POLICY))))
+    fun `DISTRUST_CONDITION fires from the path rules, and unchecked on its own fact, whatever the status`() {
+        assertEquals(setOf(Rule.DISTRUST_CONDITION), fired(facts().copy(pathRules = setOf(Rule.DISTRUST_CONDITION))))
         for (status in PathStatus.entries) {
             val f = facts(status, emptyList())
-            assertEquals(fired(f) + Rule.POLICY_UNCHECKED, fired(f.copy(policyUnchecked = true)), "$status")
+            assertEquals(
+                fired(f) + Rule.DISTRUST_CONDITION_UNCHECKED,
+                fired(f.copy(conditionUnchecked = true)),
+                "$status",
+            )
         }
     }
 
@@ -181,7 +185,7 @@ class RuleTableTest {
 
     @Test
     fun `each CT rule fires on the CT layer's answer alone, whatever the status`() {
-        for (rule in listOf(Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)) {
+        for (rule in listOf(Rule.CT_NOT_MET, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)) {
             for (status in PathStatus.entries) {
                 val f = facts(status, emptyList())
                 assertEquals(fired(f) + rule, fired(f.copy(ctRule = rule)), "$status")

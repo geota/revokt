@@ -135,15 +135,15 @@ class CompiledExemptionStageTest : NoPathFixtures() {
     private val firing: Map<Rule, Fires> =
         mapOf(
             Rule.ONECRL to walked(onecrl(i)),
-            Rule.POLICY to
+            Rule.DISTRUST_CONDITION to
                 walked().let { all ->
                     Fires(all.root) { policy, host -> all.evaluate(policy.distrusting(P256_ISSUERS), host) }
                 },
-            Rule.DISTRUST to walked(layers().distrusting(a)),
-            Rule.CT to walked(withLogs(logs), presented = listOf(unlogged, i), tls = ByteString.EMPTY),
+            Rule.DISTRUST_AFTER to walked(layers().distrusting(a)),
+            Rule.CT_NOT_MET to walked(withLogs(logs), presented = listOf(unlogged, i), tls = ByteString.EMPTY),
             Rule.NO_DATA to walked(snapshot(noGeneration())),
             Rule.NO_ISSUER to walked(presented = listOf(end)),
-            Rule.DISTRUST_UNCHECKED to walked(layers().distrusting(cw.root("C")), presented = listOf(end, old)),
+            Rule.DISTRUST_AFTER_UNCHECKED to walked(layers().distrusting(cw.root("C")), presented = listOf(end, old)),
             Rule.NOT_ENROLLED to walked(engine = CrliteQueryResult.NOT_ENROLLED),
             Rule.NO_SCTS to walked(engine = CrliteQueryResult.NO_SCTS),
             Rule.ISSUER_UNKNOWN_TO_MOZILLA to unlisted(listOf(end, i)),
@@ -161,7 +161,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
     }
 
     /** The two that have no root to name: one has no path, the other's root is hidden (§4.2 "Exemptions"). */
-    private val rootless = setOf(Rule.NO_ISSUER, Rule.DISTRUST_UNCHECKED)
+    private val rootless = setOf(Rule.NO_ISSUER, Rule.DISTRUST_AFTER_UNCHECKED)
 
     @Test
     fun `each rule that can be exempted is lifted by the host, and by the root where there is one, and by no other`() {
@@ -191,7 +191,9 @@ class CompiledExemptionStageTest : NoPathFixtures() {
     @Test
     fun `a rule that cannot be exempted takes no compiled exemption`() {
         val refused = Rule.entries.filterNot { it.exemptable }
-        assertTrue(refused.containsAll(listOf(Rule.POLICY_UNCHECKED, Rule.REVOKED, Rule.DENYLIST, Rule.CRLSET)))
+        assertTrue(
+            refused.containsAll(listOf(Rule.DISTRUST_CONDITION_UNCHECKED, Rule.REVOKED, Rule.DENYLIST, Rule.CRLSET)),
+        )
         for (rule in refused) {
             assertFailsWith<IllegalArgumentException>("$rule") {
                 RevoktPolicy.STRICT
@@ -210,11 +212,11 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         val cases =
             mapOf(
                 Rule.ONECRL to walked(onecrl(i, old), presented = out),
-                Rule.DISTRUST to walked(layers().distrusting(a), presented = out),
-                Rule.CT to walked(withLogs(logs), presented = unloggedOut, tls = ByteString.EMPTY),
+                Rule.DISTRUST_AFTER to walked(layers().distrusting(a), presented = out),
+                Rule.CT_NOT_MET to walked(withLogs(logs), presented = unloggedOut, tls = ByteString.EMPTY),
                 Rule.CT_UNVERIFIED to walked(withLogs(logs), presented = unloggedOut),
                 Rule.CT_LIST_UNUSABLE to walked(withLogs(CtFixtures.logs(null)), presented = unloggedOut),
-                Rule.POLICY to
+                Rule.DISTRUST_CONDITION to
                     Fires(a.bytesHash) { policy, host ->
                         walked(presented = out).evaluate(policy.distrusting(P256_ISSUERS), host)
                     },
@@ -388,7 +390,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
             assertEquals(listOf(Rule.NO_SCTS).filter { placed && last != a.bytesHash }, by(but), "$what, but A")
         }
         // The dates cannot place that last root, which hides it from their own two rules alone.
-        for (rule in listOf(Rule.NO_SCTS, Rule.DISTRUST_UNCHECKED)) {
+        for (rule in listOf(Rule.NO_SCTS, Rule.DISTRUST_AFTER_UNCHECKED)) {
             val policy = exempting(rule, anchored(forged.bytesHash))
             val v = platform(listOf(below, forged), policy, layers().distrusting(cw.root("Z"))).verdict
             assertTrue(rule in v.rules, "$rule: ${v.rules}")

@@ -28,7 +28,7 @@ public class RevoktPolicy private constructor(
 
     public val signedSourceFailingAfterMillis: Long = form.signedSourceFailingAfterMillis
 
-    /** Which keys on a path are distrusted (spec §4.1), or null. `POLICY` and `POLICY_UNCHECKED` fire only with one. */
+    /** Which keys on a path are distrusted (spec §4.1), or null. `DISTRUST_CONDITION` and `DISTRUST_CONDITION_UNCHECKED` fire only with one. */
     public val distrustCondition: DistrustCondition? = form.distrustCondition
 
     public fun outcome(rule: Rule): Outcome = form.outcome(rule)
@@ -156,8 +156,8 @@ public class RevoktPolicy private constructor(
 
         /**
          * Distrusts the keys [condition] names (spec §4.1): a certificate it distrusts on the reported path fires
-         * [Rule.POLICY], and an evaluation that could not ask it about a whole path fires [Rule.POLICY_UNCHECKED]. It
-         * replaces the condition in force, which null clears; exemptions of `POLICY` stay.
+         * [Rule.DISTRUST_CONDITION], and an evaluation that could not ask it about a whole path fires [Rule.DISTRUST_CONDITION_UNCHECKED]. It
+         * replaces the condition in force, which null clears; exemptions of `DISTRUST_CONDITION` stay.
          */
         public fun distrustWhen(condition: DistrustCondition?): Builder = apply { distrustCondition = condition }
 

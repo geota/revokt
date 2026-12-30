@@ -63,8 +63,14 @@ class ConditionAttackRouteTest {
                 .newBuilder()
                 .requiredDatasets(emptySet())
                 .distrustWhen(condition)
-                .apply { exempt?.let { exempt(PolicyRule.POLICY, Exemption.anchorIn(listOf(sha256(it.encoded)))) } }
-                .build()
+                .apply {
+                    exempt?.let {
+                        exempt(
+                            PolicyRule.DISTRUST_CONDITION,
+                            Exemption.anchorIn(listOf(sha256(it.encoded))),
+                        )
+                    }
+                }.build()
         val revokt =
             Revokt
                 .builder()
@@ -189,7 +195,7 @@ class ConditionAttackRouteTest {
         val factory = CertificateFactory.getInstance("X.509", conscrypt)
         for ((name, der) in variants(ca.der)) {
             val copy = factory.generateCertificate(der.inputStream()) as X509Certificate
-            val rule = if (name == "strict") PolicyRule.POLICY else PolicyRule.POLICY_UNCHECKED
+            val rule = if (name == "strict") PolicyRule.DISTRUST_CONDITION else PolicyRule.DISTRUST_CONDITION_UNCHECKED
             assertEquals(name, setOf(rule), rules(perHost(), both, listOf(leaf.x509, copy, cross.x509)))
         }
     }
@@ -218,10 +224,10 @@ class ConditionAttackRouteTest {
         val ca = pki.issue("P-256 CA", strong, ca = true)
         val chain = listOf(pki.issue(HOST, ca, ca = false).x509, ca.x509)
         val system = condition(everyRoot = false)
-        val rejected = setOf(PolicyRule.POLICY)
+        val rejected = setOf(PolicyRule.DISTRUST_CONDITION)
         withStore(mapOf("system:1" to strong.x509)) {
             assertEquals(rejected, rules(AnsweringDelegate(arrayOf(strong.x509)) { it + strong.x509 }, system, chain))
-            val open = rejected + PolicyRule.POLICY_UNCHECKED
+            val open = rejected + PolicyRule.DISTRUST_CONDITION_UNCHECKED
             assertEquals(open, rules(AnsweringDelegate(arrayOf(strong.x509)) { it }, system, chain))
         }
         val since = AnsweringDelegate(arrayOf(weak.x509)) { it + strong.x509 }
@@ -243,7 +249,7 @@ class ConditionAttackRouteTest {
         val delegate = AnsweringDelegate(arrayOf(strong.x509)) { it + weak.x509 }
         withStore(mapOf("system:1" to strong.x509)) {
             val system = condition(everyRoot = false)
-            assertEquals(setOf(PolicyRule.POLICY), rules(delegate, system, chain))
+            assertEquals(setOf(PolicyRule.DISTRUST_CONDITION), rules(delegate, system, chain))
             assertEquals(emptySet<PolicyRule>(), rules(delegate, system, chain, exempt = weak.x509))
         }
     }

@@ -197,7 +197,7 @@ class TlsSctsTest : CtFixtures() {
                 assertContentEquals(scts ?: ByteArray(0), seen.scts, name)
                 for (request in seen.asked()) {
                     val v = assertIs<Verdict.Rejected>(revokt.evaluator.evaluate(request), name)
-                    assertEquals(CtStatus.NOT_MET to Rule.CT, ctStatus(v) to v.rule, name)
+                    assertEquals(CtStatus.NOT_MET to Rule.CT_NOT_MET, ctStatus(v) to v.rule, name)
                 }
             }
         }

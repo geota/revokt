@@ -38,6 +38,73 @@ class RuleGrowabilityTest {
         for (f in fragments) assertTrue(f in found.single(), "'$f' not in ${found.single()}")
     }
 
+    /** [text] with the renames of B304 undone ([old]) or made: a rule's name, and the name that a rule, a layer and a dataset share. */
+    private fun spelled(text: String, old: Boolean): String =
+        text.lines().joinToString("\n") { line ->
+            val cells = line.split("\t")
+            cells.withIndex().joinToString("\t") { (column, cell) ->
+                val renames =
+                    when {
+                        cells.size == 11 && column == 0 -> RULES + DATED
+                        cells.size == 11 && column == 2 || cells.size == 4 && column == 1 -> listOf(DATED)
+                        else -> emptyList()
+                    }
+                renames.firstOrNull { cell == if (old) it.second else it.first }?.let { if (old) it.first else it.second } ?: cell
+            }
+        }
+
+    private val before = spelled(committed, old = true)
+    private val after = spelled(committed, old = false)
+
+    @Test
+    fun `the renames of B304 are allowed, all of them and each rule's alone`() {
+        assertTrue(before != after)
+        assertEquals(emptyList(), problems(after, minor = "0.4", base = before))
+        for ((old, new) in RULES) {
+            assertEquals(emptyList(), problems(before.replace("\n$old\t", "\n$new\t"), minor = "0.4", base = before), old)
+        }
+        // A fixture that has not made them yet still compares equal, and the way back is a removal.
+        assertEquals(emptyList(), problems(before, minor = "0.4", base = before))
+        assertTrue(problems(before, minor = "0.4", base = after).any { "rule DISTRUST_CONDITION was removed" in it })
+    }
+
+    @Test
+    fun `a rename of B304 that changes anything else is rejected for that change`() {
+        val changes =
+            mapOf(
+                "class" to "NON_ANSWER",
+                "layer" to "CRLITE",
+                "exemptable" to "false",
+                "emptyPath" to "true",
+                "basicReason" to "REVOKED",
+                "introducedIn" to "0.3",
+                "flippedIn.STRICT" to "0.4",
+                "DEFAULT" to "ALLOW",
+            )
+        for ((column, value) in changes) {
+            assertOne(problems(withRule(after, "DISTRUST_AFTER", column to value), minor = "0.4", base = before), "rule DISTRUST_AFTER", column)
+        }
+        val lines = after.lines().toMutableList()
+        val a = lines.indexOfFirst { it.startsWith("DISTRUST_CONDITION\t") }
+        val b = lines.indexOfFirst { it.startsWith("DISTRUST_AFTER\t") }
+        lines[a] = lines[b].also { lines[b] = lines[a] }
+        assertOne(problems(lines.joinToString("\n"), minor = "0.4", base = before), "reordered", "DISTRUST_AFTER now stands where DISTRUST_CONDITION stood")
+        val stale = after.replace("STRICT\tDISTRUST_AFTER\t-\t-", "STRICT\tDISTRUST_AFTER\t-\t1")
+        assertOne(problems(stale, minor = "0.4", base = before), "row STRICT/DISTRUST_AFTER")
+    }
+
+    @Test
+    fun `a rename that B304 does not list, or onto a name the base has, is rejected`() {
+        val unlisted = problems(after.replace("\nCRLSET\t", "\nCHROME_SET\t"), minor = "0.4", base = before)
+        assertTrue(unlisted.any { "rule CRLSET was removed" in it }, "$unlisted")
+        val other = problems(before.replace("\nPOLICY\t", "\nCONDITION\t"), minor = "0.4", base = before)
+        assertTrue(other.any { "rule POLICY was removed" in it }, "$other")
+        // With both names in the base, the old one going is a removal and no rename.
+        val both = addAfter(before, "CT", after.lines().first { it.startsWith("CT_NOT_MET\t") })
+        val dropped = both.lines().filterNot { it.startsWith("CT\t") }.joinToString("\n")
+        assertOne(problems(dropped, minor = "0.4", base = both), "rule CT was removed")
+    }
+
     @Test
     fun `an unchanged fixture is allowed`() {
         assertEquals(emptyList(), problems(committed))
@@ -64,10 +131,10 @@ class RuleGrowabilityTest {
         // The committed fixture against itself without the 0.4 rows: the diff this minor makes.
         val rules04 =
             setOf(
-                "DENYLIST", "ONECRL", "CRLSET", "ISSUER_UNKNOWN_TO_MOZILLA", "MTC_UNCHECKED", "POLICY", "POLICY_UNCHECKED",
-                "DISTRUST", "DISTRUST_UNCHECKED", "CT", "CT_UNVERIFIED", "CT_LIST_UNUSABLE",
+                "DENYLIST", "ONECRL", "CRLSET", "ISSUER_UNKNOWN_TO_MOZILLA", "MTC_UNCHECKED", "DISTRUST_CONDITION",
+                "DISTRUST_CONDITION_UNCHECKED", "DISTRUST_AFTER", "DISTRUST_AFTER_UNCHECKED", "CT_NOT_MET", "CT_UNVERIFIED", "CT_LIST_UNUSABLE",
             )
-        val m2Datasets = setOf("INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST", "DISTRUST", "CT_LOGS")
+        val m2Datasets = setOf("INTERMEDIATES", "ONECRL", "CRLSET", "DENYLIST", "DISTRUST_AFTER", "CT_LOGS")
         val before =
             committed.lines().filterNot { line ->
                 val cells = line.split("\t")
@@ -82,9 +149,9 @@ class RuleGrowabilityTest {
         val later = committed.replace("\t0.4\t", "\t1.1\t")
         assertEquals(18, problems(later, minor = "1.1", base = before).count { "is REJECT" in it && "set it to ALLOW" in it })
         // A REJECT row still needs flippedIn null, and an outcome is ALLOW or REJECT.
-        val flipped = addAfter(committed, "CT", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t0.4\t-\tREJECT\tREJECT")
+        val flipped = addAfter(committed, "CT_NOT_MET", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t0.4\t-\tREJECT\tREJECT")
         assertOne(problems(flipped, minor = "0.4"), "new rule NEW_EVIDENCE", "flippedIn.DEFAULT")
-        val unknown = addAfter(committed, "CT", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t-\t-\tDENY\tREJECT")
+        val unknown = addAfter(committed, "CT_NOT_MET", "NEW_EVIDENCE\tEVIDENCE\tCRLITE\tfalse\tfalse\tREVOKED\t0.4\t-\t-\tDENY\tREJECT")
         assertOne(problems(unknown, minor = "0.4"), "new rule NEW_EVIDENCE: DEFAULT is DENY")
     }
 
@@ -250,5 +317,17 @@ class RuleGrowabilityTest {
     fun `check enforces the contract from 0 3 on, and on a version it cannot read`() {
         for (v in listOf("0.1.0-SNAPSHOT", "0.2.0", "0.2-SNAPSHOT")) assertEquals(false, RuleGrowability.enforcedAt(v), v)
         for (v in listOf("0.3.0-SNAPSHOT", "0.4.1", "1.0.0", "2.0-SNAPSHOT", "x.y", "")) assertEquals(true, RuleGrowability.enforcedAt(v), v)
+    }
+
+    private companion object {
+        /** The renames of B304, old to new, spelled out here so that the gate's own list cannot vouch for itself. */
+        val RULES =
+            listOf(
+                "POLICY" to "DISTRUST_CONDITION",
+                "POLICY_UNCHECKED" to "DISTRUST_CONDITION_UNCHECKED",
+                "CT" to "CT_NOT_MET",
+                "DISTRUST_UNCHECKED" to "DISTRUST_AFTER_UNCHECKED",
+            )
+        val DATED = "DISTRUST" to "DISTRUST_AFTER"
     }
 }

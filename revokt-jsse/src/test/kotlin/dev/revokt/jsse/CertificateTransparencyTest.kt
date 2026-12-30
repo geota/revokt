@@ -48,7 +48,7 @@ class CertificateTransparencyTest {
     private val rejecting: RevoktPolicy =
         RevoktPolicy.DEFAULT
             .newBuilder()
-            .rule(Rule.CT, Outcome.REJECT)
+            .rule(Rule.CT_NOT_MET, Outcome.REJECT)
             .rule(Rule.CT_UNVERIFIED, Outcome.REJECT)
             .rule(Rule.CT_LIST_UNUSABLE, Outcome.REJECT)
             .build()
@@ -146,6 +146,6 @@ class CertificateTransparencyTest {
     }
 
     private companion object {
-        val CT_RULES = setOf(Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)
+        val CT_RULES = setOf(Rule.CT_NOT_MET, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)
     }
 }

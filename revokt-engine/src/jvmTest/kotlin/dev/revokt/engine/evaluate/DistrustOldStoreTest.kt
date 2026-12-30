@@ -45,7 +45,7 @@ class DistrustOldStoreTest {
                     """{"distrustFormat":1,"date":"2027.01.04","inputs":[],"anchors":[{"spkiSha256":"$key","distrustAfter":1664582400}]}"""
                         .encodeToByteArray(),
                 )
-            GenerationSnapshot(it.generationEpoch, it.datasets + (Dataset.DISTRUST to file.generation()))
+            GenerationSnapshot(it.generationEpoch, it.datasets + (Dataset.DISTRUST_AFTER to file.generation()))
         }
 
     private fun evaluate(
@@ -73,7 +73,7 @@ class DistrustOldStoreTest {
     fun `so does the server's own, and without either the dated root is all there is`() {
         assertEquals(emptySet(), evaluate(listOf(leaf, byEntrust, bySslCom), emptyList()).rules)
         val v = assertIs<Verdict.Rejected>(evaluate(listOf(leaf, byEntrust), emptyList()))
-        assertEquals(setOf(Rule.DISTRUST), v.rules)
+        assertEquals(setOf(Rule.DISTRUST_AFTER), v.rules)
     }
 
     private fun der(name: String): ByteArray {
