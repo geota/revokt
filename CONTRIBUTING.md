@@ -638,7 +638,8 @@ each, rewrite it while the news holds, close it once the pins are current, and s
 
 **Test conventions.**
 - Names: with a §9 fixture, `` `<§9 list> (<id>) <behaviour>` `` (`` `walker (k) same-key decoy with garbage signature` ``;
-  the list name disambiguates §9's several lettered lists); without one, `` `<area> <behaviour>` ``. Kotlin
+  the list name disambiguates §9's several lettered lists), or `(<id>, part)` when it covers only some of the row's
+  columns ([`docs/dev/fixtures.md`](docs/dev/fixtures.md)); without one, `` `<area> <behaviour>` ``. Kotlin
   backtick names in test sources; no `@DisplayName`.
 - **A bug fix starts with the failing test** (first commit red, second commit green; the PR's Tests section
   names the red run). A fix without a test needs a maintainer's written exception in the PR.

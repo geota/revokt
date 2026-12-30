@@ -22,7 +22,7 @@
 - [x] (dl2)
 - [x] (dl3)
 
-## walker fixtures: 77 / 83 implemented
+## walker fixtures: 74 / 83 implemented, 3 in part
 
 - [x] (a)
 - [x] (b)
@@ -100,9 +100,9 @@
 - [ ] (an)
 - [ ] (ao)
 - [ ] (ap)
-- [x] (aq)
-- [x] (ar)
-- [x] (as)
+- [ ] (aq), in part
+- [ ] (ar), in part
+- [ ] (as), in part
 - [x] (at)
 - [x] (au)
 - [x] (av)
@@ -137,5 +137,5 @@ The re-decision threshold is 10^-4 of the unexpired leaves of index issuers (spe
 
 ## Totals
 
-- implemented-fixtures: 88
+- implemented-fixtures: 85
 - fixtures-in-spec: 101

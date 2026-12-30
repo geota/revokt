@@ -4,6 +4,9 @@ Test names carry the spec's §9 fixture id so `./gradlew specStatus` can count t
 
 - with a §9 fixture: `` `<list> (<id>) <behaviour>` ``, where `<list>` is `walker` or `data-path` (the §9 bullet the
   id comes from; `walker (k) same-key decoy with garbage signature`);
+- when the test covers only some of the row's columns (the walk and not the verdict, say):
+  `` `<list> (<id>, part) <behaviour>` ``. A row with no other test is listed "in part" and not counted. The test that
+  covers the rest takes the plain id;
 - without one: `` `<area> <behaviour>` `` (`limits match the spec 5-1 table`; no `§` or other characters the native
   test runner rejects in a name).
 

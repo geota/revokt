@@ -26,6 +26,33 @@ class SpecStatusTaskTest {
     }
 
     @Test
+    fun `a row whose tests all say part is listed in part and not counted, until one covers the row (#162)`() {
+        val root = kotlin.io.path.createTempDirectory("spec-status").toFile()
+        try {
+            val plan = root.resolve("plan.md").apply { writeText("- **Walker fixtures**: (a) x; (b) y; (c) z; (d) w\n") }
+            val core = root.resolve("core.md").apply { writeText("") }
+            val tests = root.resolve("src/FixtureTest.kt").apply { parentFile.mkdirs() }
+            tests.writeText("fun `walker (a) whole`() fun `walker (b, part) the walk`() fun `walker (c, part) x`() fun `walker (c) y`()")
+            val written = root.resolve("status.md")
+            task().apply {
+                spec.set(core)
+                testPlan.set(plan)
+                testRoots.from(root.resolve("src"))
+                output.set(written)
+                checkOnly.set(false)
+                rootDir.set(root)
+                run()
+            }
+            val lines = written.readLines()
+            assertTrue("## walker fixtures: 2 / 4 implemented, 1 in part" in lines, lines.joinToString("\n"))
+            assertEquals(listOf("- [x] (a)", "- [ ] (b), in part", "- [x] (c)", "- [ ] (d)"), lines.filter { it.startsWith("- [") })
+            assertTrue("- implemented-fixtures: 2" in lines)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `milestone rows come from the §11 table`() {
         val spec = """
             | Release | Scope | Estimate |

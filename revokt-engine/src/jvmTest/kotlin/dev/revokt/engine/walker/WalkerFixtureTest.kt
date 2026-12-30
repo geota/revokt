@@ -10,7 +10,8 @@ import kotlin.test.assertTrue
 /**
  * The expected Walk column of the §9 walker fixtures, in the walker-only harness (spec §9, §5.1): one test per row id,
  * every case of the row, the cross-call memo cleared. The rows themselves are [WalkerFixturesAToR] and
- * [WalkerFixturesS1ToAj].
+ * [WalkerFixturesS1ToAj]. Rows (aq), (ar) and (as) say `part` (docs/dev/fixtures.md): no test checks their `Finding.Path`
+ * fields and verdict, and [RecordedFixtureTest] checks their status and reason with the fallback disabled only.
  */
 class WalkerFixtureTest {
     private fun run(rows: List<WalkerFixture>): List<Walk> {
@@ -200,17 +201,17 @@ class WalkerFixtureTest {
     }
 
     @Test
-    fun `walker (aq) an issuer that is not an anchor must be a CA`() {
+    fun `walker (aq, part) an issuer that is not an anchor must be a CA`() {
         assertEquals(12, run(WalkerFixturesAq.aq()).size)
     }
 
     @Test
-    fun `walker (ar) an issuer must respect pathLenConstraint, keyCertSign and extKeyUsage`() {
+    fun `walker (ar, part) an issuer must respect pathLenConstraint, keyCertSign and extKeyUsage`() {
         assertEquals(16, run(WalkerFixturesAr.ar()).size)
     }
 
     @Test
-    fun `walker (as) an issuer's nameConstraints, an anchor's included, bind every certificate below it`() {
+    fun `walker (as, part) an issuer's nameConstraints, an anchor's included, bind every certificate below it`() {
         assertEquals(45, run(WalkerFixturesAs.`as`()).size)
     }
 }
