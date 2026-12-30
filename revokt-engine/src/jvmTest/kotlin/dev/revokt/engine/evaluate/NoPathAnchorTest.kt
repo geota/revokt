@@ -176,6 +176,8 @@ class NoPathAnchorTest : NoPathFixtures() {
             // SHA-1, and PSS without parameters: refused, not evaluated.
             Triple(SHA1_RSA, invalid, true),
             Triple(PSS_OID, invalid, true),
+            // id-MLDSA65-ECDSA-P256-SHA512: only a key under that OID makes it, so no anchor with an RSA or EC key did.
+            Triple("1.3.6.1.5.5.7.6.45", unsupported, false),
         )) {
             val sub = refusedUnder(rsa, oid)
             val f = fixture(ders(below(sub), sub), listOf(rsa, pss, ec, elsewhere))

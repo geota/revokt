@@ -506,7 +506,7 @@ tests; **live checks** are informational.
   to X whose key family fits; X signed by A with SHA-1, SHA3-256, PSS of another salt or MGF1 hash, or a negative ECDSA
   INTEGER, `INVALID` to the verifier and accepted by the JDK → a hit for A and none for an unrelated anchor; an undecided signature on a certificate the parser rejects, or a presented certificate
   that cannot be split, is over `MAX_CERT_BYTES` or whose read throws → a hit for any listed anchor; at most `MAX_EXPLORED` verifications, a repeated certificate verified once, and past them a certificate the parser rejects → a hit for a listed anchor whose
-  key family fits; a private CA with small serials signing in any of those ways → no `CRLSET`; the property (`NoPathPropertyTest`): while a listed I is presented, or a listed A issued the chain, no sub-CA, leaf or other certificate its key
+  key family fits; X under a composite ML-DSA signature OID (RFC 10073), undecided → none for an RSA or EC anchor; a private CA with small serials signing in any of those ways → no `CRLSET`; the property (`NoPathPropertyTest`): while a listed I is presented, or a listed A issued the chain, no sub-CA, leaf or other certificate its key
   holder adds makes the verdict an accept, for each dataset and preset, one to three unlisted certificates out of date for the
   listed one's name and key under another anchor included; **(np8)** (§5.1 step 7 "With no path"; `NoPathCrliteTest`) leaf → X as in (np1), the leaf `REVOKED` under X's key → `Rejected(REVOKED)` in both presets,
   `rules = {REVOKED, NO_ISSUER}`, the one `Finding.Crlite` X's, wherever X stands in the presented chain; any other answer, `REVOKED` under a presented key that did not sign the leaf, or an undecided signature → `NO_ISSUER` alone and no

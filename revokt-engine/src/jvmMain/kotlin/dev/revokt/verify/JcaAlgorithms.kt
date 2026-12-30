@@ -79,7 +79,7 @@ internal object JcaAlgorithms {
                 .associate { (i, name) -> "$NIST_SIG.${20 + i}" to name }
 
     /**
-     * The composite ML-DSA signatures of draft-ietf-lamps-pq-composite-sigs (id-MLDSA44-RSA2048-PSS-SHA256 to
+     * The composite ML-DSA signatures of RFC 10073 (id-MLDSA44-RSA2048-PSS-SHA256 to
      * id-MLDSA87-ECDSA-P521-SHA512): not one JCA operation (Appendix A), so only a provider registering the OID
      * itself verifies one; under the JDK's providers each is unsupported.
      */

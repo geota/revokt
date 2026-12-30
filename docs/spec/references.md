@@ -153,6 +153,11 @@ Appendix A of the spec: what was verified against live sources and reference cod
   JDK 24 ships ML-DSA (backported in 17.0.21 and 21.0.13). No provider of JDK 17.0.21, 21.0.13 or 27 registers
   SLH-DSA or a composite OID (revision 51). A composite signature is not one operation of the JDK's providers, so
   only a provider registering the composite OID verifies one.
+  - **Composite ML-DSA in X.509** is [RFC 10073](https://www.rfc-editor.org/rfc/rfc10073.html) (Proposed Standard,
+    November 2026; draft-ietf-lamps-pq-composite-sigs until then). Its section 6 gives 18 OIDs, `1.3.6.1.5.5.7.6.37` to
+    `.54`, and IANA's [registry](https://www.iana.org/assignments/smi-numbers/smi-numbers.xhtml#smi-numbers-1.3.6.1.5.5.7.6)
+    "SMI Security for PKIX Algorithms" lists the same 18 for that RFC (both read on 2026-12-30). One OID names the key and
+    the signature, with the parameters absent (section 5.3).
   - **Conscrypt uber 2.7.0 and 2.8.0** (revision 51; both register the same set). Probed on JDK 17.0.21 and 21.0.13
     with a single-file Java program over the Gradle-cached jars. It lists the provider's `Signature`, `KeyFactory`
     and `KeyPairGenerator` services and their `Alg.Alias` entries, then looks each algorithm up by name, bare OID and
@@ -162,11 +167,11 @@ Appendix A of the spec: what was verified against live sources and reference cod
     - **SLH-DSA-SHA2-128s:** registered by name only, with no OID alias for 2.16.840.1.101.3.4.3.20 (the OID its
       own keys encode). It also registers a HashSLH-DSA `SLH-DSA-SHA2-128S-WITH-SHA384`, by name only. Only a
       Conscrypt-made signature was checked, since none of those JDKs makes one.
-    - **15 composite ML-DSA OIDs** of draft-ietf-lamps-pq-composite-sigs: `1.3.6.1.5.5.7.6.37`–`.46`, `.48`,
+    - **15 composite ML-DSA OIDs** of RFC 10073: `1.3.6.1.5.5.7.6.37`–`.46`, `.48`,
       `.49` and `.52`–`.54` (not `.47`, `.50` or `.51`). Each is registered for `Signature`, `KeyFactory` and
       `KeyPairGenerator` under a name such as `MLDSA44-RSA2048-PSS-SHA256`, with a bare OID alias but no
       `OID.`-prefixed one. Each round-trips a Conscrypt-made key and signature, and the key's SPKI
-      carries the OID. **Unverified:** whether Conscrypt's composite key and signature encodings match draft -19.
+      carries the OID. **Unverified:** whether Conscrypt's composite key and signature encodings match RFC 10073.
       The round trip shows only that Conscrypt agrees with itself; no draft test vector or other implementation
       was checked.
     - **PSS:** there is no `RSASSA-PSS` `Signature` or `KeyFactory` and no `id-RSASSA-PSS` alias. PSS is registered
@@ -213,7 +218,7 @@ Appendix A of the spec: what was verified against live sources and reference cod
     point written out as a certificate's SPKI, which BC's `KeyFactory` decodes and its `Signature` runs over (#588; until
     then the key was built through the installed providers' `AlgorithmParameters` and `KeyFactory`, and on Android API
     28 `AlgorithmParameters` refuses an `ECGenParameterSpec` naming the curve by OID, so every curve was `UNSUPPORTED`).
-    **Unverified:** whether BC's composite encodings match draft -19.
+    **Unverified:** whether BC's composite encodings match RFC 10073.
   - **PSS salt on the JDK** (no longer reached: §3 fixes the salt at the hash length; revision 51, a scratch `jvmTest` at `5d419cc` on 21.0.13, 2048-bit key, SHA-256 and MGF1
     with SHA-256): `RSASSA-PSS` throws `InvalidAlgorithmParameterException` for salts of 2,048 and 2,049 bytes, and
     `ArithmeticException` from 2,147,483,614 up to `Int.MAX_VALUE`. The verifier gives `INVALID` for each.

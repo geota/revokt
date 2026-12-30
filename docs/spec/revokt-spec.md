@@ -131,9 +131,10 @@ produced `VERIFIED` (presented junk keys are server-chosen; entry count exposed)
 server-chosen exception: an OID in `unsupportedOids()` → `UNSUPPORTED`; any
 `GeneralSecurityException` on a supported OID → `INVALID`; any `RuntimeException` from the provider
 → `INVALID` plus `Finding.VerifierError`. Signature OIDs: RSA PKCS#1 SHA-2, `id-RSASSA-PSS`, ECDSA
-SHA-2, Ed25519/448, ML-DSA-44/65/87 (RFC 9881), SLH-DSA, composite as drafts settle. An OID outside these tables
+SHA-2, Ed25519/448, ML-DSA-44/65/87 (RFC 9881), SLH-DSA, and composite ML-DSA: the 18 OIDs of RFC 10073,
+`1.3.6.1.5.5.7.6.37` to `.54` (`KeyFamilyTest`). An OID outside these tables
 is never in `unsupportedOids()` and is `INVALID`, as `sha1WithRSAEncryption` is. Key OIDs:
-`rsaEncryption`, `id-ecPublicKey` with named curves, Ed25519/448, ML-DSA, SLH-DSA; an `id-RSASSA-PSS` key is outside
+`rsaEncryption`, `id-ecPublicKey` with named curves, Ed25519/448, ML-DSA, SLH-DSA, those 18; an `id-RSASSA-PSS` key is outside
 them, so `INVALID` under every provider.
 Key families (they order `CandidateIndex.related()`, §5.1, and rule out an issuer in onecrl.md §4 "With no path"): RSA = {`rsaEncryption`} ↔ {RSA PKCS#1, PSS}; EC ↔
 ECDSA; EdDSA, ML-DSA, SLH-DSA, composite: key OID equals signature OID; unknown compatible with
@@ -187,7 +188,7 @@ signature under that key and rejects `(r, s) = (1, 1)`. The names are:
 
 What these lookups give under Conscrypt 2.7.0 and 2.8.0, and the 20 OIDs `unsupportedOids()` then lists, is in
 Appendix A. **Composite encoding, unverified:** the probe checks only that a service exists, so if Conscrypt's
-composite key and signature encodings differ from draft -19 (not checked, Appendix A), the probe reports the OID supported and a real draft-19 certificate is
+composite key and signature encodings differ from RFC 10073 (not checked, Appendix A), the probe reports the OID supported and a real RFC 10073 certificate is
 `INVALID` (its key does not decode or its signature does not verify), not `UNSUPPORTED`.
 
 **Purity gate.** `linuxX64()` only when `revokt.purityGate` is present; never published; BCV

@@ -23,7 +23,8 @@ class KeyFamilyTest {
     private val sameOid =
         mapOf("1.3.101.112" to KeyFamily.EDDSA, "1.3.101.113" to KeyFamily.EDDSA) +
             (17..19).associate { "2.16.840.1.101.3.4.3.$it" to KeyFamily.ML_DSA } +
-            (20..31).associate { "2.16.840.1.101.3.4.3.$it" to KeyFamily.SLH_DSA }
+            (20..31).associate { "2.16.840.1.101.3.4.3.$it" to KeyFamily.SLH_DSA } +
+            (37..54).associate { "1.3.6.1.5.5.7.6.$it" to KeyFamily.COMPOSITE }
 
     private fun keyed(keyOid: String): Cert =
         WalkerCerts.cert(der(SymName("Root"), SymName("Root"), key = SymKey(11, keyOid.hashCode(), keyOid)))
@@ -43,7 +44,8 @@ class KeyFamilyTest {
             "",
             "1.2.840.10040.4.1",
             "1.2.840.113549.1.1.7",
-            "1.3.6.1.5.5.7.6.37",
+            "1.3.6.1.5.5.7.6.36",
+            "1.3.6.1.5.5.7.6.55",
             "2.16.840.1.101.3.4.3.32",
         )) {
             assertEquals(KeyFamily.UNKNOWN, KeyFamily.ofKey(oid), oid)
@@ -76,6 +78,7 @@ class KeyFamilyTest {
                     when (f) {
                         KeyFamily.EDDSA -> listOf("ED25519", "ED448")
                         KeyFamily.ML_DSA -> listOf("ML-DSA")
+                        KeyFamily.COMPOSITE -> listOf("MLDSA")
                         else -> listOf("SLH-DSA")
                     }
                 }
@@ -105,11 +108,12 @@ class KeyFamilyTest {
         val ed25519 = keyed("1.3.101.112")
         val mlDsa44 = keyed("2.16.840.1.101.3.4.3.17")
         val slhDsa = keyed("2.16.840.1.101.3.4.3.20")
+        val mlDsa44Ed25519 = keyed("1.3.6.1.5.5.7.6.39")
         val unknown = keyed("1.3.6.1.4.1.99999.91.1")
         val sha256Rsa = "1.2.840.113549.1.1.11"
         val pssSig = "1.2.840.113549.1.1.10"
         val ecdsa = "1.2.840.10045.4.3.2"
-        val keys = listOf(rsa, pss, ec, ed25519, mlDsa44, slhDsa, unknown)
+        val keys = listOf(rsa, pss, ec, ed25519, mlDsa44, slhDsa, mlDsa44Ed25519, unknown)
         val table =
             mapOf(
                 sha256Rsa to setOf(rsa, pss, unknown),
@@ -121,6 +125,9 @@ class KeyFamilyTest {
                 "2.16.840.1.101.3.4.3.18" to setOf(pss, unknown),
                 "2.16.840.1.101.3.4.3.20" to setOf(slhDsa, pss, unknown),
                 "2.16.840.1.101.3.4.3.21" to setOf(pss, unknown),
+                // A composite key makes no signature of its components, and no component key makes a composite one.
+                "1.3.6.1.5.5.7.6.39" to setOf(mlDsa44Ed25519, pss, unknown),
+                "1.3.6.1.5.5.7.6.40" to setOf(pss, unknown),
                 "1.3.6.1.4.1.99999.91.2" to keys.toSet(),
                 "" to keys.toSet(),
             )

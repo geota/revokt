@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 revokt contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# Link checks (lychee; docs/dev/local.md): web URLs and #anchors in the Markdown files. Local only, never in CI.
+extensions = ["md"]
+include_fragments = "full"
+no_progress = true
+cache = true
+max_cache_age = "1d"
