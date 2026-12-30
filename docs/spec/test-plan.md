@@ -1037,7 +1037,9 @@ tests; **live checks** are informational.
     each other, the 3-arg return equals the list OkHttp 5.5.1's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors))
     .clean(chain, host)` returns, and OkHttp 4.12's where no presented signer is an end entity, or both throw (a
     `CertificateException` here, `SSLPeerUnverifiedException` there); a presented end-entity certificate that signs the
-    leaf is not followed, as OkHttp 5 refuses it (4.12 follows it);
+    leaf is not followed, as OkHttp 5 refuses it (4.12 follows it); an accepted root of `pathLenConstraint` 0 over its own
+    key rollover certificate or an intermediate, and one without basicConstraints → the path with the root once, as 4.12
+    (OkHttp 5 throws "Certificate chain too long");
     `verifiedChain` over a plain delegate → null, and over an extended one (a fake declaring the 3-arg method) → its
     list; `isSameTrustConfiguration` over a plain delegate → `false`; a `getAcceptedIssuers()` that throws at a call
     before the snapshot → `CertificateException`; an accepted anchor that is not self-signed → the path ends at it; a

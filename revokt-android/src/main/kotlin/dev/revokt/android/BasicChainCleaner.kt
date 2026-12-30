@@ -21,7 +21,8 @@
 //
 // Modified by revokt contributors, 2026: ported to one internal class; SSLPeerUnverifiedException thrown as
 // CertificateException with the same message; an empty chain is a CertificateException; the unused host argument
-// dropped; the labelled continue written as return@repeat.
+// dropped; the labelled continue written as return@repeat; the self-signature of a trusted certificate tested without its
+// basic constraints.
 
 package dev.revokt.android
 
@@ -41,8 +42,9 @@ import javax.security.auth.x500.X500Principal
  * whose `basicConstraints` is below the number of intermediates beneath it is not followed, so a presented end-entity
  * certificate never signs the leaf into the path. The changes from OkHttp: the cleaner's `SSLPeerUnverifiedException`
  * is a [CertificateException] (with the same message), an empty chain is one too (OkHttp's `removeFirst()` throws
- * `NoSuchElementException`), and the unused host argument is dropped. `PlainDelegateChainTest` runs it against OkHttp
- * 5.5.1's and 4.12's own classes.
+ * `NoSuchElementException`), and the unused host argument is dropped. And a self-signed anchor ends the path whatever its
+ * `basicConstraints` are, as in OkHttp 4.12: OkHttp 5 tests them against the path, and where they are too low appends the
+ * same root until it throws (B322). `PlainDelegateChainTest` runs it against OkHttp 5.5.1's and 4.12's own classes.
  *
  * Starting from the leaf, each step takes an anchor that signed the last certificate, by issuer name and signature, and
  * appends it unless the chain is that one anchor; a self-signed anchor ends the path. Without one, it takes the first
@@ -78,8 +80,8 @@ internal class BasicChainCleaner(
                 if (result.size > 1 || toVerify != trustedCert) {
                     result.add(trustedCert)
                 }
-                if (verifySignature(trustedCert, trustedCert, result.size - 2)) {
-                    return result // The self-signed cert is a root CA. We're done.
+                if (verifySignature(trustedCert, trustedCert, ANY_CONSTRAINTS)) {
+                    return result // The self-signed cert is a root. We're done.
                 }
                 foundTrustedCertificate = true
                 return@repeat
@@ -129,7 +131,7 @@ internal class BasicChainCleaner(
     /**
      * `verifySignature`: [toVerify]'s issuer DN equals [signingCert]'s subject DN, [signingCert] may have
      * [minIntermediates] intermediates beneath it (its `basicConstraints`, -1 for an end entity; [minIntermediates] is
-     * -1 for a lone self-signed certificate), and its key verifies [toVerify].
+     * [ANY_CONSTRAINTS] for an anchor's own signature), and its key verifies [toVerify].
      */
     @Suppress("DEPRECATION") // getIssuerDN and getSubjectDN, as OkHttp 5.5.1 still compares them.
     private fun verifySignature(
@@ -160,5 +162,8 @@ internal class BasicChainCleaner(
     private companion object {
         /** OkHttp's `MAX_SIGNERS`. */
         const val MAX_SIGNERS = 9
+
+        /** The lowest `basicConstraints` there is, an end entity's. */
+        const val ANY_CONSTRAINTS = -1
     }
 }

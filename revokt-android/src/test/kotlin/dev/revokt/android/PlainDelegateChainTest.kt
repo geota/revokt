@@ -98,8 +98,8 @@ class PlainDelegateChainTest {
     /**
      * The differential: revokt's return equals OkHttp 5.5.1's (the cleaner B45 follows), and OkHttp 4.12's unless
      * [okhttp4] is false, or both throw (a `CertificateException` here, `SSLPeerUnverifiedException` there, with the same
-     * message). By default 4.12 takes part exactly when every certificate that could sign is a CA, since its only
-     * difference is OkHttp 5's basic-constraints check.
+     * message). By default 4.12 takes part exactly when every certificate that could sign is a CA. Its only difference is
+     * OkHttp 5's basic-constraints check, which a CA fails too when its limit is below the path; no chain of CAs given here has one.
      */
     private fun assertSameAsOkHttp(
         anchors: List<X509Certificate>,
@@ -292,7 +292,7 @@ class PlainDelegateChainTest {
         val presented = listOf(leafOfEndEntity.x509, endEntity.x509)
         assertThrows(CertificateException::class.java) { cleaned(listOf(root.x509), presented) }
         assertSameAsOkHttp(listOf(root.x509), presented, "end-entity signer")
-        // OkHttp 4.12, which has no basic-constraints check, follows it: the one row where the two OkHttp lines differ.
+        // OkHttp 4.12, which has no basic-constraints check, follows it. The two OkHttp lines differ here and under a limited root.
         assertEquals(listOf(leafOfEndEntity.x509, endEntity.x509, root.x509), okhttp(listOf(root.x509), presented))
     }
 
@@ -318,7 +318,8 @@ class PlainDelegateChainTest {
             val anchors = expected.takeLast(1)
             for (presented in listOf(expected.dropLast(1), expected)) {
                 assertEquals(label, expected, okhttp(anchors, presented))
-                val refused = assertThrows(SSLPeerUnverifiedException::class.java) { OkHttp5.clean(anchors, presented, HOST) }
+                val refused =
+                    assertThrows(SSLPeerUnverifiedException::class.java) { OkHttp5.clean(anchors, presented, HOST) }
                 assertTrue(label, refused.message.orEmpty().startsWith("Certificate chain too long"))
                 assertEquals(label, expected, cleaned(anchors, presented))
             }
