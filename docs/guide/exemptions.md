@@ -77,9 +77,8 @@ openssl x509 -in root.pem -outform DER | openssl dgst -sha256
 It is the hash of the whole certificate, not of its key as in [Distrusting a kind of key](distrusting-keys.md). When your company renews its root,
 the hash changes: list both with `root.certSha256 in ["<old>", "<new>"]` before the servers move.
 
-**Two hosts can share one connection.** With HTTP/2, OkHttp can send a request for another host over a connection it opened to your company's
-host, if the certificate is valid for both, and revokt is not asked again. If that must not happen, give your company's hosts an `OkHttpClient` with
-a `ConnectionPool` of its own: the README has [more on this](../../README.md#what-to-know-before-you-ship).
+An `OkHttpClient` wired by hand with `sslContext()`, or with OkHttp's own `hostnameVerifier` set again, [shares connections](../../README.md#what-to-know-before-you-ship): a second host
+then gets the first one's verdict.
 
 ## A chain that only Android could complete
 

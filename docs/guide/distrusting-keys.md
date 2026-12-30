@@ -234,6 +234,8 @@ Good to know, for both:
 
 - **The name is the one the connection was opened for**, never one from the certificate. Write names in lowercase, without a port.
 - **A server that your app reaches by its IP address has no name.** It is no host you can name, so `company-root` refuses that root there.
+- An `OkHttpClient` wired by hand with `sslContext()`, or with OkHttp's own `hostnameVerifier` set again, [shares connections](../../README.md#what-to-know-before-you-ship): a second host
+  then gets the first one's verdict.
 
 ### Which servers each P-256 example refuses
 
@@ -429,9 +431,6 @@ this happens to your servers. These cases are known:
 - **revokt is not always told the host.** Ktor's CIO engine never says it, and code of yours that calls a trust manager without a host
   does not either. The host then counts as any: `one-host` refuses every server under another root, and `company-root` every server
   under that root. Use another engine with conditions on the host.
-- **Two hosts can share one connection.** With HTTP/2, OkHttp can send a request for a second host over a connection that is open to
-  a first one, if the certificate is valid for both. revokt checked that connection for the first host only. If your rule must hold for
-  each request, give the host an `OkHttpClient` with a connection pool of its own.
 - **The list of the device's roots could not be read.** This is rare. revokt then treats every root as a public one until the app
   restarts. Exempt your private CA if this must never affect it.
 

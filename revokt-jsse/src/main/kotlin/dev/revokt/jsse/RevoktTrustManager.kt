@@ -221,8 +221,8 @@ public class RevoktTrustManager internal constructor(
     }
 
     /**
-     * Whether [hostname1] and [hostname2] share one trust configuration (`X509TrustManagerExtensions`, which OkHttp asks
-     * before it coalesces HTTP/2 connections): `platformTrust.isSameTrustConfiguration(delegate, …)` (spec §3). On the
+     * Whether [hostname1] and [hostname2] share one trust configuration, for a client that asks
+     * `X509TrustManagerExtensions` before it shares a connection between hosts (OkHttp does not): `platformTrust.isSameTrustConfiguration(delegate, …)` (spec §3). On the
      * JVM that is the delegate's answer when it declares this method, else true; on Android, `android.md`. revokt adds
      * no per-host configuration of its own.
      */

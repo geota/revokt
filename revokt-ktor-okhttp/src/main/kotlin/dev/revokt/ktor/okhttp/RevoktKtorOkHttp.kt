@@ -34,8 +34,10 @@ import dev.revokt.okhttp.revokt as wireRevokt
  *   `sslSocketFactory(...)` replaces revokt's.
  * - **Waits for data.** The engine handshakes on a socket, whose `checkServerTrusted` overload waits at flow step 0 for
  *   the first data under a policy that needs it (spec §5.1 overload table, "Readiness").
- * - **HTTP/2 coalescing.** OkHttp reuses one host's HTTP/2 connection for another host its certificate covers, and the
- *   second host inherits the first host's verdict (spec §5.1 "HTTP/2 coalescing").
+ * - **A handshake for every host.** The engine's client does not send a request for one host over another host's HTTP/2
+ *   connection, as OkHttp's default `hostnameVerifier` would let it (spec §5.1 "Shared connections"). A later block that
+ *   sets that default again turns this off, as revokt-okhttp's `revokt(...)` says; so does an application interceptor
+ *   that sets it with OkHttp 5's `Chain.withHostnameVerifier`, for its calls.
  * - **The `SSLContext`.** The client holds the context for as long as it lives, so `revokt.sslContext(delegate)`
  *   returns that same context, and its TLS session cache, to every client wired over the delegate meanwhile (spec
  *   trust-managers.md: the memo holds each context weakly).

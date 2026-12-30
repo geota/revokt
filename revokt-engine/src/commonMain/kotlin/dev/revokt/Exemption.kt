@@ -43,7 +43,7 @@ public fun interface Exemption {
          * normalisation, starts with a dot or holds a `*` (use [hostSuffixIn] for a wildcard) throws
          * `IllegalArgumentException` then. A null `context.host` never matches. Any other is compared as text, an IP address
          * and a text that is no DNS name too, for which a [DistrustCondition] on the host tries every host (§4.1 "The
-         * host"). On an HTTP/2-coalesced connection the host is the one OkHttp handshook for (§5.1).
+         * host"). The host is the one of the handshake (§5.1 "Shared connections").
          */
         @JvmStatic
         public fun hostIn(hosts: Collection<String>): Exemption {

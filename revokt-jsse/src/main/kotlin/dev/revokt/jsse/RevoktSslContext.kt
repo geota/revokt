@@ -18,6 +18,7 @@ import java.security.KeyManagementException
 import java.security.Provider
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLContextSpi
@@ -234,37 +235,68 @@ private class CurrentSocketFactory(
  */
 @RevoktInternalApi
 public object RevoktSocketFactories {
-    /** A recorded factory, with the identity hash that names its bucket once the factory is collected. */
-    private class Ref(
-        factory: SSLSocketFactory,
-        queue: ReferenceQueue<SSLSocketFactory>,
-        val hash: Int,
-    ) : WeakReference<SSLSocketFactory>(factory, queue)
-
-    private val queue = ReferenceQueue<SSLSocketFactory>()
-    private val buckets = HashMap<Int, MutableList<Ref>>()
+    private val made = WeakIdentitySet<SSLSocketFactory>()
 
     /** Records [factory] as one a revokt context made, or a wrapper revokt made around one. */
     public fun record(factory: SSLSocketFactory) {
-        synchronized(this) {
-            purge()
-            val hash = System.identityHashCode(factory)
-            buckets.getOrPut(hash) { ArrayList(1) }.add(Ref(factory, queue, hash))
-        }
+        made.add(factory)
     }
 
     /** Whether a revokt context made [factory], or revokt wrapped one in it (identity, not `equals`). */
-    public fun isRevokts(factory: SSLSocketFactory): Boolean =
+    public fun isRevokts(factory: SSLSocketFactory): Boolean = factory in made
+}
+
+/**
+ * The hostname verifiers revokt sets on a client (revokt-okhttp's, which makes OkHttp's default check; spec §5.1 "Shared
+ * connections"), recorded as [RevoktSocketFactories] records socket factories.
+ *
+ * `@RevoktInternalApi`: `KtorHttpFetcher`, whose module does not depend on revokt-okhttp, takes such a verifier for
+ * OkHttp's default (spec §4 `http`). A consumer has nothing to record.
+ */
+@RevoktInternalApi
+public object RevoktHostnameVerifiers {
+    private val made = WeakIdentitySet<HostnameVerifier>()
+
+    /** Records [verifier] as revokt's: one that makes the client's default check and no weaker one. */
+    public fun record(verifier: HostnameVerifier) {
+        made.add(verifier)
+    }
+
+    /** Whether [verifier] is one revokt recorded (identity, not `equals`). */
+    public fun isRevokts(verifier: HostnameVerifier): Boolean = verifier in made
+}
+
+/** Objects matched by identity and held weakly. */
+private class WeakIdentitySet<T : Any> {
+    /** A member, with the identity hash that names its bucket once the member is collected. */
+    private class Ref<T : Any>(
+        member: T,
+        queue: ReferenceQueue<T>,
+        val hash: Int,
+    ) : WeakReference<T>(member, queue)
+
+    private val queue = ReferenceQueue<T>()
+    private val buckets = HashMap<Int, MutableList<Ref<T>>>()
+
+    fun add(member: T) {
         synchronized(this) {
             purge()
-            buckets[System.identityHashCode(factory)]?.any { it.get() === factory } == true
+            val hash = System.identityHashCode(member)
+            buckets.getOrPut(hash) { ArrayList(1) }.add(Ref(member, queue, hash))
+        }
+    }
+
+    operator fun contains(member: T): Boolean =
+        synchronized(this) {
+            purge()
+            buckets[System.identityHashCode(member)]?.any { it.get() === member } == true
         }
 
-    /** Drops the entries whose factory was collected, under the lock. */
+    /** Drops the entries whose member was collected, under the lock. */
     private fun purge() {
         var ref = queue.poll()
         while (ref != null) {
-            val hash = (ref as Ref).hash
+            val hash = (ref as Ref<*>).hash
             val bucket = buckets[hash]
             if (bucket != null && bucket.removeIf { it === ref } && bucket.isEmpty()) buckets.remove(hash)
             ref = queue.poll()

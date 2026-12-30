@@ -55,7 +55,7 @@ internal object TestPki {
 
     const val NAMED_HOST: String = "revokt.test"
 
-    /** Two hosts one leaf names, for HTTP/2 coalescing: [twoHosts] covers both. */
+    /** Two hosts one leaf names, which OkHttp by itself would serve over one HTTP/2 connection: [twoHosts] covers both. */
     const val HOST_A: String = "a.revokt.test"
     const val HOST_B: String = "b.revokt.test"
 

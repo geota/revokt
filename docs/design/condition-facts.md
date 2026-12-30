@@ -64,8 +64,8 @@ this check; for a path from the platform or the caller it runs only when asked, 
 | ASCII labels of letters, digits, `-` and `_`, each 1 to 63 long, 253 in all, the last one not a number | that name |
 | missing, not ASCII, or anything else, such as `api.example.com:443` or `1.2.3` | unknown |
 
-- **A condition on the host judges a handshake, not a request.** With HTTP/2, requests to another host can share the connection
-  (spec §5.1 "HTTP/2 coalescing"). An app that needs the difference gives the host its own client.
+- **A condition on the host judges a handshake, not a request.** revokt's bindings give every host its own
+  (spec §5.1 "Shared connections").
 - **A condition on host and root judges revokt's path.** On the JVM, and over Android's plain delegate, the platform does not say
   which root it used (spec §10 residual 20).
 

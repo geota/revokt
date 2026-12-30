@@ -54,6 +54,9 @@ internal object TestPki {
     /** A leaf for `localhost`, a name every engine resolves to the loopback server. */
     val localhost: Leaf = leaf(sanDns = "localhost")
 
+    /** A leaf for `localhost` and `127.0.0.1`, two hosts of one server for every client. */
+    val bothLoopbacks: Leaf = leaf(sanIp = byteArrayOf(127, 0, 0, 1), sanDns = "localhost")
+
     const val NAMED_HOST: String = "revokt.test"
 
     class Leaf(
@@ -119,7 +122,9 @@ internal object TestPki {
         sanDns: String? = null,
     ): Leaf {
         val keys = ecKeys()
-        val san = if (sanIp != null) Der.tlv(0x87, sanIp) else Der.tlv(0x82, requireNotNull(sanDns).encodeToByteArray())
+        val ip = sanIp?.let { Der.tlv(0x87, it) } ?: ByteArray(0)
+        val dns = sanDns?.let { Der.tlv(0x82, it.encodeToByteArray()) } ?: ByteArray(0)
+        val san = ip + dns
         return Leaf(
             keys,
             certificate(keys, "revokt test leaf", caKeys.private, "revokt test CA", ca = false, san = san),

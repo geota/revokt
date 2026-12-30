@@ -9,12 +9,14 @@
 package dev.revokt.ktor
 
 import dev.revokt.RevoktInternalApi
+import dev.revokt.jsse.RevoktHostnameVerifiers
 import dev.revokt.jsse.RevoktSocketFactories
 import dev.revokt.jsse.RevoktTrustManager
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineConfig
 import java.lang.reflect.InvocationTargetException
 import java.util.WeakHashMap
+import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLSocketFactory
 
 /**
@@ -101,7 +103,8 @@ internal fun preconfiguredVerifierReplaced(config: HttpClientEngineConfig): Bool
             .forName(OK_HOSTNAME_VERIFIER, false, client.javaClass.classLoader)
             .getField("INSTANCE")
             .get(null)
-    return verifier !== default
+    // revokt-okhttp's verifier makes the default's check; a client whose TLS was replaced after `.revokt(...)` has it.
+    return verifier !== default && !(verifier is HostnameVerifier && RevoktHostnameVerifiers.isRevokts(verifier))
 }
 
 private const val CIO_ENGINE_CONFIG = "io.ktor.client.engine.cio.CIOEngineConfig"

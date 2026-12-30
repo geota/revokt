@@ -35,11 +35,11 @@ import javax.net.ssl.SSLSocketFactory
  * the preferred default on Android, and the fetcher for proxy-authenticated fleets on the JVM.
  *
  * - **TLS:** the base client's, kept: its `sslSocketFactory` and trust manager, and its `hostnameVerifier`, which must
- *   be OkHttp's default (`Revokt.Builder.build()` throws `IllegalArgumentException` otherwise: a replaced verifier can
- *   accept a host the certificate does not name). A fetch over such a client throws too, for a fetcher that reached
- *   `build()` wrapped in another one, and a network interceptor matches the host against the leaf certificate with
- *   OkHttp's default verifier before each request is written, whatever verifier the call ended up with. revokt adds no
- *   trust policy (§3 `HttpFetcher`).
+ *   be OkHttp's default, or the one `.revokt(...)` sets, which makes the same check (`Revokt.Builder.build()` throws
+ *   `IllegalArgumentException` otherwise: a replaced verifier can accept a host the certificate does not name). A fetch
+ *   over such a client throws too, for a fetcher that reached `build()` wrapped in another one, and a network
+ *   interceptor matches the host against the leaf certificate with OkHttp's default verifier before each request is
+ *   written, whatever verifier the call ended up with. revokt adds no trust policy (§3 `HttpFetcher`).
  * - **No self-lockout** (§4 `http` R, §10, trust-managers.md): `build()` throws `IllegalArgumentException` for a
  *   base client wired with revokt, one whose `x509TrustManager` is a `RevoktTrustManager` or whose `sslSocketFactory`
  *   revokt made (`.revokt(...)`'s, or one a revokt instance's `sslContext()` handed out), whatever trust manager it is
@@ -72,7 +72,9 @@ import javax.net.ssl.SSLSocketFactory
 public class OkHttpFetcher(
     baseClient: OkHttpClient,
 ) : CheckedHttpFetcher {
-    private val defaultVerifier = baseClient.hostnameVerifier === OkHostnameVerifier
+    // .revokt(...)'s verifier makes the same check; a client whose TLS was replaced after it still has it.
+    private val defaultVerifier =
+        baseClient.hostnameVerifier === OkHostnameVerifier || baseClient.hostnameVerifier === PerHostVerifier
     private val behindRevokt =
         baseClient.x509TrustManager is RevoktTrustManager ||
             tlsFactory(baseClient)?.let(RevoktSocketFactories::isRevokts) == true

@@ -18,8 +18,8 @@ import kotlin.jvm.JvmStatic
  * It lifts a rule only when it would for every value of what revokt cannot tell, and the last certificate of a path counts as the root only
  * where it is known to be that and no certificate between it and the server's is out of date. One that would lift a rule for a host and a root it does not name is refused.
  *
- * On a shared (coalesced) HTTP/2 connection the host is the one of the first
- * handshake, so a request to a second host is not asked about (spec §5.1 "HTTP/2 coalescing").
+ * It is asked at a handshake. With revokt's bindings every host has its own; an OkHttp client that an app wires by hand can
+ * send a second host's request over the first one's connection (spec §5.1 "Shared connections").
  *
  * It is compiled by `RevoktCel.compileExemption` of the `revokt-cel` artifact, which an app needs in its tests only: the app holds the text
  * [toJson] wrote and reads it with [parse]. Two are equal when their tables are, whatever their expressions. Immutable.

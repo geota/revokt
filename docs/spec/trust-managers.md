@@ -141,8 +141,7 @@ SCT bytes through the interfaces they implement. So on every client revokt wires
 - It passes an empty list only when its client asked for the extension in a full handshake and the server sent none. A client that did not ask, or a resumed
   session whose first list is gone, passes null: an empty list there would turn `CT_UNVERIFIED` into `CT`.
 - Any other app allows `CT_UNVERIFIED`, or exempts it by host, for a server that sends its SCTs only by TLS (`TlsSctsTest`). `STRICT` still rejects such a server
-  with `NO_SCTS`: CRLite reads the embedded SCTs alone (`TlsSctsTest`). An exemption by host needs the host: Ktor's CIO engine names none, so it never matches there, and on a coalesced HTTP/2
-  connection the host is the first one's (§5.1 "HTTP/2 coalescing").
+  with `NO_SCTS`: CRLite reads the embedded SCTs alone (`TlsSctsTest`). An exemption by host needs the host: Ktor's CIO engine names none, so it never matches there.
 
 **Anchor refresh.** Every eligible call evaluates freshly over one generation, policy and anchor snapshot read;
 no path or verdict is reused across calls. The bounded VERIFIED-only signature memo and Android's independent
