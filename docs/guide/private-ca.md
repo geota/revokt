@@ -37,6 +37,8 @@ fun askingTheCa(
 
 - **Use it for your company's servers only**, in a client of their own. It refuses every public server. Your other clients keep
   `revokt.sslContext()`.
+- **Other roots work the same way.** revokt finds the platform's trust store by itself and has no setting for another one. An app that trusts
+  other roots passes a trust manager of its own, as here.
 - **Call it once and keep the result.** revokt makes a trust manager for each new delegate, and an instance holds at most 16 at a time (`limits { maxTrustManagers }`).
 
 ## What happens

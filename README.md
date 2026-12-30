@@ -194,7 +194,7 @@ dependencies {
 ```
 
 The app needs API 28 or later and AGP 8.10.0 or later. On Android revokt verifies after the platform's own trust
-manager, the network security config's: `AndroidPlatformTrust` is detected, so there is nothing to wire, and its
+manager, the network security config's. revokt finds it by itself, so there is nothing to wire, and its
 `<domain-config>` and `<trust-anchors>` apply as they do without revokt. With `revokt-okhttp` on the class path,
 revokt's own fetches go through a fresh `OkHttpClient`. Register the class as `android:name` of the `<application>`.
 

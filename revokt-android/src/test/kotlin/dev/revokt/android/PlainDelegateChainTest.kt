@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-@file:OptIn(RevoktTestingApi::class)
+@file:OptIn(RevoktInternalApi::class, RevoktTestingApi::class)
 
 package dev.revokt.android
 
 import dev.revokt.ChainSource
 import dev.revokt.Enforcement
 import dev.revokt.RevoktEvent
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktListener
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage

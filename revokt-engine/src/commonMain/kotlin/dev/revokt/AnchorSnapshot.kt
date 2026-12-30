@@ -14,6 +14,7 @@ import kotlin.jvm.JvmSynthetic
  * and `ByteArray` getters return fresh copies. The PKIX fallback re-parses the anchors' bytes (§5.1 "PKIX fallback
  * contract").
  */
+@RevoktInternalApi
 public class AnchorSnapshot private constructor(
     builder: Builder,
 ) {

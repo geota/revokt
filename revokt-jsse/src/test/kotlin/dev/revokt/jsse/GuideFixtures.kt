@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+@file:OptIn(RevoktInternalApi::class)
+
 package dev.revokt.jsse
 
 import dev.revokt.PlatformTrust
+import dev.revokt.RevoktInternalApi
 import dev.revokt.SystemAnchors
 import dev.revokt.testing.FakeRevokt
 import java.io.File

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
+@file:OptIn(RevoktInternalApi::class)
+
 package dev.revokt.android
 
 import android.os.Build
@@ -10,6 +12,7 @@ import dev.revokt.CtStatus
 import dev.revokt.EvaluationRequest
 import dev.revokt.Finding
 import dev.revokt.PathStatus
+import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Verdict
 import dev.revokt.android.DevicePki.BASE

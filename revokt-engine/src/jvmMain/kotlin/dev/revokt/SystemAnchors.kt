@@ -13,6 +13,7 @@ import java.util.Objects
  * The roots a platform ships as trusted (spec §4.1 "Where a root comes from"), `PlatformTrust.systemAnchors()`'s answer. They
  * decide `root.isSystem` in a [DistrustCondition] and nothing else. A value type: equality is by content.
  */
+@RevoktInternalApi
 public class SystemAnchors private constructor(
     certificates: List<X509Certificate>,
     /** Whether every shipped root could be read. When false, a root that is not listed may still be one. */
@@ -28,6 +29,7 @@ public class SystemAnchors private constructor(
 
     override fun toString(): String = "SystemAnchors(${certificates.size} certificates, complete=$complete)"
 
+    @RevoktInternalApi
     public companion object {
         /** The shipped roots [certificates]; [complete] is false when an entry could not be read. */
         @JvmStatic

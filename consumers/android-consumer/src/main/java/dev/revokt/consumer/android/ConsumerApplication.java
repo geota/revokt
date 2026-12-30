@@ -7,7 +7,6 @@ import dev.revokt.CompiledExemption;
 import dev.revokt.DistrustCondition;
 import dev.revokt.SeedSource;
 import dev.revokt.android.AndroidHttpFetcher;
-import dev.revokt.android.AndroidPlatformTrust;
 import dev.revokt.android.AndroidStorage;
 import dev.revokt.android.RevoktAndroid;
 import dev.revokt.android.work.RevoktWork;
@@ -52,11 +51,10 @@ public final class ConsumerApplication extends Application implements Revokt.Pro
     @Override
     public void onCreate() {
         super.onCreate();
-        // revokt-jsse, revokt-engine and revokt-android: the Android defaults, spelled out.
+        // revokt-jsse, revokt-engine and revokt-android: the platform trust detected, the other Android defaults spelled out.
         revokt =
                 Revokt.builder()
                         .seed(SeedSource.none())
-                        .platformTrust(new AndroidPlatformTrust())
                         .storage(AndroidStorage.noBackup(this, "revokt"))
                         .http(new AndroidHttpFetcher())
                         .logger(RevoktAndroid.logger())
