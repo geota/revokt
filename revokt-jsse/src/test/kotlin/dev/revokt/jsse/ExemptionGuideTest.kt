@@ -6,80 +6,34 @@
 package dev.revokt.jsse
 
 import dev.revokt.CompiledExemption
-import dev.revokt.CrliteChannel
-import dev.revokt.CrliteQueryResult
-import dev.revokt.Dataset
-import dev.revokt.Freshness
-import dev.revokt.HttpFetcher
-import dev.revokt.KotlinRevocationEngine
 import dev.revokt.PathReason
-import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.SignatureVerifier
 import dev.revokt.Verdict
 import dev.revokt.VerifyResult
-import dev.revokt.engine.generation.DatasetGeneration
 import org.junit.jupiter.api.Timeout
-import java.io.IOException
-import java.net.Socket
-import java.security.cert.X509Certificate
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLException
-import javax.net.ssl.SSLSocket
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private object ExemptionGuide : GuidePage("docs/guide/exemptions.md")
 
 /** docs/guide/exemptions.md does what it says: its JSON and Kotlin are read from the page and run on real chains. */
 @Timeout(value = 120, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-class ExemptionGuideTest : GuideFixtures() {
-    private val otherRoot = ca("Other Private Root", null, keys = rsaLeafKeys)
-
+class ExemptionGuideTest : ExemptionFixtures() {
     /** The company's root again: its name and its key, in another certificate. */
     private val renewedRoot = ca(privateRoot.name, null, keys = privateRoot.keys)
-    private val trusted = platform(privateRoot, otherRoot)
-    private val company = ca("Company CA", privateRoot).let { listOf(leaf(it), it.certificate) }
-    private val other = ca("Other CA", otherRoot).let { listOf(leaf(it), it.certificate) }
 
     /** The page's JSON with the root's own hash for the made-up one, as the page says to do. */
     private val companyJson =
         ExemptionGuide.json("company-ca").replace("0123456789abcdef".repeat(4), hash(privateRoot))
-
-    private fun hash(root: Ca): String = hex(sha256(root.certificate.encoded))
-
-    /** revokt under exactly [policy], with a CRLite generation of now that makes [rule] fire for every key. */
-    private fun answering(
-        rule: Rule,
-        policy: RevoktPolicy = RevoktPolicy.DEFAULT,
-        feed: Boolean = true,
-        configure: Revokt.Builder.() -> Unit = {},
-    ): Revokt =
-        starting {
-            // STRICT asks for a seed; the generation below then takes its place.
-            channel(CrliteChannel.COMPAT)
-            revocationEngine(KotlinRevocationEngine())
-            seed(ScriptedSeed({ TestSeed.bytes }).source)
-            if (feed) remoteSettings(TestSeed.remoteSettings)
-            http(HttpFetcher { throw IOException("offline") })
-            configure()
-        }.also {
-            val now = System.currentTimeMillis()
-            val held = DatasetGeneration("crlite-1", Freshness.RECORD_LAST_MODIFIED, false, now, null, false, true)
-            val answer = if (rule == Rule.NO_SCTS) CrliteQueryResult.NO_SCTS else CrliteQueryResult.NOT_ENROLLED
-            it.publishGeneration(Dataset.CRLITE, held.copy(crlite = answeringHandle("crlite-1") { answer }))
-            if (rule == Rule.ISSUER_UNKNOWN_TO_MOZILLA) it.installPreload("$now", listOf(publicP256Ca[1]))
-            it.policy = policy
-            assertSame(policy, it.policy)
-        }
 
     private val answers = listOf(Rule.NO_SCTS, Rule.NOT_ENROLLED, Rule.ISSUER_UNKNOWN_TO_MOZILLA)
 
@@ -134,44 +88,12 @@ class ExemptionGuideTest : GuideFixtures() {
         }
     }
 
-    /** The rule a handshake with a server of [chain] ends with, for a client that asks for [host]; null when it completes. */
-    private fun handshake(
-        revokt: Revokt,
-        chain: List<X509Certificate>,
-        host: String,
-    ): Rule? {
-        var rule: Rule? = null
-        serving(chain) { port ->
-            val socket = Socket("127.0.0.1", port).apply { soTimeout = 30_000 }
-            (revokt.sslContext(trusted).socketFactory.createSocket(socket, host, port, true) as SSLSocket).use {
-                try {
-                    it.startHandshake()
-                    assertEquals(1, it.inputStream.read())
-                } catch (e: SSLException) {
-                    val causes = generateSequence<Throwable>(e) { t -> t.cause }
-                    rule =
-                        causes
-                            .filterIsInstance<RevoktCertificateException>()
-                            .first()
-                            .verdict
-                            ?.rule
-                }
-            }
-        }
-        return rule
-    }
-
     @Test
     fun `a public server cannot use an expired certificate of the company's root, over TLS`() {
-        val public = ca("Public Issuing CA", otherRoot)
-        val crossed = ca(public.name, privateRoot, keys = public.keys, days = EXPIRED).certificate
-        val server = leaf(public)
-        val attack = listOf(server, crossed, public.certificate)
         assertTrue(accepts(trusted, attack))
-        // With Mozilla's feed revokt looks for a path in date past the expired one, and without it does not.
+        // With Mozilla's feed as a source of the CT log list revokt looks for a path in date past the expired one, else not.
         for (feed in listOf(true, false)) {
             answering(Rule.NOT_ENROLLED, strictExceptCompany(companyJson), feed).use { revokt ->
-                val honest = listOf(server, public.certificate)
                 assertEquals(null, handshake(revokt, company, "git.corp.example"))
                 assertEquals(Rule.NOT_ENROLLED, handshake(revokt, company, "corp.example.test"))
                 assertEquals(Rule.NOT_ENROLLED, handshake(revokt, honest, "git.corp.example"))

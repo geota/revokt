@@ -295,9 +295,11 @@ platform takes the real chain, and the path through the expired one would be the
 - **Paths taken as they are.** A `PLATFORM` chain, a `verifiedPath`, step 2's anchor leaf and a fallback path are in date
   whatever their certificates say: the platform, the caller or the platform's own path builder validated them, perhaps
   by another clock.
-- **What it changes.** A path out of date is never clean, and is not preferred over one in date ("Aggregation"). It is
-  still a path: with nothing listed the verdict, its status, its path and the keys L3 queries are what they would be
-  without this rule, except that a path in date found by the re-walk is reported in its place and its key is queried too.
+- **What it changes.** A path out of date is never clean, is not preferred over one in date ("Aggregation"), and shows no exemption its anchor ("Exemptions"). It is
+  still a path: with nothing listed the status, the path and the keys L3 queries are what they would be
+  without this rule, except that a path in date found by the re-walk is reported in its place and its key is queried too. The verdict is
+  the same too, with two exceptions: the condition, the distrust dates and CT ask for a path in date (core §4.1, §4.2, §5.7), and an exemption
+  that reads the anchor can change its answer. One that names it lifts nothing there, and an app's own that takes no anchor for a match lifts ("Exemptions").
 - **No path in date.** When no path aggregated is in date, the platform's path is none of them, since the platform
   accepted the chain. Each rule with a hit on any path found then fires, a `PRELOAD` path's included, and what was
   presented is tested as "With no path" says, beside those hits, so an expired certificate cannot stand in for a listed
@@ -320,7 +322,7 @@ platform takes the real chain, and the path through the expired one would be the
 
 mozilla::pkix (`pkixcheck.cpp`, `CheckIssuerIndependentProperties`) and webpki (`src/verify_cert.rs:391-392`) check the dates of
 each certificate as they build, so a path out of date is never one of theirs. revokt cannot refuse it: the platform has
-accepted the chain, and a chain with nothing listed must not fail on revokt's reading of the clock.
+accepted the chain, and a chain with nothing listed must not fail on revokt's reading of the clock alone. It can lose an exemption by it ("Exemptions").
 
 **Aggregation.** A path is **clean** when it is in date and carries no hit of any path-level evidence rule (L1, L2, a policy's
 distrust condition and the distrust dates, L5). What the condition adds, for a policy that has one, is in core §4.1 "On a path", and what the dates add in core §4.2.
@@ -382,9 +384,17 @@ form (B171).
 **Exemptions.** `ONECRL` is exemptable by any predicate passed to an explicit `exempt()`; `anchorIn` on
 `Verdict.path`'s anchor is the enterprise-CA example, not a limit. `exemptAnchors` never covers it, since it skips
 evidence rules (§4; `RevoktPolicyTest`). With no path there is no anchor, so `anchorIn` never matches. When
-`Verdict.path` is not in date ("In date") it is not the platform's, so an exemption of an L1 or L2 rule sees it without its
+`Verdict.path` is not in date ("In date"), by revokt's own clock, revokt takes it for a path that is not the platform's, so an exemption of any rule, `exemptAnchors`' included, sees it without its
 anchor and `anchorIn` does not match either: a server could otherwise present an expired certificate the exempt anchor
-issued beside a chain to another anchor. `Verdict.path` itself keeps the anchor, and other rules' exemptions see it, but for those of `POLICY` and the dates (core §4.1, §4.2) and [M3] of the CT rules (core §5.7). For a compiled exemption the root of such a path is unknown for every rule (core §4.3). `DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
+issued beside a chain to another anchor (`AnchorInDateTest`). `Verdict.path` itself keeps the anchor. What it costs, and only on a path the walk or the re-walk built with a certificate above the leaf and below the anchor that has expired, is not yet valid or
+has no dates the parser read ("In date"; this rule hides no anchor of the paths taken as they are, so `MTC_UNCHECKED` never fires on one that does not):
+- An exemption that names the anchor stops there. With a wrong clock that is so when the clock puts such a certificate outside its dates.
+- An app's own exemption that takes no anchor for a match starts to lift there, for `NO_SCTS`, `NOT_ENROLLED`, `ISSUER_UNKNOWN_TO_MOZILLA`, `NO_DATA` and `STALE` too.
+- A private CA's server that still sends its expired intermediate before the renewed one is exempt only if revokt looks for a second
+  path and reports one in date to the exempt anchor. It looks with a generation of the denylist, OneCRL or a CRLSet, a source of the CT log list, a condition or
+  the distrust dates. Mozilla's feed brings two of them. Without any, the first path counts, so the renewed certificate must come first (`CompiledExemptionStageTest`).
+
+`DENYLIST` and `CRLSET` are not exemptable. Firefox has no exemption: it tests OneCRL before it trusts a third-party root
 (`NSSCertDBTrustDomain.cpp:481-533`). Chrome and webpki apply their denylists to every path whatever the anchor
 (`cert_verify_proc_builtin.cc:685-697`; webpki `src/end_entity.rs:119`).
 

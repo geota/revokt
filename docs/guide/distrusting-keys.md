@@ -328,6 +328,8 @@ fun RevoktPolicy.trusting(privateRoot: X509Certificate): RevoktPolicy {
 - The whole condition stops applying to servers under that root. All other revokt rules still apply.
 - It replaces an earlier exemption for `POLICY`. For several roots, pass all their hashes in one list.
 - Set it in the shadow policy too, so that you measure what you will enforce.
+- It may not help when an intermediate certificate has expired, or looks expired because the device's clock is wrong. If your server still
+  sends an old intermediate, remove it.
 - It does not help against `POLICY_UNCHECKED`, which cannot be exempted.
 - [Letting your company's servers through](exemptions.md) shows how to write one as text, for one domain too.
 

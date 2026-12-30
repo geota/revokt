@@ -370,7 +370,7 @@ class InDateLayerTest : NoPathFixtures() {
                 evaluate(listOf(h.leaf) + spare, Dataset.ONECRL to listing(*spare.toTypedArray()), policy = underB)
             assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Accepted>(private.verdict).rules)
         }
-        // On a path in date it matches, and on one out of date it still matches for a rule L1/L2 do not fire.
+        // On a path in date it matches, and on one out of date for no rule, one that L1/L2 do not fire either (B288).
         val current = twin(CURRENT)
         assertIs<Verdict.Accepted>(
             evaluate(listOf(h.leaf, current), Dataset.ONECRL to listing(current), policy = underB).verdict,
@@ -380,9 +380,14 @@ class InDateLayerTest : NoPathFixtures() {
                 .newBuilder()
                 .exemptAnchors(listOf(b.bytesHash.toByteArray()))
                 .build()
-        val f = fixture(ders(h.leaf, expired), listOf(h.root, b), h.w.ok)
-        val engine = StubEngine.always(CrliteQueryResult.NOT_ENROLLED)
-        assertIs<Verdict.Accepted>(Run.of(f, noScts, snapshot = onecrl(), engine = engine).evaluate().verdict)
+
+        fun unenrolled(issuer: FixtureCert): Evaluated {
+            val f = fixture(ders(h.leaf, issuer), listOf(h.root, b), h.w.ok)
+            val engine = StubEngine.always(CrliteQueryResult.NOT_ENROLLED)
+            return Run.of(f, noScts, snapshot = onecrl(), engine = engine).evaluate()
+        }
+        assertIs<Verdict.Accepted>(unenrolled(current).verdict)
+        assertRejected(unenrolled(expired), Rule.NOT_ENROLLED)
     }
 
     @Test

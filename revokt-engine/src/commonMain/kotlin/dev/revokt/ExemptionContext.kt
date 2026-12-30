@@ -19,9 +19,9 @@ public class ExemptionContext private constructor(
     public val chain: PresentedChain = requireNotNull(builder.chain) { "chain is not set" }
 
     /**
-     * The verdict's path finding; for an empty reported path its `anchorSha256` is null, and also, for an L1/L2 [rule],
-     * [Rule.POLICY], [Rule.DISTRUST], [Rule.DISTRUST_UNCHECKED] or a Certificate Transparency one, when the reported path runs through an expired or not
-     * yet valid certificate, since it is not the platform's. For the two rules of the distrust dates it is null too when the platform was asked about
+     * The verdict's path finding; for an empty reported path its `anchorSha256` is null, and also, whatever the [rule], when the
+     * reported path is out of date by revokt's clock (onecrl.md §4 "In date"), since a server could choose its anchor (`Verdict.path` keeps it). For
+     * [Rule.DISTRUST] and [Rule.DISTRUST_UNCHECKED] it is null too when the platform was asked about
      * the path and did not accept it, or when its last certificate is not known to be the root (spec §4.2 "Exemptions"). A custom
      * predicate that matches a missing anchor matches in these cases too.
      */
@@ -39,7 +39,7 @@ public class ExemptionContext private constructor(
     public val dataStates: Map<Dataset, Finding.DataState> = builder.dataStates
 
     /**
-     * Whether [path] is in date and its last certificate is known to be the root it ends at (spec §4.3), for a [CompiledExemption]. It can
+     * Whether the last certificate of [path] is known to be the root it ends at (spec §4.3), for a [CompiledExemption]. It can
      * verify a signature, so it is worked out when asked. No property, and no part of equality: it is false where nobody said.
      */
     internal val rootPlaced: () -> Boolean = builder.rootPlaced

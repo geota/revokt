@@ -216,8 +216,7 @@ builder.exempt(Rule.NO_ISSUER, CompiledExemption.parse(json))
   rules. So the engine must hand a compiled exemption the placement, which `ExemptionContext` does not show. The cost: an intermediate that a
   `<domain-config>` trusts for one host cannot be exempted by `root.certSha256`, only by host.
 - It reads the same `ExemptionContext` as `anchorIn`, already filtered for its rule. Where that shows no root, the root is unknown:
-  an empty path, one that ends at a preload certificate, a path out of date for `POLICY`, L1, L2 and M4's rules, and the other cases
-  spec §4.1 and §4.2 hide it in.
+  an empty path, one that ends at a preload certificate, a path out of date, and the other cases spec §4.2 hides it in.
 - What can be exempted does not change. `POLICY_UNCHECKED`, `REVOKED`, `DENYLIST` and `CRLSET` cannot. An exemption of `POLICY`
   still lifts the whole condition, so an exception for one root belongs in the condition (§1, last row).
 - **#81 asked for the presented chain. It is left out.** A server can add any certificate to what it sends, a private CA's

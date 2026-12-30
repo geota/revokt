@@ -20,7 +20,6 @@ import dev.revokt.Verdict
 import dev.revokt.engine.ct.SctSignatures
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
-import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.parse.ParsedCertificate
 import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.preload.PreloadIndex
@@ -460,23 +459,19 @@ private fun queryCrlite(
     }
 }
 
-/** The rules of [ctLayer], which reads the reported path (spec §5.7). */
-private val CT_RULES = setOf(Rule.CT, Rule.CT_UNVERIFIED, Rule.CT_LIST_UNUSABLE)
-
 /**
- * The path an exemption of [rule] sees: [PathDecision.path], without its anchor for a path-level or CT rule when that
- * path is not in date (onecrl.md §4 "Exemptions"). The platform's path is then another one, perhaps under another
- * anchor, so a server could otherwise choose the anchor with an expired certificate. The rules of the distrust dates do not
- * see it either on a path the platform did not accept or whose root was not placed ([PathLayerResult.rootKnown], spec §4.2).
+ * The path an exemption of [rule] sees: [PathDecision.path], without its anchor when that path is not in date, whatever the
+ * rule (onecrl.md §4 "Exemptions"). The platform's path is then another one, perhaps under another anchor, so a server could
+ * otherwise choose the anchor with an expired certificate. The rules of the distrust dates do not see it either on a path the
+ * platform did not accept or whose root was not placed ([PathLayerResult.rootKnown], spec §4.2).
  */
 private fun PathDecision.pathFor(
     rule: Rule,
     layer: PathLayerResult,
 ): Finding.Path {
     val dates = rule == Rule.DISTRUST || rule == Rule.DISTRUST_UNCHECKED
-    val pathRule = dates || rule == Rule.POLICY || rule in PATH_LAYER_RULES.values || rule in CT_RULES
-    val hidden = (pathRule && !inDate) || (dates && !layer.rootKnown)
-    return if (hidden) path.newBuilder().anchorSha256(null).build() else path
+    val seen = inDate && (layer.rootKnown || !dates)
+    return if (seen) path else path.newBuilder().anchorSha256(null).build()
 }
 
 /**
@@ -515,8 +510,7 @@ private fun exempt(
                 .primedHost(input.host)
                 .nowMillis(now)
                 .dataStates(dataStates)
-                // A path out of date is not the platform's, whatever the rule (B286).
-                .rootPlaced { decision.inDate && decision.placed() }
+                .rootPlaced { decision.placed() }
                 .build()
         @Suppress("TooGenericExceptionCaught") // §4: a throw of any kind but a fatal one is not exempt
         try {
