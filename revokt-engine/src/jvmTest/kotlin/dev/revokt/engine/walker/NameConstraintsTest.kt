@@ -362,6 +362,37 @@ class NameConstraintsTest {
         assertEquals(0, left)
     }
 
+    @Test
+    fun `walker a subtree of another form is not compared, so it costs nothing`() {
+        var used = 0
+        val budget = ComparisonBudget { true.also { used++ } }
+        val permitted = listOf(dnsName("a.example"), dnsName("b.example"))
+        val excluded = listOf(dnsName("c.example"), TestDer.tlv(0x87, ByteArray(8)))
+        val c = assertNotNull(nc(permitted, excluded))
+        val others =
+            arrayOf(
+                PresentedName.Rfc822("user@mail.example".encodeToByteArray()),
+                PresentedName.Uri,
+                PresentedName.Unsupported(0),
+            )
+        // The subject, a directoryName, is among the names too.
+        assertEquals(NameConstraints.Result.CONFORMS, c.check(names(*others), budget))
+        assertEquals(0, used)
+        assertEquals(NameConstraints.Result.CONFORMS, c.check(names(PresentedName.dns("a.example"), *others), budget))
+        assertEquals(3, used, "the three dNSName subtrees")
+        used = 0
+        assertEquals(NameConstraints.Result.VIOLATION, c.check(names(PresentedName.Ip(ByteArray(4))), budget))
+        assertEquals(1, used, "the one iPAddress subtree")
+    }
+
+    @Test
+    fun `walker constraints that cannot be read admit no name of any form, and no names`() {
+        for (name in listOf(PresentedName.dns("a.example"), PresentedName.Uri, PresentedName.Unsupported(8))) {
+            assertEquals(NameConstraints.Result.VIOLATION, NameConstraints.UNREADABLE.check(listOf(name), unlimited))
+        }
+        assertEquals(NameConstraints.Result.VIOLATION, NameConstraints.UNREADABLE.check(emptyList(), unlimited))
+    }
+
     private companion object {
         /** `CN=leaf.example`, a UTF8String. */
         val SUBJECT: ByteArray =
