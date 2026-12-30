@@ -540,7 +540,8 @@ public class Revokt private constructor(
      * [trustManager] that cannot be created throws here, as it does there, and memoises nothing. `JdkHttpFetcher`,
      * `AndroidHttpFetcher` and `OkHttpFetcher` refuse a socket factory this context hands out, and so does
      * `KtorHttpFetcher` in an OkHttp engine's `preconfigured` client (spec §10 "No self-lockout"). It is initialised, and
-     * its clients share it, so `init` on it throws `KeyManagementException`.
+     * its clients share it, so `init` on it throws `KeyManagementException`. Throws [IllegalStateException], with the
+     * cause, when the platform cannot make a TLS context or refuses [keyManagers]; Java need not catch a checked exception.
      *
      * A resumed TLS session skips the trust manager, so this context resumes none across a change of what revokt decides
      * with (spec §8 "Resumed sessions"): after new data, an [enforcement] or [policy] setter call or [start], its next
@@ -561,9 +562,8 @@ public class Revokt private constructor(
             factory.purgeLocked()
             contexts.find(resolved, keyManagers)?.let { return it }
             val manager = factory.trustManagerLocked(resolved)
-            val provided = SSLContext.getInstance("TLS")
             val keys = keyManagers?.copyOf()
-            provided.init(keys, arrayOf(manager), null)
+            val provided = platformContext(keys, manager)
             // The façade records its socket factories, so the HttpsURLConnection fetchers refuse them (§10), and drops
             // the TLS sessions accepted under an older view (§8 "Resumed sessions").
             val context: SSLContext =
@@ -1638,6 +1638,8 @@ public class Revokt private constructor(
          * - the [http] fetcher refuses its own client, as `OkHttpFetcher` does over a base client whose
          *   `hostnameVerifier` is not OkHttp's default;
          * - the injected revocation engine already went into another `Revokt`.
+         *
+         * Throws [IllegalStateException], with the cause, when the platform cannot make its default trust manager.
          *
          * A [build] that throws leaves an injected engine with the caller. Each [build] without an injected engine
          * creates a fresh one.

@@ -28,8 +28,11 @@ import org.junit.Test
 import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.IOException
+import java.security.NoSuchAlgorithmException
 import java.security.Provider
 import java.security.Security
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.security.auth.x500.X500Principal
 import org.junit.Rule as JUnitRule
@@ -85,6 +88,40 @@ class AndroidPlatformTrustTest {
         val delegate = trust.defaultDelegate()
         assertSame(delegate, trust.defaultDelegate())
         assertEquals(delegate.acceptedIssuers.toList(), trust.anchors(delegate))
+    }
+
+    @Test
+    fun `a platform with no trust manager factory is an IllegalStateException with the cause`() {
+        val property = "ssl.TrustManagerFactory.algorithm"
+        val before = Security.getProperty(property)
+        Security.setProperty(property, "absent")
+        try {
+            val thrown =
+                assertThrows(IllegalStateException::class.java) { AndroidPlatformTrust().defaultDelegate() }
+            assertTrue("${thrown.cause}", thrown.cause is NoSuchAlgorithmException)
+        } finally {
+            Security.setProperty(property, before)
+        }
+    }
+
+    /** The checked exceptions and the constructors that a Java caller of revokt-android sees (spec §4 "Public type rule"). */
+    @Test
+    fun `the Android types declare what their interfaces do, and show Java no constructor of revokt's`() {
+        fun checked(
+            type: Class<*>,
+            method: String,
+        ) = type.declaredMethods
+            .single { it.name == method && !it.isSynthetic }
+            .exceptionTypes
+            .toList()
+
+        assertEquals(listOf(IOException::class.java), checked(AndroidHttpFetcher::class.java, "fetch"))
+        for (method in listOf("verifiedChain", "cleanedChain")) {
+            val declared = checked(AndroidPlatformTrust::class.java, method)
+            assertEquals(method, listOf(CertificateException::class.java), declared)
+        }
+        val constructors = AndroidHttpFetcher::class.java.constructors.filterNot { it.isSynthetic }
+        assertEquals(listOf(0), constructors.map { it.parameterCount })
     }
 
     /** Runs [block] with an `AndroidCAStore` that holds [entries] (alias to certificate, null for an unreadable one). */

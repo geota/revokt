@@ -15,7 +15,10 @@ import javax.net.ssl.X509TrustManager
  * Android binding (spec §3).
  */
 public interface PlatformTrust {
-    /** The platform's default trust manager, the delegate a `Revokt` captures at `build()`. */
+    /**
+     * The platform's default trust manager, the delegate a `Revokt` captures at `build()`. A platform that has none is an
+     * `IllegalStateException`, which `build()` lets through.
+     */
     public fun defaultDelegate(): X509TrustManager
 
     /**
