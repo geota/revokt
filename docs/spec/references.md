@@ -207,6 +207,10 @@ Appendix A of the spec: what was verified against live sources and reference cod
       message flipped, and `unsupportedOids()` is exactly the 20 OIDs above. Printed in full:
       `1.2.840.113549.1.1.15`, `.16`, `1.3.101.113`, `2.16.840.1.101.3.4.3.21`–`.31`, `1.3.6.1.5.5.7.6.47`, `.50`,
       `.51`, and the three brainpool curves.
+    - **2.9.0 and 2.10.0** (2026-12-30, JDK 21.0.13, the same listing of services and `JcaSignatureVerifier` over each jar): they register every
+      algorithm above, under the same names and OIDs, and `unsupportedOids()` is exactly the same 20 OIDs. ML-DSA-44, -65 and -87, SLH-DSA-SHA2-128s
+      and the 15 composites each verify a signature of their own and reject it over another message. 2.10.0 adds OID aliases for ML-KEM-768 and -1024
+      and four `EXTERNAL-MU-ML-DSA` signature names, which only sign and which §3 never looks up.
     - **Not probed:** the platform Conscrypt on Android, whose version is the device's.
   - **bcprov-jdk18on 1.87** under `BcSignatureVerifier` (`revokt-bc`; a provider instance of its own, never installed),
     on JDK 17, 21, 25 and 27: `unsupportedOids()` is exactly `1.2.840.113549.1.1.15` and `.16`, since BC registers
@@ -348,7 +352,8 @@ Appendix A of the spec: what was verified against live sources and reference cod
     with the presented bytes.
   - Conscrypt uber 2.7.0 and 2.8.0 read `UTCTime` `261022134530+0100` and `261022134530-0130` both as
     2026-10-22T13:45:30Z, where the JDK reads 12:45:30Z and 15:15:30Z; both reject a `GeneralizedTime` with `+0100`,
-    and both they and the JDK reject a differential of `+2400` or `+0099`.
+    and both they and the JDK reject a differential of `+2400` or `+0099`. 2.9.0 and 2.10.0 read the committed corpus's inputs as 2.8.0 did
+    (`records.jsonl`, 2026-12-30: the `CONSCRYPT_TIME_OFFSET` and `CONSCRYPT_TIME_JULIAN` records hold for the same inputs).
 - Revision 42 probe, run 2026-10-25: the pinned producer (`mozilla/crlite` go `0082998`, `rootprogram/issuers.go`)
   loads `https://ccadb.my.salesforce-sites.com/ccadb/Report?Name=MozillaAllUnexpiredPEMs`; it requires
   `zcx509.ParseCertificate` to succeed, skips revoked rows (a `Revocation_Status__c` other than empty or "Not
@@ -1004,7 +1009,8 @@ Appendix A of the spec: what was verified against live sources and reference cod
     - OpenJDK master `ab0b7977`: `src/java.base/share/data/blockedcertsconverter/blocked.certs.pem` 751 to 754 and 947
       to 950 list both G3B certificates, from `22bc7357` (2026-10-21).
 
-    Which Conscrypt module or JDK update releases carry these was not checked.
+    Conscrypt's library for the JVM has it from 2.9.0, the first release with `c549700e`: its default blocklist, which was null before, holds the key of
+    both G3B certificates, and 2.8.0's does not (run on 2026-12-30). Which Android module or JDK update releases carry these was not checked.
 
 - **#520 sources** (intermediates.md "Attachments", crlset.md "The archive", seed-archive.md "The zip the loader reads";
   fetched 2026-12-06 around 23:40 UTC with a generic `User-Agent`, and checked by a throwaway parser of the zip
@@ -1083,6 +1089,7 @@ Appendix A of the spec: what was verified against live sources and reference cod
     `X509TrustManagerExtensions` has the 5-arg `checkServerTrusted` in the API 36 `android.jar`, not in API 34's. `NetworkSecurityConfig` turns CT on by default for a target above 36
     (`DEFAULT_ENABLE_CERTIFICATE_TRANSPARENCY`, in 36.1 and 37.0).
   - **Conscrypt** 2.7.0 and 2.8.0, by their byte code: the same package-private getter. In 2.8.0 for the JVM `isCTVerificationEnabled` is false without a host name, the class `Conscrypt` has no
-    method that turns the check on, and `Platform.newDefaultCertificateTransparency` returns null.
+    method that turns the check on, and `Platform.newDefaultCertificateTransparency` returns null. 2.9.0 and 2.10.0 are the same in the getter, the class
+    `Conscrypt` and `Platform` (2026-12-30).
   - **BouncyCastle** `bc-java` at `dbd56aea`: `TlsClient.processServerExtensions(Hashtable)` gets the ServerHello's extensions, and
     `CertificateEntry.getExtensions()` a TLS 1.3 certificate's; `ExtensionType.signed_certificate_timestamp` is the key.

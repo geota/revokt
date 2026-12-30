@@ -421,7 +421,7 @@ class JcaVerifierProvidersTest {
 
     @Test
     fun `verifier PQ algorithms under Conscrypt`() {
-        // Conscrypt 2.7.0 and 2.8.0 register ML-DSA-44/65/87, SLH-DSA-SHA2-128s and the composite ML-DSA-44 with Ed25519.
+        // Conscrypt 2.9.0 and 2.10.0 register ML-DSA-44/65/87, SLH-DSA-SHA2-128s and the composite ML-DSA-44 with Ed25519.
         val provider = Conscrypt.newProvider()
         val conscrypt = JcaSignatureVerifier(provider)
         val unsupported = conscrypt.unsupportedOids()

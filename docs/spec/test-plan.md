@@ -381,7 +381,7 @@ tests; **live checks** are informational.
   (`CtLogsSyncTest`); the list's fetch held, on a new store and on one from before it → a handshake does not wait
   (`CtLogsReadinessTest`).
 - **Verifier**: OID harvest; key-OID gaps; PSS: each of the three encodings (SHA-256, SHA-384, SHA-512) →
-  `VERIFIED` for a real signature and `INVALID` with one bit flipped, under the JDK and under Conscrypt 2.7.0 and 2.8.0
+  `VERIFIED` for a real signature and `INVALID` with one bit flipped, under the JDK and under Conscrypt 2.9.0 and 2.10.0
   (`JcaPssProvidersTest`), where `id-RSASSA-PSS` is not in `unsupportedOids()`, and where a salt-20 and an MGF1-on-SHA-1
   signature under the SHA-256 hash, declared as the SHA-256 encoding, → `INVALID` from Conscrypt itself; each `INVALID` though the JDK verifies
   the signature: a SHA-1 message hash, the all-default parameters included, SHA-224, MGF1 on SHA-1 or on another SHA-2
@@ -1662,7 +1662,7 @@ Ignored bytes contribute no field. Their offsets are recorded, and any ignored e
 - `GeneralizedTime` fractions after `.` or `,` of any length, truncated to milliseconds;
 - a day of 1 to 31 in any month, a day past the month's end rolling into the next month as the JDK's lenient calendar does (2026-02-31 is 2026-03-03, 2026-04-31 is 2026-05-01).
 
-Conscrypt 2.7.0 and 2.8.0 drop a `UTCTime` differential and reject a `GeneralizedTime` one (`CONSCRYPT_TIME_OFFSET`, D2),
+Conscrypt 2.9.0 and 2.10.0 drop a `UTCTime` differential and reject a `GeneralizedTime` one (`CONSCRYPT_TIME_OFFSET`, D2),
 and read a time before 1582-10-15 in the Julian calendar (`CONSCRYPT_TIME_JULIAN`, D2).
 
 revokt also accepts optional minutes, second 60 (the first second of the next minute) and an absent zone, which it takes as UTC. A time outside these forms is null; only platform-rejected input reaches that. A rule that needs a null time fails closed: M4's distrust-after treats a null `notBefore` as after any distrust date.

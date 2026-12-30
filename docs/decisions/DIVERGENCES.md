@@ -23,7 +23,7 @@ notes on 2026-11-16 (#217); decisions are in [DECISIONS.md](DECISIONS.md).
   signed.
 - **NSS:** `dsautil.c` (ECDSA raw to DER).
 - **canonical_json:** the crate, `=0.7.0` (the #97 oracle).
-- **JDK:** the platform TLS stack revokt runs on (JDK 17/21/25/27, SunEC, Conscrypt 2.7/2.8).
+- **JDK:** the platform TLS stack revokt runs on (JDK 17/21/25/27, SunEC, Conscrypt 2.9/2.10).
 
 **Columns:**
 - **Dir:** `stricter`, `looser` or `different`, from revokt's side.

@@ -403,7 +403,7 @@ justification.
 
 - **Oracles:**
   - the JDK on 17, 21, 25 and 27;
-  - Conscrypt 2.7.0 and 2.8.0;
+  - Conscrypt 2.9.0 and 2.10.0;
   - Rust's `x509-parser`;
   - a byte-level TLV locator;
   - the certificate parsing of Mozilla's CRLite producer, in Go.
