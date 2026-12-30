@@ -49,12 +49,15 @@ class StatusCountersTest {
     private fun dataState(
         rules: Set<Rule> = emptySet(),
         stale: Boolean = false,
+        dataset: Dataset = Dataset.CRLITE,
+        pending: Boolean = false,
     ): Finding.DataState =
         Finding.DataState
             .Builder()
-            .dataset(Dataset.CRLITE)
+            .dataset(dataset)
             .rules(rules)
             .stale(stale)
+            .pending(pending)
             .build()
 
     private fun exempted(rule: Rule): Finding.Exempted =
@@ -265,6 +268,24 @@ class StatusCountersTest {
         assertEquals(1, s.chainSources.getValue(ChainSource.PLATFORM))
         assertEquals(1, s.fallbackUsed)
         assertEquals(3, s.candidatesDropped, "a verdict with no decision adds none")
+    }
+
+    @Test
+    fun `pendingEvaluations counts each pending dataset of a rejected verdict too, under OBSERVE as under ENFORCE`() {
+        val states =
+            mapOf(
+                Dataset.CRLITE to dataState(pending = true),
+                Dataset.ONECRL to dataState(dataset = Dataset.ONECRL, pending = true),
+                Dataset.CT_LOGS to dataState(dataset = Dataset.CT_LOGS),
+            )
+        val revoked = rejected(Rule.REVOKED, dataStates = states)
+        counters.apply(revoked, Enforcement.ENFORCE)
+        assertEquals(setOf(Dataset.CRLITE, Dataset.ONECRL), status().pendingEvaluations.filterValues { it == 1L }.keys)
+        counters.apply(revoked, Enforcement.OBSERVE)
+        val s = status()
+        assertEquals(1, s.rejects.getValue(Rule.REVOKED))
+        assertEquals(1, s.wouldRejects.getValue(Rule.REVOKED))
+        assertEquals(mapOf(Dataset.CRLITE to 2L, Dataset.ONECRL to 2L), s.pendingEvaluations.filterValues { it != 0L })
     }
 
     @Test

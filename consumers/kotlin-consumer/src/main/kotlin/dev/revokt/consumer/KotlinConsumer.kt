@@ -67,6 +67,8 @@ private fun fetchers() {
         sources { seed(SeedSource.none()) }
         http = chosen
     }.close()
+    val both = listOf(OkHttpFetcher(OkHttpClient()), JdkHttpFetcher())
+    check(both.size == 2) { "two fetchers in one list" }
 }
 
 /** revokt-cel (spec §4.1, §4.3): the compiler brings CEL at run time, and what it makes needs none to be read. */

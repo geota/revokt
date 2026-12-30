@@ -7,7 +7,10 @@ import dev.revokt.Dataset;
 import dev.revokt.Enforcement;
 import dev.revokt.Exemption;
 import dev.revokt.ExemptionContext;
+import dev.revokt.FetchRequest;
+import dev.revokt.FetchResponse;
 import dev.revokt.Finding;
+import dev.revokt.HttpFetcher;
 import dev.revokt.MozillaRemoteSettings;
 import dev.revokt.Outcome;
 import dev.revokt.PolicyDiagnostic;
@@ -17,6 +20,7 @@ import dev.revokt.RevoktListener;
 import dev.revokt.RevoktPolicy;
 import dev.revokt.RevoktStatus;
 import dev.revokt.Rule;
+import dev.revokt.SeedOpener;
 import dev.revokt.SeedSource;
 import dev.revokt.Severity;
 import dev.revokt.Staleness;
@@ -25,6 +29,8 @@ import dev.revokt.Verdict;
 import dev.revokt.jsse.Revokt;
 import dev.revokt.jsse.RevoktTrustManager;
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -86,6 +92,7 @@ public final class JavaConsumer {
         }
         everyPresetValidates();
         facade();
+        checkedExceptions();
         synthetic();
         System.out.println("java-consumer: ok");
     }
@@ -210,6 +217,47 @@ public final class JavaConsumer {
             }
         } finally {
             listenerExecutor.shutdown();
+        }
+    }
+
+    /**
+     * The checked exceptions (spec §4 "Public type rule"): a Java fetcher and seed opener throw {@code IOException}, and
+     * a caller of revokt's trust manager catches {@code CertificateException}.
+     */
+    private static void checkedExceptions() {
+        HttpFetcher fetcher = new ThrowingFetcher();
+        SeedOpener opener = new ThrowingOpener();
+        try (Revokt revokt =
+                Revokt.builder()
+                        .channel(CrliteChannel.COMPAT)
+                        .http(fetcher)
+                        .seed(SeedSource.of(opener))
+                        .build()) {
+            RevoktTrustManager manager = revokt.getTrustManager();
+            boolean rejected = false;
+            try {
+                X509Certificate[] chain = {certificate(UNANCHORED_PEM)};
+                manager.checkServerTrusted(chain, "UNKNOWN");
+            } catch (CertificateException e) {
+                rejected = true;
+            }
+            if (!rejected) {
+                throw new IllegalStateException("the platform accepted a chain with no anchor");
+            }
+        }
+    }
+
+    private static final class ThrowingFetcher implements HttpFetcher {
+        @Override
+        public FetchResponse fetch(FetchRequest request) throws IOException {
+            throw new IOException("refused");
+        }
+    }
+
+    private static final class ThrowingOpener implements SeedOpener {
+        @Override
+        public InputStream open() throws IOException {
+            throw new IOException("refused");
         }
     }
 

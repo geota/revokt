@@ -511,10 +511,10 @@ class TestOutputsTest {
     @Test
     fun `every finding has a factory`() {
         val made =
-            TestOutputs::class.java.declaredMethods.flatMapTo(HashSet()) { factory ->
+            TestOutputs::class.java.methods.filterNot { it.isSynthetic }.flatMapTo(HashSet()) { factory ->
                 val built =
-                    factory.returnType.declaredMethods
-                        .filter { it.name == "build" }
+                    factory.returnType.methods
+                        .filter { it.name == "build" && !it.isSynthetic }
                         .map { it.returnType }
                 built + factory.returnType
             }
