@@ -5,10 +5,12 @@
 
 package dev.revokt.engine.evaluate
 
+import dev.revokt.CrliteQueryResult
 import dev.revokt.Dataset
 import dev.revokt.PathStatus
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
+import dev.revokt.Rule
 import dev.revokt.Verdict
 import dev.revokt.engine.crlset.CrlSetFile
 import dev.revokt.engine.crlset.CrlSetGeneration
@@ -197,11 +199,14 @@ class NoPathPropertyTest {
         presented: List<ByteArray>,
         evidence: Pair<Dataset, PathEvidence>,
         policy: RevoktPolicy,
-    ): Verdict {
+    ): Verdict = Run.of(world(h, presented), policy, layers(evidence)).evaluate().verdict
+
+    private fun world(
+        h: Honest,
+        presented: List<ByteArray>,
+    ): WalkerFixture {
         val anchors = listOfNotNull(h.root, others[h]).map { it.der }
-        val f =
-            WalkerFixture("np", "", presented, anchors, h.w.ok, ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND))
-        return Run.of(f, policy, layers(evidence)).evaluate().verdict
+        return WalkerFixture("np", "", presented, anchors, h.w.ok, ExpectedWalk(ExpectedWalk.Kind.NOT_FOUND))
     }
 
     @Test
@@ -216,6 +221,49 @@ class NoPathPropertyTest {
     fun `nor do certificates out of date for the listed one's name and key, under another anchor`() {
         assertRejected(anchor = false, spares = true)
         assertRejected(anchor = true, spares = true)
+    }
+
+    /**
+     * Spec §5.1 step 7 "With no path": the holder of a revoked leaf chooses which certificates of its issuer's name and
+     * key it presents, one the parser reads among them, and what else.
+     */
+    @Test
+    fun `no choice of issuer certificates hides a revoked leaf, and an unrevoked one is never REVOKED`() {
+        val seen = HashMap<PathStatus, Int>()
+        for (seed in 1L..WORLDS) {
+            val rng = SplitMix64(seed)
+            val h = Honest()
+            val key = h.intermediate.keyHash
+            val readable = shapes.size - 1
+            val issuers =
+                List(rng.nextInt(1, 4)) { n ->
+                    val shape = shapes[rng.nextInt(if (n == 0) readable else shapes.size)]
+                    val signer = if (n == 0) h.root.key else h.root.key.takeIf { rng.nextInt(4) != 0 }
+                    h.w.cert(
+                        "I$n",
+                        h.intermediate.subject,
+                        h.root.subject,
+                        h.intermediate.key,
+                        signer,
+                        extensions = shape,
+                    )
+                }
+            val strays = List(rng.nextInt(3)) { n -> h.w.cert("S$n", h.w.name("Stray $n"), h.w.name("Nobody $n")) }
+            val presented = listOf(h.leaf.der) + rng.shuffled((issuers + strays).map { it.der })
+            for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
+                val revoked = StubEngine { if (it == key) CrliteQueryResult.REVOKED else CrliteQueryResult.NOT_REVOKED }
+                val v = Run.of(world(h, presented), policy, engine = revoked).evaluate().verdict
+                if (v !is Verdict.Rejected) fail("seed $seed: accepted with ${v.rules}, ${v.path}")
+                seen.merge(v.path.status, 1, Int::plus)
+                // Only another key's answer: it is not the leaf's issuer.
+                val other = StubEngine { if (it == key) CrliteQueryResult.NOT_REVOKED else CrliteQueryResult.REVOKED }
+                val good = Run.of(world(h, presented), policy, engine = other).evaluate().verdict
+                assertTrue(Rule.REVOKED !in good.rules, "seed $seed: ${good.rules}")
+            }
+        }
+        for (status in listOf(PathStatus.FOUND, PathStatus.NO_ISSUER)) {
+            assertTrue(seen.getOrDefault(status, 0) > WORLDS / 4, "$status is generated: $seen")
+        }
     }
 
     private fun assertRejected(

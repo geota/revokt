@@ -1,0 +1,238 @@
+// SPDX-FileCopyrightText: 2026 revokt contributors
+// SPDX-License-Identifier: Apache-2.0
+
+@file:OptIn(RevoktInternalApi::class, RevoktTestingApi::class)
+
+package dev.revokt.engine.evaluate
+
+import dev.revokt.CrliteQueryResult
+import dev.revokt.Dataset
+import dev.revokt.Finding
+import dev.revokt.PathStatus
+import dev.revokt.RevoktInternalApi
+import dev.revokt.RevoktLimits
+import dev.revokt.RevoktPolicy
+import dev.revokt.RevoktTestingApi
+import dev.revokt.Rule
+import dev.revokt.Verdict
+import dev.revokt.VerifyResult
+import dev.revokt.engine.crlset.TestCrlSet
+import dev.revokt.engine.generation.GenerationSnapshot
+import dev.revokt.engine.parse.TestDer
+import dev.revokt.engine.walker.WalkerFixture
+import dev.revokt.engine.walker.keyHash
+import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.WalkerRowsAs
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Spec §5.1 step 7 "With no path": on `NO_ISSUER`, CRLite is asked about the leaf under each other presented key, and
+ * only `REVOKED` under a key that signed the leaf counts. Walker fixture (np8); the same chain over the JDK's own trust
+ * manager is revokt-jsse's `NoPathEvidenceTest`.
+ */
+class NoPathCrliteTest : NoPathFixtures() {
+    /** Everything but a revocation, `REVOKED` for [revoked]. */
+    private fun engine(
+        vararg revoked: FixtureCert,
+        otherwise: CrliteQueryResult = CrliteQueryResult.NOT_REVOKED,
+    ): StubEngine {
+        val keys = revoked.map { it.keyHash }
+        return StubEngine { if (it in keys) CrliteQueryResult.REVOKED else otherwise }
+    }
+
+    private fun run(
+        engine: StubEngine,
+        presented: List<ByteArray>,
+        policy: RevoktPolicy = RevoktPolicy.DEFAULT,
+        verifier: Undecided = counting(),
+        snapshot: GenerationSnapshot = snapshot(),
+        anchors: List<FixtureCert> = listOf(h.root),
+    ): Run {
+        val f: WalkerFixture = fixture(presented, anchors)
+        return Run(presented, policy, snapshot, engine, decide = decideOver(f, verifier = verifier))
+    }
+
+    private fun counting() = Undecided(emptySet()) { error("none") }
+
+    private fun keysAsked(engine: StubEngine): List<ByteString> =
+        engine.queries.map { it.issuerSpkiHash.toByteString() }
+
+    private fun answers(v: Verdict): List<Finding.Crlite> = v.findings.filterIsInstance<Finding.Crlite>()
+
+    @Test
+    fun `walker (np8) a revoked leaf whose presented issuer is refused is REVOKED in both presets`() {
+        for (policy in presets) {
+            for (presented in listOf(
+                ders(leaf, refused),
+                ders(leaf, refused, h.intermediate),
+                ders(leaf, stray, h.intermediate, refused),
+            )) {
+                val engine = engine(refused)
+                val v = assertIs<Verdict.Rejected>(run(engine, presented, policy).evaluate().verdict)
+                assertEquals(Rule.REVOKED, v.rule)
+                assertEquals(setOf(Rule.REVOKED, Rule.NO_ISSUER), v.rules)
+                assertEquals(PathStatus.NO_ISSUER, v.path.status)
+                assertEquals(emptyList(), v.path.issuerSpkiSha256s, "no path has an issuer key")
+                val found = assertNotNull(v.crlite)
+                assertEquals(listOf(found), answers(v))
+                assertEquals(CrliteQueryResult.REVOKED, found.result)
+                assertEquals(refused.keyHash, found.issuerSpkiSha256?.toByteString())
+                assertEquals(StubEngine.COVERAGE_END, found.coverageEndMillis)
+                val query = engine.queries.first()
+                assertEquals(serialOf(leaf).toByteString(), query.serial.toByteString())
+            }
+        }
+    }
+
+    @Test
+    fun `walker (np8) no other answer is a finding or fires a rule`() {
+        val presented = ders(leaf, refused, h.intermediate)
+        for (answer in CrliteQueryResult.entries - CrliteQueryResult.REVOKED) {
+            for (policy in presets) {
+                val v = run(engine(otherwise = answer), presented, policy).evaluate().verdict
+                assertEquals(setOf(Rule.NO_ISSUER), v.rules, "$answer")
+                assertNull(v.crlite, "$answer")
+                assertEquals(emptyList(), answers(v), "$answer")
+            }
+        }
+    }
+
+    @Test
+    fun `walker (np8) REVOKED under a key that did not sign the leaf, or may not have, does not count`() {
+        val presented = ders(leaf, refused, h.intermediate, stray)
+        val others = run(engine(h.intermediate, stray), presented).evaluate().verdict
+        assertIs<Verdict.Accepted>(others)
+        assertEquals(setOf(Rule.NO_ISSUER), others.rules)
+        assertEquals(emptyList(), answers(others))
+        for (answer in listOf({ VerifyResult.INVALID }, { VerifyResult.UNSUPPORTED }, { error("provider") })) {
+            val verifier = Undecided(setOf(leaf), answer)
+            val v = run(engine(refused), presented, verifier = verifier).evaluate().verdict
+            assertEquals(setOf(Rule.NO_ISSUER), v.rules)
+        }
+    }
+
+    @Test
+    fun `walker (np8) nothing is verified unless a key answers REVOKED, and then one signature per such key`() {
+        fun calls(
+            engine: StubEngine,
+            presented: List<ByteArray>,
+        ): Int {
+            val verifier = counting()
+            run(engine, presented, verifier = verifier).evaluate()
+            return verifier.calls
+        }
+        // The ordinary path: the walk's two links, one query, whatever the answer.
+        val honest = ders(h.leaf, h.intermediate, stray)
+        for (engine in listOf(engine(), engine(h.intermediate), engine(stray))) {
+            assertEquals(2, calls(engine, honest))
+            assertEquals(listOf(h.intermediate.keyHash), keysAsked(engine))
+        }
+        // With no path: each distinct key asked once, a repeated certificate and the leaf's own included in none.
+        val strays =
+            List(
+                RevoktLimits.FALLBACK_MAX_PRESENTED - 4,
+            ) { h.w.cert("S$it", h.w.name("Stray $it"), h.w.name("Nobody")) }
+        val presented = ders(leaf, refused, refused, stray, *strays.toTypedArray())
+        val clean = engine()
+        val walk = calls(clean, presented)
+        assertEquals((listOf(refused, stray) + strays).map { it.keyHash }, keysAsked(clean))
+        assertEquals(walk + 1, calls(engine(stray), presented))
+        assertEquals(walk + 2 + strays.size, calls(engine(refused, stray, *strays.toTypedArray()), presented))
+    }
+
+    @Test
+    fun `walker (np8) the links L1 and L2 verified do not use up the leaf's`() {
+        val anchors =
+            List(RevoktLimits.MAX_EXPLORED + 1) { h.w.root("U$it", "Unrelated $it") }
+        val snapshot =
+            GenerationSnapshot(
+                EPOCH,
+                mapOf(
+                    Dataset.CRLITE to generation().served(),
+                    Dataset.DENYLIST to generation().copy(pathEvidence = listing(*anchors.toTypedArray())),
+                ),
+            )
+        val verifier = counting()
+        val run = run(engine(refused), ders(leaf, refused), verifier = verifier, snapshot = snapshot, anchors = anchors)
+        val v = run.evaluate().verdict
+        assertTrue(verifier.calls >= RevoktLimits.MAX_EXPLORED, "the bound is spent: ${verifier.calls}")
+        assertEquals(setOf(Rule.REVOKED, Rule.NO_ISSUER), v.rules)
+    }
+
+    @Test
+    fun `nothing is asked with no generation, for a leaf no filter holds, or on another status`() {
+        val none = engine(refused)
+        val v = run(none, ders(leaf, refused), snapshot = snapshot(null)).evaluate().verdict
+        assertEquals(emptyList(), answers(v))
+        assertEquals(emptyList(), none.queries)
+
+        val uri = WalkerRowsAs.san(TestDer.tlv(0x86, TestDer.ascii("https://a.example/")))
+        val unkeyable =
+            h.w.cert(
+                "L_U",
+                h.w.name("a.example"),
+                refused.subject,
+                h.w.leafKey(),
+                refused.key,
+                extensions = listOf(uri),
+            )
+        val long = ders(leaf, refused) + List(RevoktLimits.FALLBACK_MAX_PRESENTED) { stray.der }
+        for ((presented, status) in listOf(
+            ders(unkeyable, refused) to PathStatus.PARSE_FAILED,
+            listOf(unreadable, refused.der) to PathStatus.PARSE_FAILED,
+            long to PathStatus.PATH_BUDGET_EXCEEDED,
+        )) {
+            val engine = engine(refused)
+            assertEquals(
+                status,
+                run(engine, presented)
+                    .evaluate()
+                    .verdict.path.status,
+            )
+            assertEquals(emptyList(), engine.queries, "$status")
+        }
+    }
+
+    @Test
+    fun `a shadow policy reads the same answers, with a condition too, and asks nothing again`() {
+        val conditioned =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .distrustWhen(Conditions.blocking(stray))
+                .build()
+        for (revoked in listOf(listOf(refused), emptyList())) {
+            for (shadow in listOf(RevoktPolicy.STRICT, conditioned)) {
+                val engine = engine(*revoked.toTypedArray())
+                val e = run(engine, ders(leaf, refused, stray)).evaluate(keepAnswers = true)
+                val asked = engine.queries.size
+                val v = assertNotNull(e.shadow(shadow.form))
+                assertEquals(revoked.isNotEmpty(), Rule.REVOKED in v.rules)
+                assertEquals(answers(e.verdict), answers(v))
+                assertEquals(asked, engine.queries.size)
+            }
+        }
+    }
+
+    @Test
+    fun `a CRLSet or denylist hit stands beside it`() {
+        val file = TestCrlSet().record(refused.keyHash.toByteArray(), serialOf(leaf))
+        val (dataset, evidence) = crlSet(file)
+        val snapshot =
+            GenerationSnapshot(
+                EPOCH,
+                mapOf(
+                    Dataset.CRLITE to generation().served(),
+                    dataset to generation().copy(pathEvidence = evidence),
+                ),
+            )
+        val v = run(engine(refused), ders(leaf, refused), snapshot = snapshot).evaluate().verdict
+        assertEquals(setOf(Rule.REVOKED, Rule.CRLSET, Rule.NO_ISSUER), v.rules)
+    }
+}

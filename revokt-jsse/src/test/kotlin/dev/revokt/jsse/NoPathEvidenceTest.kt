@@ -12,6 +12,8 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
+import dev.revokt.testing.FakeRevokt
+import dev.revokt.testing.RevokedSerial
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
@@ -105,6 +107,30 @@ class NoPathEvidenceTest : EvidenceFixtures() {
         assertEquals(setOf(rule, Rule.NO_ISSUER), v.firedRules, at)
         assertEquals(hex(sha256(i.certificate.encoded)), hex(hits.single().certSha256), at)
         assertEquals(false, hits.single().onReportedPath, at)
+    }
+
+    @Test
+    fun `a revoked leaf is refused whichever certificate of its issuer the server presents`() {
+        val keys = keys()
+        val issuer = ca("Issuing CA", root, keys = keys)
+        val constrained = ca("Issuing CA", root, keys = keys, extra = listOf(EXCLUDED_DIRECTORY))
+        val revoked = leaf(issuer)
+        val good = leaf(issuer)
+        val chains = listOf(listOf(issuer), listOf(constrained), listOf(constrained, issuer))
+        started(null).use { revokt ->
+            FakeRevokt.setRevoked(
+                revokt,
+                listOf(RevokedSerial.of(sha256(keys.public.encoded), revoked.serialNumber.toByteArray())),
+            )
+            val guarded = listOf(revokt.sslContext(platform))
+            for (chain in chains.map { cas -> cas.map { it.certificate } }) {
+                val v = assertIs<Verdict.Rejected>(revokt.evaluate(listOf(revoked) + chain, null, platform))
+                assertEquals(Rule.REVOKED, v.rule)
+                assertRefused(guarded, Case("revoked", listOf(revoked) + chain, v.path.status), platform)
+                assertIs<Verdict.Accepted>(revokt.evaluate(listOf(good) + chain, null, platform))
+                serving(listOf(good) + chain) { port -> assertNull(connect(guarded.single(), port)) }
+            }
+        }
     }
 
     @Test
