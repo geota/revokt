@@ -5,9 +5,10 @@
 
 Normative: `FakeRevokt` and the output-type test factories of §3's `revokt-testing` row, and how §4's output types are
 built outside revokt. §3 and §4 point here, so a citation of either for those means this file. Section numbers here
-are the core's. Every member below is in `revokt-testing`, package `dev.revokt.testing`, and is `@RevoktTestingApi`
-(an opt-in at `WARNING` level, outside the 1.0 promise and the API dumps, §3.1 item 4) except
-`FakeRevokt.builder()`.
+are the core's. Every public declaration of `revokt-testing`, package `dev.revokt.testing`, but `FakeRevokt.builder()` is
+`@RevoktTestingApi`: outside the 1.0 promise and the API dumps (§3.1 item 4). That holds for `SymVerifier`, `CertId`,
+`KeyId`, `ReferenceWalker`, `RecordedFixture`, `RecordedFixtures` and the chain generator too, which this file does not
+describe. In Kotlin a use without the opt-in is a warning; Java shows nothing, and the promise is the same.
 
 ## `FakeRevokt`
 

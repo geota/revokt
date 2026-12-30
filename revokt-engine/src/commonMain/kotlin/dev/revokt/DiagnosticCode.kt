@@ -6,8 +6,8 @@ package dev.revokt
 /**
  * What a [PolicyDiagnostic] is about (spec §4): one code per configuration check that `validate(enforcement)` or
  * `start()` runs. What `Revokt.Builder.build()` refuses has no code here: it throws, with a message. Runtime conditions
- * are [WarningCode]s, and why a sync stopped is its [SyncFailure]. Growable: a code may be added in a minor, so a `when`
- * over codes needs an `else` branch. Persist `name`, never `ordinal`. Match on the code, never on the message.
+ * are [WarningCode]s, and why a sync stopped is its [SyncFailure]. Growable: a code may be added in a minor, so
+ * give a `when` over codes an `else` branch. Persist `name`, never `ordinal`. Match on the code, never on the message.
  */
 public enum class DiagnosticCode {
     /** An exemption registered on an `EVIDENCE` rule. */

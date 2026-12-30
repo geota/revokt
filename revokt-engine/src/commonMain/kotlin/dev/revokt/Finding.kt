@@ -8,8 +8,10 @@ import okio.ByteString.Companion.toByteString
 
 /**
  * What an evaluation found, carried on a verdict (spec §4). Growable: a subtype may be added in a minor, so the class is
- * not sealed and a `when` over findings needs an `else` branch. Only revokt makes subtypes. Every subtype is a value type with a private constructor and an
- * internal builder; equality is by content, and `ByteArray` getters return fresh copies.
+ * not sealed. A `when` used as an expression needs an `else` branch. One used as a statement may name only some
+ * subtypes, and passes over the others in silence: add an `else` to see every finding. Only revokt makes subtypes. Every
+ * subtype is a value type with a private constructor and an internal builder; equality is by content, and `ByteArray`
+ * getters return fresh copies.
  */
 public abstract class Finding private constructor() {
     /**

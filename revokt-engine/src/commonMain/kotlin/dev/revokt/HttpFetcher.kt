@@ -17,8 +17,8 @@ import okio.IOException
  */
 public fun interface HttpFetcher {
     /**
-     * Fetches [request] and returns the whole decoded body, stopping with a throw past [FetchRequest.maxBodyBytes]. An
-     * interrupt is an `IOException` too, as `java.io.InterruptedIOException` is.
+     * Fetches [request] and returns the whole decoded body, stopping with a throw past [FetchRequest.maxBodyBytes].
+     * Report an interrupt as `java.io.InterruptedIOException`, and leave the thread's interrupt flag set.
      */
     @Throws(IOException::class)
     public fun fetch(request: FetchRequest): FetchResponse

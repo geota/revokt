@@ -11,12 +11,15 @@ import dev.revokt.RevoktInternalApi
  * (spec §4 R): a client the spec refuses fails the build, not a later fetch. `build()` calls [requireBuildable] once,
  * after its own checks and before it creates anything, and lets the `IllegalArgumentException` through.
  *
- * Only revokt's own fetchers implement it (`JdkHttpFetcher`, `OkHttpFetcher`, `KtorHttpFetcher`); an app uses
- * [HttpFetcher]. The type itself is public because Kotlin infers it: `if (a) OkHttpFetcher(client) else JdkHttpFetcher()`
- * has this type. Its one member is revokt's.
+ * `JdkHttpFetcher`, `OkHttpFetcher` and `KtorHttpFetcher` implement it. The type is public because Kotlin infers it:
+ * `if (a) OkHttpFetcher(client) else JdkHttpFetcher()` has this type. Do not implement it: a transport of your own
+ * implements [HttpFetcher].
  */
 public interface CheckedHttpFetcher : HttpFetcher {
-    /** Throws `IllegalArgumentException`, naming the rule and never a URL, when this fetcher breaks a spec §4 R rule. */
+    /**
+     * Throws `IllegalArgumentException`, naming the rule and never a URL, when this fetcher breaks a spec §4 R rule. Java
+     * can see it, but only revokt calls it.
+     */
     @RevoktInternalApi
     public fun requireBuildable()
 }

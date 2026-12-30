@@ -801,7 +801,7 @@ tests; **live checks** are informational.
     sync's fetch held on the loader it proceeds at `dataDeadline`; the `SSLEngine` and 2-arg overloads never wait; `OBSERVE` waits
     as `ENFORCE` does; a handshake after `dataDeadline` does not wait; an interrupted handshake thread →
     `CertificateException("interrupted")`, no verdict, the interrupt flag set; a consumer `cancel()` on one
-    `readyFuture()` leaves another pending; `pendingEvaluations` counts a pending-allowed verdict; a handshake waiting at
+    `readyFuture()` leaves another pending; `pendingEvaluations` counts an accepted verdict reached while pending (`StatusCountersTest`: a rejected one, under `ENFORCE` and `OBSERVE`); a handshake waiting at
     step 0 when `close()` runs proceeds without an exception from the wait; a step-0 waiter under `ENFORCE` that
     `close()` wakes before the start task ran, during its seed load or during its first sync → `NO_DATA`, never an
     allow, since `close()` stops the loader and clears `pending` before it wakes the waiter; with a loader that ignores

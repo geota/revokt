@@ -10,8 +10,8 @@ package dev.revokt
  * server certificates can stop the data from updating.
  *
  * An implementation classifies by its startup probe: an OID in [unsupportedOids] (the signature, key or curve OID) is
- * [VerifyResult.UNSUPPORTED]; any other failure is [VerifyResult.INVALID]. A throw from [verify] counts as `INVALID`: the
- * walk records a `Finding.VerifierError` (§5.1, §3), an SCT is not judged, with the same finding, and signed data is
+ * [VerifyResult.UNSUPPORTED]; any other failure is [VerifyResult.INVALID]. A throw from [verify] counts as `INVALID`,
+ * short of a fatal error, which propagates (§5.5): the walk records a `Finding.VerifierError` (§5.1, §3), an SCT is not judged, with the same finding, and signed data is
  * refused. The engine never hands it a non-X.509 encoding of a key or an algorithm.
  *
  * It is called from handshake threads and from the loader at the same time, so it must be thread-safe. It must not modify

@@ -13,8 +13,8 @@ import dev.revokt.engine.policy.reasonsOf
  * and [parseFailed] over the `PathReason`s of their status, [chainSources] over `ChainSource.entries` and
  * [unevaluated] over `UnevaluatedReason.entries`.
  *
- * Counters advance once per applied verdict (spec §5.1 flow step 3a), on every trust-manager path, never inside
- * `Evaluator.evaluate`, which counts nothing. An output type: a value with a private constructor and an internal
+ * Counters advance once per applied verdict (spec §5.1 flow step 3a), a handshake's or a `Revokt.evaluate` call's, never
+ * inside `Evaluator.evaluate`, which counts nothing. An output type: a value with a private constructor and an internal
  * builder, equal by content except [readinessWaitNanosTotal], a timing field.
  */
 public class RevoktStatus private constructor(
@@ -87,9 +87,10 @@ public class RevoktStatus private constructor(
     public val listenerFailures: Long = builder.listenerFailures
 
     /**
-     * Handshakes that returned after flow step 1 without reaching step 2, on every trust manager, by reason: the one
-     * group that still advances in `CREATED`, after `close()` and under `OFF`, so an operator can tell "no traffic" from
-     * "not checking".
+     * Handshakes and `Revokt.evaluate` calls that passed the platform's checks (flow step 1) and that revokt did not
+     * evaluate, on every trust manager, by reason; such a `Revokt.evaluate` call then throws, since it has no verdict. The
+     * one group that still advances in `CREATED`, after `close()` and under `OFF`, so an operator can tell "no traffic"
+     * from "not checking".
      */
     public val unevaluated: Map<UnevaluatedReason, Long> = filled(builder.unevaluated, UnevaluatedReason.entries)
 
@@ -103,8 +104,9 @@ public class RevoktStatus private constructor(
     public val readinessWaitNanosTotal: Long = builder.readinessWaitNanosTotal
 
     /**
-     * Verdicts computed while the dataset was pending, so without its data, whatever the verdict: another rule can have
-     * rejected.
+     * Verdicts whose `dataStates` entry for the dataset was `pending`, accepted or rejected. One verdict can count for
+     * several datasets. A handshake's verdict and a `Revokt.evaluate` call's count; `Evaluator.evaluate`'s and the shadow
+     * policy's do not.
      */
     public val pendingEvaluations: Map<Dataset, Long> = filled(builder.pendingEvaluations, Dataset.entries)
 
