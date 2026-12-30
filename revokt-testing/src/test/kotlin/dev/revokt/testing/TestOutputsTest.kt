@@ -306,7 +306,7 @@ class TestOutputsTest {
         val status = TestOutputs.revoktStatus().build()
         assertEquals(Rule.entries, status.rejects.keys.toList())
         assertTrue(status.rejects.values.all { it == 0L })
-        assertEquals(Dataset.entries, status.pendingAllows.keys.toList())
+        assertEquals(Dataset.entries, status.pendingEvaluations.keys.toList())
         assertEquals(UnevaluatedReason.entries, status.unevaluated.keys.toList())
         assertEquals(PathReason.entries.filter { it.status == PathStatus.NO_ISSUER }, status.noIssuer.keys.toList())
         assertEquals(0, status.evaluations)
@@ -338,7 +338,7 @@ class TestOutputsTest {
         for (verdict in listOf(TestOutputs.accepted(path).build(), TestOutputs.rejected(Rule.REVOKED, path).build())) {
             for (enforcement in Enforcement.entries) {
                 val event = TestOutputs.revoktEvent(1, 2, ByteArray(32), verdict, enforcement).build()
-                assertEquals(verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE, event.enforced)
+                assertEquals(verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE, event.rejectedUnderEnforce)
             }
         }
     }
@@ -896,7 +896,7 @@ class TestOutputsTest {
                 .readinessWaits(s.readinessWaits)
                 .readinessTimeouts(s.readinessTimeouts)
                 .readinessWaitNanosTotal(s.readinessWaitNanosTotal)
-                .pendingAllows(s.pendingAllows)
+                .pendingEvaluations(s.pendingEvaluations)
                 .build()
 
         fun rebuild(t: TrustManagerStatus): TrustManagerStatus =

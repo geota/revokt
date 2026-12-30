@@ -449,7 +449,7 @@ public class Revokt private constructor(
      * the data path counted, and the listener ring's drops and the listeners' throws ([addListener]). [evaluator] counts
      * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
      * `readinessWaits`, `readinessTimeouts` and `readinessWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
-     * internal sibling, spec §5.1 "Readiness"), and `pendingAllows` the verdicts computed while a dataset was pending.
+     * internal sibling, spec §5.1 "Readiness"), and `pendingEvaluations` the verdicts computed while a dataset was pending.
      * `trustManagerCount` is the live trust managers ([trustManager]),
      * read without the factory lock.
      */

@@ -102,8 +102,11 @@ public class RevoktStatus private constructor(
     /** The total time handshakes waited at flow step 0. A timing field, so not part of equality, hashing or `toString`. */
     public val readinessWaitNanosTotal: Long = builder.readinessWaitNanosTotal
 
-    /** Verdicts computed while the dataset was pending, so allowed without its data. */
-    public val pendingAllows: Map<Dataset, Long> = filled(builder.pendingAllows, Dataset.entries)
+    /**
+     * Verdicts computed while the dataset was pending, so without its data, whatever the verdict: another rule can have
+     * rejected.
+     */
+    public val pendingEvaluations: Map<Dataset, Long> = filled(builder.pendingEvaluations, Dataset.entries)
 
     /** A builder holding this snapshot's values. */
     internal fun newBuilder(): Builder =
@@ -131,7 +134,7 @@ public class RevoktStatus private constructor(
             it.readinessWaits = readinessWaits
             it.readinessTimeouts = readinessTimeouts
             it.readinessWaitNanosTotal = readinessWaitNanosTotal
-            it.pendingAllows = pendingAllows
+            it.pendingEvaluations = pendingEvaluations
         }
 
     /**
@@ -162,7 +165,7 @@ public class RevoktStatus private constructor(
             "unevaluated" to unevaluated,
             "readinessWaits" to readinessWaits,
             "readinessTimeouts" to readinessTimeouts,
-            "pendingAllows" to pendingAllows,
+            "pendingEvaluations" to pendingEvaluations,
         )
 
     override fun equals(other: Any?): Boolean = other is RevoktStatus && fields() == other.fields()
@@ -201,7 +204,7 @@ public class RevoktStatus private constructor(
         public var readinessWaits: Long = 0
         public var readinessTimeouts: Long = 0
         public var readinessWaitNanosTotal: Long = 0
-        public var pendingAllows: Map<Dataset, Long> = emptyMap()
+        public var pendingEvaluations: Map<Dataset, Long> = emptyMap()
 
         public fun build(): RevoktStatus = RevoktStatus(this)
     }

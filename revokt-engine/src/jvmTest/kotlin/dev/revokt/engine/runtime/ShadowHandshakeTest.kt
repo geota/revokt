@@ -69,7 +69,7 @@ class ShadowHandshakeTest {
         val event = events.single()
         assertSame(verdict, event.verdict)
         assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(event.shadowVerdict).rule)
-        assertTrue(!event.enforced)
+        assertTrue(!event.rejectedUnderEnforce)
         val s = counters.status(0)
         assertEquals(1, s.shadowWouldRejects.getValue(Rule.NO_SCTS))
         assertEquals(1, s.shadowWouldRejects.values.sum())

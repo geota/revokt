@@ -142,7 +142,7 @@ class TestOutputsJavaTest {
                 .leafSerial(new byte[] {1})
                 .shadowVerdict(accepted)
                 .build();
-        assertTrue(event.getEnforced());
+        assertTrue(event.getRejectedUnderEnforce());
 
         RevoktStatus status = TestOutputs.revoktStatus()
                 .evaluations(1L)
@@ -168,7 +168,7 @@ class TestOutputsJavaTest {
                 .readinessWaits(1L)
                 .readinessTimeouts(1L)
                 .readinessWaitNanosTotal(1L)
-                .pendingAllows(Map.of(Dataset.CRLITE, 1L))
+                .pendingEvaluations(Map.of(Dataset.CRLITE, 1L))
                 .build();
         assertEquals(1L, status.getRejects().get(Rule.REVOKED));
         TrustManagerStatus tm = TestOutputs.trustManagerStatus()

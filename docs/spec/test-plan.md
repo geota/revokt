@@ -775,7 +775,7 @@ tests; **live checks** are informational.
   - `RevoktListenerTest`: a listener registered later sees only later events; a throwing `onVerdict` counts
     `listenerFailures` and the drain continues; an executor that is shut down removes its listener; 65 `Accepted`
     events with the listener's executor held drop the oldest (`droppedEvents == 1`); a `Rejected` event evicts an `Accepted` one; an `Exempted` event
-    overflows to the side queue; under `OBSERVE` a revoked chain → `enforced == false` and
+    overflows to the side queue; under `OBSERVE` a revoked chain → `rejectedUnderEnforce == false` and
     `wouldRejects[REVOKED] == 1`; `onStateChanged` sees `STARTED`, then `CLOSED`; a listener whose executor is held
     while two states publish gets only the latest, and never one state twice. The ring, the side queue and the drain
     (§5.1 "Listeners"; the listener's executor held unless stated): 65 `Rejected` events → the oldest moves to the
@@ -797,11 +797,11 @@ tests; **live checks** are informational.
     restored.
   - `ReadinessTest` (a fake `TimeSource`): no wait under `OFF` or with `needsData` false; under `needsData` a socket
     handshake waits until the start task installs and then proceeds before `dataDeadline`, its verdict under the
-    installed generation (`pendingAllows` unchanged); with no seed and the first
+    installed generation (`pendingEvaluations` unchanged); with no seed and the first
     sync's fetch held on the loader it proceeds at `dataDeadline`; the `SSLEngine` and 2-arg overloads never wait; `OBSERVE` waits
     as `ENFORCE` does; a handshake after `dataDeadline` does not wait; an interrupted handshake thread →
     `CertificateException("interrupted")`, no verdict, the interrupt flag set; a consumer `cancel()` on one
-    `readyFuture()` leaves another pending; `pendingAllows` counts a pending-allowed verdict; a handshake waiting at
+    `readyFuture()` leaves another pending; `pendingEvaluations` counts a pending-allowed verdict; a handshake waiting at
     step 0 when `close()` runs proceeds without an exception from the wait; a step-0 waiter under `ENFORCE` that
     `close()` wakes before the start task ran, during its seed load or during its first sync → `NO_DATA`, never an
     allow, since `close()` stops the loader and clears `pending` before it wakes the waiter; with a loader that ignores
@@ -908,7 +908,7 @@ tests; **live checks** are informational.
     from the same properties (each output type an evaluation, a sync or the state flow produces, read from a `FakeRevokt`
     instance or a revokt-engine evaluation, rebuilt property by property), and one built with only the factory's
     arguments has the stated starting values (`timeoutMillis == FETCH_TIMEOUT`; `RevoktStatus`'s maps zero-filled);
-    `rejected(rule, path)` → `rules == {rule}`; `revoktEvent(…)` → `enforced` true exactly for a `Rejected` verdict
+    `rejected(rule, path)` → `rules == {rule}`; `revoktEvent(…)` → `rejectedUnderEnforce` true exactly for a `Rejected` verdict
     under `ENFORCE`; an `ExemptionContext` host of `"Foo.Example."` → `"foo.example"`; `presentedChain` with a second
     certificate that does not parse → `parsed(1)` false and its other fields empty; each check of testing.md's
     "Checks" list → `IllegalArgumentException`, and a value revokt would never produce (`ready` true in `CREATED`)

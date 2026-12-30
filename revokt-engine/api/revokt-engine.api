@@ -617,11 +617,11 @@ public final class dev/revokt/RevoktEvent {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAtMillis ()J
 	public final fun getChainSha256 ()[B
-	public final fun getEnforced ()Z
 	public final fun getEnforcement ()Ldev/revokt/Enforcement;
 	public final fun getHost ()Ljava/lang/String;
 	public final fun getLeafSerial ()[B
 	public final fun getPolicyEpoch ()J
+	public final fun getRejectedUnderEnforce ()Z
 	public final fun getSequence ()J
 	public final fun getShadowVerdict ()Ldev/revokt/Verdict;
 	public final fun getVerdict ()Ldev/revokt/Verdict;
@@ -744,7 +744,7 @@ public final class dev/revokt/RevoktStatus {
 	public final fun getNoData ()Ljava/util/Map;
 	public final fun getNoIssuer ()Ljava/util/Map;
 	public final fun getParseFailed ()Ljava/util/Map;
-	public final fun getPendingAllows ()Ljava/util/Map;
+	public final fun getPendingEvaluations ()Ljava/util/Map;
 	public final fun getReadinessTimeouts ()J
 	public final fun getReadinessWaitNanosTotal ()J
 	public final fun getReadinessWaits ()J

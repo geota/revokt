@@ -7,8 +7,8 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 /**
- * One verdict a trust manager computed (spec §4 `RevoktEvent`, §5.1 flow step 3b), as a `RevoktListener` receives it:
- * emitted on every verdict computed under `ENFORCE` or `OBSERVE`, never by `Evaluator.evaluate`. An output type: a
+ * One verdict of a handshake or of `Revokt.evaluate` (spec §4 `RevoktEvent`, §5.1 flow step 3b), as a `RevoktListener`
+ * receives it: emitted on every verdict computed under `ENFORCE` or `OBSERVE`, never by `Evaluator.evaluate`. An output type: a
  * value with a private constructor and an internal builder, equal by content; the `ByteArray` getters return copies.
  */
 public class RevoktEvent private constructor(
@@ -50,8 +50,11 @@ public class RevoktEvent private constructor(
     /** The enforcement the handshake read, once (spec §4 `revokt.enforcement`). */
     public val enforcement: Enforcement = requireNotNull(builder.enforcement) { "enforcement is not set" }
 
-    /** Whether the trust manager threw on this verdict: [verdict] is `Rejected` and [enforcement] is `ENFORCE`. */
-    public val enforced: Boolean = verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE
+    /**
+     * [verdict] is `Rejected` and [enforcement] is `ENFORCE`: in a handshake the trust manager throws on it.
+     * `Revokt.evaluate` returns such a verdict and throws nothing.
+     */
+    public val rejectedUnderEnforce: Boolean = verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE
 
     /** Every field, named, in declaration order: equality, hashing and [toString] all read this one list. */
     private fun fields(): List<Pair<String, Any?>> =
@@ -65,7 +68,7 @@ public class RevoktEvent private constructor(
             "verdict" to verdict,
             "shadowVerdict" to shadowVerdict,
             "enforcement" to enforcement,
-            "enforced" to enforced,
+            "rejectedUnderEnforce" to rejectedUnderEnforce,
         )
 
     override fun equals(other: Any?): Boolean = other is RevoktEvent && fields() == other.fields()
