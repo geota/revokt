@@ -26,6 +26,8 @@ import javax.net.ssl.X509TrustManager
  *   throws `IllegalStateException` before it changes the config: CIO calls the 2-arg `checkServerTrusted`, which
  *   Android's `RootTrustManager` throws on with any network security config `<domain-config>` (spec §5.2). Use the
  *   OkHttp or Android engine there.
+ * - **It does not start revokt.** Before `revokt.start()` and after `revokt.close()` a handshake runs the platform's checks
+ *   alone, and nothing fails to show it: `revokt.status().unevaluated` counts those handshakes.
  * - **The delegate.** A null [delegate] is `revokt.trustManager`, the single instance over the platform's default
  *   delegate, so every client wired without one counts once toward `maxTrustManagers`; an explicit one is
  *   `revokt.trustManager(delegate)`, a further instance (spec §4). A delegate `trustManager(delegate)` refuses throws

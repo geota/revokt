@@ -4,20 +4,25 @@
 package dev.revokt
 
 /**
- * The signature seam the path walker verifies every link through (spec §3, "Verifier contract"), and the signatures of
- * Certificate Transparency logs (§5.7). The engine never hands it a non-X.509 encoding of a key or an algorithm, and for
- * a certificate always passes the signed TBS `signature` field. An implementation classifies by its startup probe: an OID
- * in [unsupportedOids] (the signature, key or curve OID) is [VerifyResult.UNSUPPORTED]; any other failure is
- * [VerifyResult.INVALID]. The walk never throws: it treats a throw from [verify] as `INVALID` and records a
- * `Finding.VerifierError` (spec §5.1, §3); an SCT whose check throws is not judged, with the same finding. An
- * implementation must not modify its arguments: the engine passes a certificate's own arrays, shared by every handshake on
- * the anchor snapshot, without copying them.
+ * The signature seam revokt verifies everything through (spec §3, "Verifier contract"): the links of a certificate path,
+ * the signatures of Certificate Transparency logs (§5.7), Mozilla's signature of a Remote Settings collection and the
+ * chain of its signer (§7.1), and the proofs of a CRLSet's CRX (crlset.md). One that knows only the algorithms of
+ * server certificates can stop the data from updating.
+ *
+ * An implementation classifies by its startup probe: an OID in [unsupportedOids] (the signature, key or curve OID) is
+ * [VerifyResult.UNSUPPORTED]; any other failure is [VerifyResult.INVALID]. A throw from [verify] counts as `INVALID`: the
+ * walk records a `Finding.VerifierError` (§5.1, §3), an SCT is not judged, with the same finding, and signed data is
+ * refused. The engine never hands it a non-X.509 encoding of a key or an algorithm.
+ *
+ * It is called from handshake threads and from the loader at the same time, so it must be thread-safe. It must not modify
+ * its arguments: the engine passes a certificate's own arrays, shared by every handshake on the anchor snapshot, without
+ * copying them.
  */
 public interface SignatureVerifier {
     /**
-     * Verifies [signature] over [message], the exact signed bytes: a certificate's TBS, or what a log signed for an SCT.
-     * [spki] is the signer's `SubjectPublicKeyInfo` TLV, the candidate issuer's or the log's. [sigAlg] is the
-     * `AlgorithmIdentifier` TLV: for a certificate the one in its signed TBS, for an SCT ecdsa-with-SHA256.
+     * Verifies [signature] over [message], the exact signed bytes, whatever they are: a certificate's TBS, what a log
+     * signed for an SCT, or a signed file with its prefix. [spki] is the signer's `SubjectPublicKeyInfo` TLV. [sigAlg] is
+     * the `AlgorithmIdentifier` TLV: for a certificate the one in its signed TBS, else the one revokt expects there.
      */
     public fun verify(
         sigAlg: ByteArray,

@@ -368,8 +368,9 @@ public class Revokt private constructor(
         }
 
     /**
-     * The enforced policy (spec §4 `revokt.policy`): [RevoktPolicy.DEFAULT], or the builder's; the per-rule kill switch
-     * for the rules no exemption reaches.
+     * The enforced policy (spec §4 `revokt.policy`): [RevoktPolicy.DEFAULT], or the builder's. Setting it
+     * turns one rule off at runtime, also one that takes no exemption. Under `ENFORCE` that is not possible for a rule of
+     * class `EVIDENCE` that the preset rejects (`EVIDENCE_LOWERED_BELOW_PRESET`): [enforcement] is the switch for those.
      *
      * The setter has the [enforcement] setter's contract, for the (current enforcement, new policy) pair: validated as
      * `validate(enforcement)` does, `NO_DATA_AT_FLIP` included in `STARTED`, with an `ERROR` thrown as
@@ -487,6 +488,9 @@ public class Revokt private constructor(
      * `revokt.trustManager`, §5.1): `trustManager(delegate)` for that delegate, created on the first read and the same
      * instance afterwards. Wire it as an `SSLContext`'s only trust manager:
      * `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`, or take [sslContext].
+     *
+     * Reading it does not start revokt. Before [start] and after [close] a handshake runs the platform's
+     * checks alone, and nothing fails to show it: `status().unevaluated` counts those handshakes.
      */
     public val trustManager: RevoktTrustManager
         get() = factory.defaultTrustManager ?: lock.withLock { factory.trustManagerLocked(config.defaultDelegate) }
@@ -505,6 +509,9 @@ public class Revokt private constructor(
      * - **In `CREATED`** (the recommended main-thread pattern) it has none until [start], which builds it first, before
      *   the store is touched, and throws [IllegalStateException] when it cannot. Until then it runs step 1 only.
      * - **After [close]**, existing instances included, it runs step 1 only: the platform verdict alone.
+     *
+     * So making one does not start revokt, and nothing fails to show it: `status().unevaluated` counts the handshakes
+     * that ran step 1 only.
      *
      * A new instance while `limits { maxTrustManagers }` live ones exist throws
      * `IllegalStateException("<n> live trust managers; close clients or reuse delegates")`; the instances whose clients
@@ -540,6 +547,9 @@ public class Revokt private constructor(
      * connection to each host makes a full handshake, which is evaluated. A context you build yourself around a
      * [trustManager] does not do this. A timeout or cache size set on its `clientSessionContext` is kept across later
      * changes: set it before you connect, since one set during a change can be lost.
+     *
+     * Making a context does not start revokt. Before [start] and after [close] a handshake runs the platform's
+     * checks alone, and nothing fails to show it: `status().unevaluated` counts those handshakes.
      */
     @JvmOverloads
     public fun sslContext(
