@@ -13,8 +13,8 @@ import dev.revokt.Dataset
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.crlset.CrlSetClient
 import dev.revokt.engine.crlset.CrlSetFixture
 import dev.revokt.engine.crlset.CrlSetStore

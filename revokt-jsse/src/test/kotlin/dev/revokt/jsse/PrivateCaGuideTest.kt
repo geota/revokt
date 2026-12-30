@@ -116,12 +116,12 @@ class PrivateCaGuideTest : ExemptionFixtures() {
         if (says == "works") {
             assertEquals(Rule.NO_SCTS.takeIf { policy === RevoktPolicy.STRICT }, refused, name)
             assertEquals(refused == null, failure == null, "$name: $failure")
-            assertEquals(1, status().evaluations, name)
+            assertEquals(1, counters().evaluations, name)
         } else {
             assertEquals("refused", says, name)
             assertNotNull(failure, name)
             assertNull(refused, name)
-            assertEquals(0, status().evaluations, name)
+            assertEquals(0, counters().evaluations, name)
         }
     }
 
@@ -134,9 +134,9 @@ class PrivateCaGuideTest : ExemptionFixtures() {
                 val failure = assertNotNull(handshake(revokt.asking(soft)), "$enforcement")
                 assertNotNull(failure.cause<CertificateRevokedException>(), "$enforcement: $failure")
             }
-            val status = revokt.status()
-            assertEquals(0, status.evaluations)
-            assertTrue(status.unevaluated.values.all { it == 0L }, "${status.unevaluated}")
+            val counters = revokt.counters()
+            assertEquals(0, counters.evaluations)
+            assertTrue(counters.unevaluated.values.all { it == 0L }, "${counters.unevaluated}")
         }
     }
 

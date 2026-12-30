@@ -16,8 +16,8 @@ import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.VerifyResult
 import dev.revokt.WarningCode
 import dev.revokt.engine.c2sp.C2spIndex
@@ -314,17 +314,17 @@ internal open class CrliteSyncFixture : X5uChainFixture() {
         outcome: SyncOutcome,
         vararg codes: WarningCode,
     ): SyncRun {
-        assertEquals(outcome to null, result.outcome to result.failure, "$result")
+        assertEquals(outcome to null, result.outcome to result.stopReason, "$result")
         assertEquals(codes.toList(), result.warnings.map { it.code }, "$result")
         return this
     }
 
-    /** A sync that stopped with [failure], so with its outcome, `SKIPPED` or `FAILED`, and the warnings [codes]. */
+    /** A sync that stopped with [stopReason], so with its outcome, `SKIPPED` or `FAILED`, and the warnings [codes]. */
     protected fun SyncRun.assert(
-        failure: SyncFailure,
+        stopReason: SyncStopReason,
         vararg codes: WarningCode,
     ): SyncRun {
-        assertEquals(failure.outcome to failure, result.outcome to result.failure, "$result")
+        assertEquals(stopReason.outcome to stopReason, result.outcome to result.stopReason, "$result")
         assertEquals(codes.toList(), result.warnings.map { it.code }, "$result")
         return this
     }

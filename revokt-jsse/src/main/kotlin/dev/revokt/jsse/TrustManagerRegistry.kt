@@ -31,7 +31,7 @@ internal fun interface ReferenceFactory {
 /**
  * One `Revokt`'s trust managers, one per delegate (spec §5.1 "Trust managers per delegate", trust-managers.md), each
  * held through a [WeakReference] registered on [queue], so a dropped client's instance is collected. Every call but
- * [liveCount]'s is made under the factory lock; [liveCount] reads a copy published under it, so `status()` never
+ * [liveCount]'s is made under the factory lock; [liveCount] reads a copy published under it, so `counters()` never
  * waits for the lock.
  */
 internal class TrustManagerRegistry(
@@ -90,7 +90,7 @@ internal class TrustManagerRegistry(
      */
     fun livePublished(): List<RevoktTrustManager> = published.mapNotNull { it.get() }
 
-    /** `RevoktStatus.trustManagerCount`: the live referents, read without the lock. */
+    /** `RevoktCounters.trustManagerCount`: the live referents, read without the lock. */
     fun liveCount(): Int = published.count { it.get() != null }
 
     /** The entries held, cleared ones not yet purged included: what a test reads to see a purge. */

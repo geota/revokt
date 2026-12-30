@@ -67,7 +67,7 @@ import kotlin.time.TestTimeSource
 @Timeout(60)
 @Suppress("LargeClass") // The test plan's one FreshEvaluationTest row, which the spec cites by test name.
 class FreshEvaluationTest {
-    private val counters = StatusCounters()
+    private val counters = LiveCounters()
     private val listeners = Listeners(counters)
     private val time = TestTimeSource()
     private val h = Honest()
@@ -128,7 +128,7 @@ class FreshEvaluationTest {
         fun lastDebug(): String = rig.logged.last { it.first == LogLevel.DEBUG }.second
     }
 
-    private fun status() = counters.status(0)
+    private fun counted() = counters.snapshot(0)
 
     @Test
     fun `each handshake decides, counts and emits`() {
@@ -138,7 +138,7 @@ class FreshEvaluationTest {
         assertNotSame(first, second)
         assertEquals(2, r.decides)
         assertEquals(2, events.size)
-        val s = status()
+        val s = counted()
         assertEquals(2, s.evaluations)
         assertEquals(2, s.fired.getValue(Rule.NO_SCTS))
         assertEquals(2, s.chainSources.values.sum())
@@ -153,7 +153,7 @@ class FreshEvaluationTest {
             assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(r.handshake()).rejectingRule)
             time += 59.seconds / 2
         }
-        val s = status()
+        val s = counted()
         assertEquals(2, s.rejects.getValue(Rule.REVOKED))
         assertEquals(2, events.size)
         assertEquals(2, engine.queries.size)
@@ -301,9 +301,9 @@ class FreshEvaluationTest {
         r.rig.generation = GenerationSnapshot(EPOCH, mapOf(Dataset.CRLITE to noGeneration(pending = true)))
         val pending = r.handshake()
         assertIs<Verdict.Accepted>(pending, "a pending dataset allows")
-        assertEquals(1, status().pendingEvaluations.getValue(Dataset.CRLITE))
+        assertEquals(1, counted().evaluationsWhilePending.getValue(Dataset.CRLITE))
         assertIs<Verdict.Accepted>(r.handshake())
-        assertEquals(2, status().pendingEvaluations.getValue(Dataset.CRLITE))
+        assertEquals(2, counted().evaluationsWhilePending.getValue(Dataset.CRLITE))
         // The start task ends with no generation: pending clears and generationEpoch advances (CrliteRuntime).
         r.rig.generation = GenerationSnapshot(EPOCH + 1, mapOf(Dataset.CRLITE to noGeneration(pending = false)))
         assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(r.handshake()).rejectingRule)
@@ -332,7 +332,7 @@ class FreshEvaluationTest {
         r.shadowPair = null
         r.handshake()
         assertNull(events.last().shadowVerdict)
-        assertEquals(1, status().shadowWouldRejects.getValue(Rule.NO_SCTS))
+        assertEquals(1, counted().shadowWouldRejects.getValue(Rule.NO_SCTS))
     }
 
     @Test
@@ -341,7 +341,7 @@ class FreshEvaluationTest {
         r.shadowPair = RevoktPolicy.STRICT
         r.handshake()
         r.handshake()
-        assertEquals(2, status().shadowWouldRejects.getValue(Rule.NO_SCTS))
+        assertEquals(2, counted().shadowWouldRejects.getValue(Rule.NO_SCTS))
     }
 
     @Test
@@ -534,7 +534,7 @@ class FreshEvaluationTest {
         }
         assertTrue("keyabilityClause=${KeyabilityClause.NAME}" in r.lastDebug())
         assertEquals(emptyList(), engine.queries, "never queried, on the next call either")
-        assertEquals(2, status().parseFailed.getValue(PathReason.PRODUCER_UNKEYABLE))
+        assertEquals(2, counted().parseFailed.getValue(PathReason.PRODUCER_UNKEYABLE))
     }
 
     @Test
@@ -575,15 +575,15 @@ class FreshEvaluationTest {
         assertIs<Verdict.Accepted>(first)
         val shadowVerdict = checkNotNull(events.single().shadowVerdict)
         assertTrue(Rule.ENGINE_ERROR in shadowVerdict.firedRules)
-        val counted = status().shadowWouldRejects.values.sum()
+        val counted = counted().shadowWouldRejects.values.sum()
         assertEquals(1, counted)
         assertNotSame(first, r.handshake())
         assertEquals(
             counted * 2,
-            status().shadowWouldRejects.values.sum(),
+            counted().shadowWouldRejects.values.sum(),
             "the shadow error is counted on both evaluations",
         )
-        assertEquals(2, status().evaluations)
+        assertEquals(2, counted().evaluations)
     }
 
     @Test
@@ -591,7 +591,7 @@ class FreshEvaluationTest {
         val r = Manager(StubEngine.always(CrliteQueryResult.REVOKED))
         r.handshake(enforcement = Enforcement.OBSERVE)
         r.handshake(enforcement = Enforcement.ENFORCE)
-        val s = status()
+        val s = counted()
         assertEquals(1, s.wouldRejects.getValue(Rule.REVOKED))
         assertEquals(1, s.rejects.getValue(Rule.REVOKED))
     }

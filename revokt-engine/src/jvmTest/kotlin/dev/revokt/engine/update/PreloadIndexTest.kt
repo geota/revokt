@@ -11,8 +11,8 @@ import dev.revokt.EvaluatorRig
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.evaluate.StubEngine
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
@@ -172,7 +172,7 @@ internal class PreloadIndexTest : PreloadFixture() {
         pres = pres + pre(4, next)
         storage.hidden = { it.startsWith("intermediates/all/blobs/") }
         val run = preloadSync(preloadServer(), now = next + hour)
-        run.assert(SyncFailure.STORE_FAILED)
+        run.assert(SyncStopReason.STORE_FAILED)
         assertTrue(run.storeFailures >= 1, "${run.storeFailures}")
         assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
         assertEquals("$ts", publication.published?.generationId)
@@ -189,7 +189,7 @@ internal class PreloadIndexTest : PreloadFixture() {
         preload.ts = next
         pres = pres + pre(4, next)
         val run = preloadSync(preloadServer(), now = next + hour)
-        run.assert(SyncFailure.INTERNAL_ERROR)
+        run.assert(SyncStopReason.INTERNAL_ERROR)
         // Every reader keeps A: the indexes, the published set, the generation reference and the pointer.
         assertSame(held, indexes)
         assertEquals("$ts", publication.published?.generationId)

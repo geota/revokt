@@ -112,7 +112,7 @@ class RevoktStartAsyncTest {
             bare()
                 .seed(blocked.seed.source)
                 .enforcement(Enforcement.OBSERVE)
-                .awaitDataMillis(awaitMillis)
+                .initialDataWaitMillis(awaitMillis)
                 .open()
         return revokt to blocked
     }
@@ -139,7 +139,7 @@ class RevoktStartAsyncTest {
 
     @Test
     fun `startAsync completes once start returned, STARTED, on the I-O executor`() {
-        // awaitData is long, so start() returns only once the start task ends: after the stage below is attached.
+        // initialDataWait is long, so start() returns only once the start task ends: after the stage below is attached.
         val (revokt, blocked) = blocked(10_000)
         val future = revokt.startAsync()
         val completedOn = AtomicReference<Thread>()
@@ -234,7 +234,7 @@ class RevoktStartAsyncTest {
             bare()
                 .seed(seed.source)
                 .enforcement(Enforcement.OBSERVE)
-                .awaitDataMillis(0)
+                .initialDataWaitMillis(0)
                 .open()
         val gate = CyclicBarrier(callers)
         val futures = CopyOnWriteArrayList<CompletableFuture<*>>()

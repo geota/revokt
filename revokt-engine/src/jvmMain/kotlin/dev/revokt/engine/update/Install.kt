@@ -11,7 +11,7 @@ import dev.revokt.PreparedGeneration
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.c2sp.C2spIndex
 import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.generation.DatasetGeneration
@@ -77,7 +77,7 @@ internal class Publication(
 }
 
 /**
- * How an install ended: typed, so the sync (#137) ends with its [SyncFailure] and the seed loader (#138) maps it to
+ * How an install ended: typed, so the sync (#137) ends with its [SyncStopReason] and the seed loader (#138) maps it to
  * `SEED_UNREADABLE`. [storeFailures] is what the install adds to `storeFailures` (spec §6.5).
  */
 internal sealed interface InstallResult {
@@ -101,7 +101,7 @@ internal sealed interface InstallResult {
     }
 
     /**
-     * The install failed with [failure]. [served] is true when the generation is published all the same: a store
+     * The install failed with [stopReason]. [served] is true when the generation is published all the same: a store
      * failure at the pointer flip or `updater.json` (`STORE_FAILED`), or a throw of the publish itself after handshakes
      * could read it (`INTERNAL_ERROR`). Otherwise the snapshot and the pointer are untouched. A failed install
      * deletes nothing either way, and the next attempt reuses its blobs and generation file. No pointer names what it
@@ -110,13 +110,13 @@ internal sealed interface InstallResult {
      * [prepared] is true when the engine had returned a prepared generation, so the failure came after `prepare`.
      */
     class Failed(
-        val failure: SyncFailure,
+        val stopReason: SyncStopReason,
         val cause: Throwable?,
         val served: Boolean,
         override val storeFailures: Int,
         val prepared: Boolean = false,
     ) : InstallResult {
-        override fun toString(): String = "Failed($failure, served=$served, cause=$cause)"
+        override fun toString(): String = "Failed($stopReason, served=$served, cause=$cause)"
     }
 }
 
@@ -158,7 +158,7 @@ internal fun install(
 
 /**
  * A [StorageBackend] whose every write and delete [admit]s first, immediately before the call: once [admit] is false it
- * throws [InstallCancelled] and writes nothing (`resetState()`'s OneCRL part under `close()`; CRLSet's `admit`, #557).
+ * throws [InstallCancelled] and writes nothing (`resetStoredData()`'s OneCRL part under `close()`; CRLSet's `admit`, #557).
  * [failed] is told of an admitted write that throws, before the throw goes on.
  */
 internal class AdmittedStorage(
@@ -357,7 +357,7 @@ private class Reflip(
                 val counted = (pointed != null && !publication.pointerCounted) || served.name in publication.counted
                 if (!counted) storeFailures++
                 val refused = IllegalStateException("${served.name} does not read before its flip ($target)")
-                return InstallResult.Failed(SyncFailure.STORE_FAILED, refused, served = true, storeFailures)
+                return InstallResult.Failed(SyncStopReason.STORE_FAILED, refused, served = true, storeFailures)
             }
             store.point(Pointer(served.name, previous(served.name)))
             updater?.let { store.writeUpdater(it, publication.nowMillis) }
@@ -372,8 +372,8 @@ private class Reflip(
         } catch (t: Throwable) {
             restoreInterrupt(t)
             storeFailures++
-            val failure = if (isFatal(t)) SyncFailure.INTERNAL_ERROR else SyncFailure.STORE_FAILED
-            InstallResult.Failed(failure, t, served = true, storeFailures = storeFailures)
+            val stopReason = if (isFatal(t)) SyncStopReason.INTERNAL_ERROR else SyncStopReason.STORE_FAILED
+            InstallResult.Failed(stopReason, t, served = true, storeFailures = storeFailures)
         }
 }
 
@@ -390,7 +390,7 @@ private class RecordsInstall(
     private val serve: (StoredGeneration) -> DatasetGeneration?,
 ) : PointerFlip(store, snapshot, publication) {
     private var published = false
-    private var step = SyncFailure.STORE_FAILED
+    private var step = SyncStopReason.STORE_FAILED
 
     /**
      * A throw ends the install: a store read the handler's [serve] made that threw ([StoreReadThrew]) is a store failure
@@ -401,15 +401,15 @@ private class RecordsInstall(
         try {
             steps()
         } catch (t: InstallCancelled) {
-            // A write the store refused once cancelled (an admitting store, resetState()): no store failure.
-            fail(SyncFailure.INTERNAL_ERROR, t, counted = false)
+            // A write the store refused once cancelled (an admitting store, resetStoredData()): no store failure.
+            fail(SyncStopReason.INTERNAL_ERROR, t, counted = false)
         } catch (t: StoreReadThrew) {
             val cause = checkNotNull(t.cause)
             restoreInterrupt(cause)
-            fail(if (isFatal(cause)) SyncFailure.INTERNAL_ERROR else SyncFailure.STORE_FAILED, cause)
+            fail(if (isFatal(cause)) SyncStopReason.INTERNAL_ERROR else SyncStopReason.STORE_FAILED, cause)
         } catch (t: Throwable) {
             restoreInterrupt(t)
-            fail(if (isFatal(t)) SyncFailure.INTERNAL_ERROR else step, t)
+            fail(if (isFatal(t)) SyncStopReason.INTERNAL_ERROR else step, t)
         }
 
     private fun steps(): InstallResult {
@@ -420,23 +420,23 @@ private class RecordsInstall(
             // §6.5: never write a file this install's own load-back, or a later load, would refuse.
             val detail = "the generation file is over maxJsonBytes (${store.maxJsonBytes}) + 64 KiB"
             logger.safeLog(LogLevel.WARN, "${store.root}: $detail; raise maxJsonBytes to install it")
-            return fail(SyncFailure.STORE_FAILED, IllegalStateException(detail))
+            return fail(SyncStopReason.STORE_FAILED, IllegalStateException(detail))
         }
         val name = store.putGeneration(bytes)
         val stored =
             (store.stored(name) as? StoreRead.Found)?.value
-                ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
-        step = SyncFailure.INTERNAL_ERROR
+                ?: return fail(SyncStopReason.STORE_FAILED, IllegalStateException("$name does not load back"))
+        step = SyncStopReason.INTERNAL_ERROR
         val generation =
             serve(stored)?.takeIf { it.generationId == stored.generationId && it.generationFile == name }
-                ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not serve"))
+                ?: return fail(SyncStopReason.STORE_FAILED, IllegalStateException("$name does not serve"))
         val current = snapshot.snapshot
         val epoch = current.generationEpoch + 1
         snapshot.publish(
             GenerationSnapshot(epoch, current.datasets + (file.dataset to generation)),
         )
         published = true
-        step = SyncFailure.STORE_FAILED
+        step = SyncStopReason.STORE_FAILED
         store.point(Pointer(name, previous(name)))
         store.writeUpdater(updater, publication.nowMillis)
         val healed = pointerBefore is StoreRead.Malformed
@@ -444,14 +444,14 @@ private class RecordsInstall(
         return InstallResult.Installed(name, stored.generationId, epoch, storeFailures, healed, prunable)
     }
 
-    /** Ends the install as [failure], counting its store failure when [counted]; nothing is deleted. */
+    /** Ends the install as [stopReason], counting its store failure when [counted]; nothing is deleted. */
     private fun fail(
-        failure: SyncFailure,
+        stopReason: SyncStopReason,
         cause: Throwable?,
         counted: Boolean = true,
     ): InstallResult {
         if (counted) storeFailures++
-        return InstallResult.Failed(failure, cause, served = published, storeFailures = storeFailures)
+        return InstallResult.Failed(stopReason, cause, served = published, storeFailures = storeFailures)
     }
 }
 
@@ -473,7 +473,7 @@ private class Install(
     /**
      * What a throw here fails the install with: `STORE_FAILED` (a non-fatal one), `ENGINE_FAILED` or `INTERNAL_ERROR`.
      */
-    private var step = SyncFailure.INTERNAL_ERROR
+    private var step = SyncStopReason.INTERNAL_ERROR
     private var prepared: PreparedGeneration? = null
 
     @Suppress("TooGenericExceptionCaught") // §6.5: every loader task catches Throwable, an OutOfMemoryError included.
@@ -484,7 +484,7 @@ private class Install(
             // An injected engine's prepare may have cleared the interrupt flag; a fatal error is FAILED
             // here, never rethrown, since nothing escapes the loader (§6.5).
             restoreInterrupt(t)
-            fail(if (step == SyncFailure.STORE_FAILED && isFatal(t)) SyncFailure.INTERNAL_ERROR else step, t)
+            fail(if (step == SyncStopReason.STORE_FAILED && isFatal(t)) SyncStopReason.INTERNAL_ERROR else step, t)
         }
 
     private fun steps(): InstallResult {
@@ -492,43 +492,44 @@ private class Install(
         // has none to attach, so it refuses one before anything is written or offered to the engine.
         if (file.dataset in PATH_LAYER_RULES) {
             val detail = "${file.dataset} is an L1/L2 dataset: the generic install has no path evidence for it"
-            return fail(SyncFailure.INTERNAL_ERROR, IllegalStateException(detail), counted = false)
+            return fail(SyncStopReason.INTERNAL_ERROR, IllegalStateException(detail), counted = false)
         }
-        step = SyncFailure.STORE_FAILED
+        step = SyncStopReason.STORE_FAILED
         readBefore()
-        step = SyncFailure.INTERNAL_ERROR
+        step = SyncStopReason.INTERNAL_ERROR
         if (generation.index.size > C2spIndex.MAX_BYTES) {
             // §3.2: a built index over the cap fails before the generation file is written.
-            return fail(SyncFailure.INDEX_INCONSISTENT, null, counted = false)
+            return fail(SyncStopReason.INDEX_INCONSISTENT, null, counted = false)
         }
-        if (generation.format !in engine.formats) return fail(SyncFailure.FORMAT_UNSUPPORTED, null, counted = false)
+        if (generation.format !in engine.formats) return fail(SyncStopReason.FORMAT_UNSUPPORTED, null, counted = false)
         val bytes = GenerationFileJson.write(file, store.generationCap)
         if (bytes == null) {
             // §6.5: never write a file this install's own load-back, or a later load, would refuse.
             val detail = "the generation file is over maxJsonBytes (${store.maxJsonBytes}) + 64 KiB"
             logger.safeLog(LogLevel.WARN, "${store.root}: $detail; raise maxJsonBytes to install it")
-            return fail(SyncFailure.STORE_FAILED, IllegalStateException(detail))
+            return fail(SyncStopReason.STORE_FAILED, IllegalStateException(detail))
         }
         // A close() during start()'s sole-seed decode (spec §5.1 outcome (i)), seen before anything is written.
-        if (cancelled()) return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
-        step = SyncFailure.STORE_FAILED
+        if (cancelled()) return fail(SyncStopReason.INTERNAL_ERROR, InstallCancelled(), counted = false)
+        step = SyncStopReason.STORE_FAILED
         val name = store.putGeneration(bytes)
         val files =
-            loadBack(name) ?: return fail(SyncFailure.STORE_FAILED, IllegalStateException("$name does not load back"))
-        step = SyncFailure.ENGINE_FAILED
+            loadBack(name)
+                ?: return fail(SyncStopReason.STORE_FAILED, IllegalStateException("$name does not load back"))
+        step = SyncStopReason.ENGINE_FAILED
         val p = engine.prepare(files.files).also { prepared = it }
         check(p.generationId == generation.generationId) { "the engine prepared ${p.generationId}, not $generation" }
         // Before any other part writes: a fatal error of the getter fails the install with nothing staged.
-        step = SyncFailure.INTERNAL_ERROR
+        step = SyncStopReason.INTERNAL_ERROR
         val handle = CrliteHandle.of(p)
         // A seed's other parts write here, before the one publish (onecrl.md §2); false stops it, as a cancel does. A
         // close() during start()'s sole-seed decode (spec §5.1 outcome (i)): the prepared generation is closed, and
         // nothing is published or flipped.
         if (!stageOthers() || cancelled()) {
-            return fail(SyncFailure.INTERNAL_ERROR, InstallCancelled(), counted = false)
+            return fail(SyncStopReason.INTERNAL_ERROR, InstallCancelled(), counted = false)
         }
         val epoch = publish(name, handle)
-        step = SyncFailure.STORE_FAILED
+        step = SyncStopReason.STORE_FAILED
         store.point(Pointer(name, previous(name)))
         updater?.let { store.writeUpdater(it, publication.nowMillis) }
         val healed = pointerBefore is StoreRead.Malformed
@@ -577,13 +578,13 @@ private class Install(
     }
 
     /**
-     * Ends the install as [failure], closing the prepared generation unless handshakes can read it
+     * Ends the install as [stopReason], closing the prepared generation unless handshakes can read it
      * ([SnapshotRef.exposes]). Nothing is deleted. [counted] adds the store failure the step's failure counts. A fatal
      * error of that close is the install's failure, `INTERNAL_ERROR`, unless [cause] is an earlier one ([firstFatal]).
      */
     @Suppress("TooGenericExceptionCaught") // §6.5: the failure path catches every throwable too.
     private fun fail(
-        failure: SyncFailure,
+        stopReason: SyncStopReason,
         cause: Throwable?,
         counted: Boolean = true,
     ): InstallResult {
@@ -600,8 +601,8 @@ private class Install(
                 }
             }
         if (fatal != null && fatal !== cause) {
-            return InstallResult.Failed(SyncFailure.INTERNAL_ERROR, fatal, served, storeFailures, prepared = true)
+            return InstallResult.Failed(SyncStopReason.INTERNAL_ERROR, fatal, served, storeFailures, prepared = true)
         }
-        return InstallResult.Failed(failure, cause, served, storeFailures, prepared = candidate != null)
+        return InstallResult.Failed(stopReason, cause, served, storeFailures, prepared = candidate != null)
     }
 }

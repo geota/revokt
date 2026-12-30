@@ -305,7 +305,7 @@ class PreloadIndexWiringTest {
                 .enforcement(Enforcement.OBSERVE)
                 .policy(splitting)
                 .revocationEngine(NotEnrolledKotlinEngine())
-                .awaitDataMillis(30_000)
+                .initialDataWaitMillis(30_000)
         builder.platformTrust = trust
         return builder.build().also { opened += it }
     }
@@ -358,9 +358,9 @@ class PreloadIndexWiringTest {
         handshake.join(30_000)
         starting.join(30_000)
         assertEquals(generation, early.preloadGenerationId)
-        val status = revokt.status()
-        assertEquals(0, status.wouldRejects.getValue(Rule.NO_DATA), "the handshake waited for the data")
-        assertEquals(1, status.wouldRejects.getValue(Rule.ISSUER_UNKNOWN_TO_MOZILLA), "it held the set")
+        val counters = revokt.counters()
+        assertEquals(0, counters.wouldRejects.getValue(Rule.NO_DATA), "the handshake waited for the data")
+        assertEquals(1, counters.wouldRejects.getValue(Rule.ISSUER_UNKNOWN_TO_MOZILLA), "it held the set")
     }
 
     @Test
@@ -385,9 +385,9 @@ class PreloadIndexWiringTest {
         assertEquals(generation, early.preloadGenerationId)
         val handshake = waitingHandshake(early)
         handshake.join(30_000)
-        val status = revokt.status()
-        assertEquals(0, status.wouldRejects.getValue(Rule.NO_DATA))
-        assertEquals(1, status.wouldRejects.getValue(Rule.ISSUER_UNKNOWN_TO_MOZILLA), "it held the set")
+        val counters = revokt.counters()
+        assertEquals(0, counters.wouldRejects.getValue(Rule.NO_DATA))
+        assertEquals(1, counters.wouldRejects.getValue(Rule.ISSUER_UNKNOWN_TO_MOZILLA), "it held the set")
     }
 
     @Test
@@ -505,7 +505,7 @@ class PreloadIndexWiringTest {
         revokt.awaitIntermediates()
         val installed = early.snapshotId()
         fetcher.failing = true
-        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS)
         // The reset's first sync, queued before it completed, has run once a later loader task has.
         checkNotNull(revokt.loader).submit {}.get(30, TimeUnit.SECONDS)
         assertNull(
@@ -545,7 +545,7 @@ class PreloadIndexWiringTest {
                 }
             }
         }
-        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS)
         checkNotNull(revokt.loader).submit {}.get(30, TimeUnit.SECONDS)
         assertNull(revokt.indexed?.snapshot?.preloadGenerationId)
         assertNotSame(assertNotNull(meanwhile), context.clientSessionContext)
@@ -558,7 +558,7 @@ class PreloadIndexWiringTest {
         revokt.start()
         val generation = revokt.awaitIntermediates()
         val installed = early.snapshotId()
-        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS)
         checkNotNull(revokt.loader).submit {}.get(30, TimeUnit.SECONDS)
         assertEquals(
             generation,

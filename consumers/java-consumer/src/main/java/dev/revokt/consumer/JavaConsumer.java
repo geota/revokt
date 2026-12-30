@@ -18,7 +18,7 @@ import dev.revokt.RevoktEvent;
 import dev.revokt.RevoktLimits;
 import dev.revokt.RevoktListener;
 import dev.revokt.RevoktPolicy;
-import dev.revokt.RevoktStatus;
+import dev.revokt.RevoktCounters;
 import dev.revokt.Rule;
 import dev.revokt.SeedOpener;
 import dev.revokt.SeedSource;
@@ -60,7 +60,7 @@ import javax.net.ssl.X509TrustManager;
  * {@link ExemptionContext}; registers a {@link RevoktListener} that implements only {@code onVerdict}; reads
  * {@code verdict.getRejectingRule()}, non-null on {@code Rejected}; and drives the 0.3 facade: {@code startAsync},
  * {@code trustManager}, {@code trustManager(d)}, {@code sslContext}, {@code readyFuture}, {@code syncBlocking},
- * {@code addListener} and {@code status()}. Every preset passes {@code validate(ENFORCE)} with no {@code ERROR} on the live builder, and the
+ * {@code addListener} and {@code counters()}. Every preset passes {@code validate(ENFORCE)} with no {@code ERROR} on the live builder, and the
  * {@code @JvmSynthetic} members stay out of Java's reach.
  */
 public final class JavaConsumer {
@@ -121,7 +121,7 @@ public final class JavaConsumer {
 
     /**
      * STRICT without a required dataset rejects {@code NO_ISSUER}; the lambda exempts it for one host. A
-     * {@code RevoktListener} with only {@code onVerdict} sees each verdict, and {@code status()} counts them.
+     * {@code RevoktListener} with only {@code onVerdict} sees each verdict, and {@code counters()} counts them.
      */
     private static void facade() throws Exception {
         Exemption onlyExemptHost = (ExemptionContext context) -> EXEMPT_HOST.equals(context.getHost());
@@ -150,7 +150,7 @@ public final class JavaConsumer {
                         .seed(SeedSource.none())
                         .policy(policy)
                         .enforcement(Enforcement.ENFORCE)
-                        .awaitData(Duration.ofSeconds(1))
+                        .initialDataWait(Duration.ofSeconds(1))
                         .build()) {
             revokt.addListener(listener, listenerExecutor);
             // start() on revokt's own thread; the future fails with what start() throws.
@@ -202,9 +202,9 @@ public final class JavaConsumer {
                 throw new IllegalStateException("the first event is not the enforced rejection: " + first);
             }
 
-            RevoktStatus status = revokt.status();
-            if (status.getRejects().get(Rule.NO_ISSUER) != 1L || status.getExempted().get(Rule.NO_ISSUER) != 1L) {
-                throw new IllegalStateException("status() does not count the two verdicts: " + status);
+            RevoktCounters counters = revokt.counters();
+            if (counters.getRejects().get(Rule.NO_ISSUER) != 1L || counters.getExempted().get(Rule.NO_ISSUER) != 1L) {
+                throw new IllegalStateException("counters() does not count the two verdicts: " + counters);
             }
             if (forDelegate.status().getAnchorCount() == 0) {
                 throw new IllegalStateException("trustManager(d) holds no anchors");
@@ -263,7 +263,7 @@ public final class JavaConsumer {
 
     /** The {@code @JvmSynthetic} members (spec §4) are synthetic in the bytecode, so Java cannot name them. */
     private static void synthetic() {
-        for (String name : Arrays.asList("awaitReady", "sync", "resetState")) {
+        for (String name : Arrays.asList("awaitReady", "sync", "resetStoredData")) {
             boolean found = false;
             for (Method m : Revokt.class.getDeclaredMethods()) {
                 if (m.getName().equals(name)) {

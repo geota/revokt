@@ -5,7 +5,7 @@
 
 package dev.revokt.engine.update
 
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.update.UpdateFixtures.TestEngine
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -27,7 +27,7 @@ internal class InstallFatalTest : InstallFixture() {
             engine.onDiscard = { raise(discard) }
             snapshot.beforePublish = { _, _ -> raise(thrown) }
             val f = failed(install(pending(TS + 1)))
-            assertEquals(SyncFailure.INTERNAL_ERROR, f.failure)
+            assertEquals(SyncStopReason.INTERNAL_ERROR, f.stopReason)
             assertSame(expected, f.cause)
             assertEquals(listOf(if (expected === thrown) discard else thrown), expected.suppressed.toList())
             assertEquals(false, f.served)
@@ -37,7 +37,7 @@ internal class InstallFatalTest : InstallFixture() {
         val refused = TestEngine().apply { id = { "another" } }
         refused.onDiscard = { raise(discard) }
         val f = failed(install(pending(TS + 1), refused, store, snapshot, publication, null, logger))
-        assertEquals(SyncFailure.INTERNAL_ERROR to discard, f.failure to f.cause, "not ENGINE_FAILED")
+        assertEquals(SyncStopReason.INTERNAL_ERROR to discard, f.stopReason to f.cause, "not ENGINE_FAILED")
         // A throw of the discard that is not fatal is logged, and the first failure stays.
         engine.onDiscard = { error("discard") }
         snapshot.beforePublish = { _, _ -> raise(hook) }

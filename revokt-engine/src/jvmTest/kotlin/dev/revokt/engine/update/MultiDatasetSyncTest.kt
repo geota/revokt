@@ -10,9 +10,9 @@ import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.Freshness
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.ChangesetVerification
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.fetch.client
@@ -126,7 +126,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         assertEquals(
             listOf(
                 SyncOutcome.FAILED,
-                SyncFailure.SCHEMA_REJECTED,
+                SyncStopReason.SCHEMA_REJECTED,
                 Dataset.INTERMEDIATES,
                 setOf(Dataset.CRLITE, Dataset.ONECRL),
             ),
@@ -161,7 +161,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         preload.records = listOf(record("i1", ts), record("i2", ts + hour))
         val run = syncAll(server(), now = ts + 2 * hour)
         assertEquals(
-            listOf(SyncOutcome.SKIPPED, SyncFailure.ROLLBACK_REFUSED, Dataset.ONECRL, setOf(Dataset.INTERMEDIATES)),
+            listOf(SyncOutcome.SKIPPED, SyncStopReason.ROLLBACK_REFUSED, Dataset.ONECRL, setOf(Dataset.INTERMEDIATES)),
             run.result.summary(),
         )
         assertEquals("$ts", generation(Dataset.ONECRL).generationId)
@@ -178,7 +178,10 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         val server = server()
         val now = ts + hour + 60_000
         val run = syncAll(server, now = now)
-        assertEquals(listOf(SyncOutcome.SKIPPED, SyncFailure.BACKOFF, null, emptySet<Dataset>()), run.result.summary())
+        assertEquals(
+            listOf(SyncOutcome.SKIPPED, SyncStopReason.BACKOFF, null, emptySet<Dataset>()),
+            run.result.summary(),
+        )
         assertNull(run.result.httpStatus)
         assertTrue(server.fetcher.requests.isEmpty())
         for (s in listOf(store, oneCrlStore, preloadStore)) assertEquals(now, entry(s).lastAttemptAtMillis, s.root)
@@ -195,13 +198,13 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
             ts,
         )
         val server = server()
-        syncAll(server).assert(SyncFailure.BACKOFF)
+        syncAll(server).assert(SyncStopReason.BACKOFF)
         assertTrue(server.fetcher.requests.isEmpty())
         assertEquals(ts + 2 * hour, entry(store).backoffUntilMillis)
         // After it, a failure counts the third: 15 min × 2² from the highest count.
         preload.records = listOf("""{"id":"i1","last_modified":$ts,"reject":true}""")
         val now = ts + 3 * hour
-        syncAll(server(), now = now).assert(SyncFailure.SCHEMA_REJECTED)
+        syncAll(server(), now = now).assert(SyncStopReason.SCHEMA_REJECTED)
         for (s in listOf(store, oneCrlStore, preloadStore)) {
             assertEquals(3, entry(s).consecutiveFailures, s.root)
             assertEquals(now + 60 * 60_000, entry(s).backoffUntilMillis, s.root)
@@ -212,10 +215,10 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
     fun `a listing that does not name a dataset's collection once fails that dataset alone`() {
         val run = syncAll(server { listed("cert-revocations" to ts, "intermediates" to ts, "intermediates" to ts) })
         assertEquals(
-            listOf(SyncOutcome.FAILED, SyncFailure.CHANGESET_MALFORMED, Dataset.ONECRL, setOf(Dataset.CRLITE)),
+            listOf(SyncOutcome.FAILED, SyncStopReason.CHANGESET_MALFORMED, Dataset.ONECRL, setOf(Dataset.CRLITE)),
             run.result.summary(),
         )
-        assertEquals(SyncFailure.CHANGESET_MALFORMED, run.result.failure)
+        assertEquals(SyncStopReason.CHANGESET_MALFORMED, run.result.stopReason)
         assertNull(generation(Dataset.INTERMEDIATES).generationId, "listed twice")
     }
 
@@ -225,7 +228,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         server.overrides[monitor] = { response(503) }
         val run = syncAll(server)
         assertEquals(
-            listOf(SyncOutcome.FAILED, SyncFailure.CHANGESET_FETCH, Dataset.CRLITE, emptySet<Dataset>()),
+            listOf(SyncOutcome.FAILED, SyncStopReason.CHANGESET_FETCH, Dataset.CRLITE, emptySet<Dataset>()),
             run.result.summary(),
         )
         assertEquals(503, run.result.httpStatus)
@@ -240,7 +243,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         assertEquals(
             listOf(
                 SyncOutcome.FAILED,
-                SyncFailure.STORE_FAILED,
+                SyncStopReason.STORE_FAILED,
                 Dataset.ONECRL,
                 setOf(Dataset.CRLITE, Dataset.INTERMEDIATES),
             ),
@@ -283,7 +286,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         preload.answer = { response(304) }
         val again = syncAll(server(), now = t2)
         assertEquals(
-            listOf(SyncOutcome.FAILED, SyncFailure.CHANGESET_FETCH, Dataset.INTERMEDIATES),
+            listOf(SyncOutcome.FAILED, SyncStopReason.CHANGESET_FETCH, Dataset.INTERMEDIATES),
             again.result.summary().take(3),
         )
         assertEquals(t1, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
@@ -297,7 +300,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         preload.records = listOf(record("i0", ts - hour))
         val run = syncAll(server(), now = ts + 9 * hour)
         assertEquals(
-            listOf(SyncOutcome.SKIPPED, SyncFailure.ROLLBACK_REFUSED, Dataset.INTERMEDIATES),
+            listOf(SyncOutcome.SKIPPED, SyncStopReason.ROLLBACK_REFUSED, Dataset.INTERMEDIATES),
             run.result.summary().take(3),
         )
         assertEquals(ts + hour, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
@@ -327,7 +330,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         throwOn = { message -> OutOfMemoryError("logger").takeIf { "reading updater.json threw" in message } }
         val run = syncAll(server())
         assertEquals(
-            listOf(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, Dataset.CRLITE, emptySet<Dataset>()),
+            listOf(SyncOutcome.FAILED, SyncStopReason.INTERNAL_ERROR, Dataset.CRLITE, emptySet<Dataset>()),
             run.result.summary(),
         )
         storage.failRead = { null }
@@ -344,7 +347,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         assertEquals(
             listOf(
                 SyncOutcome.FAILED,
-                SyncFailure.CHANGESET_FETCH,
+                SyncStopReason.CHANGESET_FETCH,
                 Dataset.CRLITE,
                 setOf(Dataset.ONECRL, Dataset.INTERMEDIATES),
             ),
@@ -361,7 +364,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
         assertEquals(
             listOf(
                 SyncOutcome.FAILED,
-                SyncFailure.INTERNAL_ERROR,
+                SyncStopReason.INTERNAL_ERROR,
                 Dataset.ONECRL,
                 setOf(Dataset.CRLITE, Dataset.INTERMEDIATES),
             ),

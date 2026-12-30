@@ -224,7 +224,7 @@ class RevoktKtorOkHttpTest {
         assertEquals(OK_TEXT, client.fetch(server.at("/a", TestPki.HOST_A), HttpProtocolVersion.HTTP_2_0))
         val thrown = assertFailsWith<IOException> { client.fetch(server.at("/b", TestPki.HOST_B)) }
         assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
-        assertEquals(2L, revokt.status().evaluations)
+        assertEquals(2L, revokt.counters().evaluations)
         assertEquals(1, server.requestCount, "nothing is sent to the refused host")
     }
 
@@ -248,26 +248,26 @@ class RevoktKtorOkHttpTest {
         // JvmPlatformTrust reads the store when the default trust manager is first made, under the properties below.
         val revokt = withTestCaAsPlatformTrust(dir) { builder().build().also { track(it).trustManager } }
         revokt.start()
-        val before = revokt.status().trustManagerCount
+        val before = revokt.counters().trustManagerCount
         val client = track(HttpClient(OkHttp) { revokt(revokt) })
         assertEquals(OK_TEXT, client.fetch(server().at("/")))
-        assertEquals(before, revokt.status().trustManagerCount)
-        assertEquals(1L, revokt.status().evaluations, "revokt's trust manager decided the handshake")
+        assertEquals(before, revokt.counters().trustManagerCount)
+        assertEquals(1L, revokt.counters().evaluations, "revokt's trust manager decided the handshake")
     }
 
     @Test
     fun `an explicit delegate is one further trust manager, which decides the handshake`() {
         val revokt = builder().started()
-        val before = revokt.status().trustManagerCount
+        val before = revokt.counters().trustManagerCount
         val delegate = TestPki.recordingTrustManager()
         val client = track(HttpClient(OkHttp) { revokt(revokt, delegate) })
-        assertEquals(before + 1, revokt.status().trustManagerCount)
+        assertEquals(before + 1, revokt.counters().trustManagerCount)
         assertEquals(OK_TEXT, client.fetch(server().at("/")))
         assertEquals(1, delegate.serverChecks.size, "revokt's flow step 1 ran the delegate")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
         // A second client over the same delegate shares that instance.
         track(HttpClient(OkHttp) { revokt(revokt, delegate) })
-        assertEquals(before + 1, revokt.status().trustManagerCount)
+        assertEquals(before + 1, revokt.counters().trustManagerCount)
     }
 
     @Test
@@ -292,7 +292,7 @@ class RevoktKtorOkHttpTest {
             )
         assertEquals(OK_TEXT, earlier.fetch(server.at("/")))
         assertEquals(0, plain.serverChecks.size, "revokt's TLS replaced the earlier one")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
 
         val later =
             track(
@@ -303,7 +303,7 @@ class RevoktKtorOkHttpTest {
             )
         assertEquals(OK_TEXT, later.fetch(server.at("/")))
         assertEquals(1, plain.serverChecks.size, "the later block's factory handshook")
-        assertEquals(1L, revokt.status().evaluations, "revokt evaluated nothing for the later client")
+        assertEquals(1L, revokt.counters().evaluations, "revokt evaluated nothing for the later client")
     }
 
     @Test
@@ -322,7 +322,7 @@ class RevoktKtorOkHttpTest {
         val revokt =
             track(
                 builder(Enforcement.OBSERVE, needsData)
-                    .awaitDataMillis(30_000)
+                    .initialDataWaitMillis(30_000)
                     .remoteSettings(MozillaRemoteSettings.DEFAULT)
                     .http(feed)
                     .build(),
@@ -336,11 +336,11 @@ class RevoktKtorOkHttpTest {
         Thread.sleep(WAIT_PROBE_MILLIS)
         assertFalse(request.isDone, "the request waited for the held start task")
         assertEquals(0, server.requestCount)
-        assertEquals(0L, revokt.status().evaluations)
+        assertEquals(0L, revokt.counters().evaluations)
         feed.release.countDown()
         assertEquals(OK_TEXT, request.get(10, TimeUnit.SECONDS))
-        assertEquals(1L, revokt.status().readinessWaits, "one wait at flow step 0")
-        assertEquals(0L, revokt.status().readinessTimeouts, "it ended with the start task, not at dataDeadline")
+        assertEquals(1L, revokt.counters().dataWaits, "one wait at flow step 0")
+        assertEquals(0L, revokt.counters().dataWaitTimeouts, "it ended with the start task, not at dataDeadline")
         starter.join(10_000)
     }
 
@@ -371,7 +371,7 @@ class RevoktKtorOkHttpTest {
                 requests.map { it.path to it.sequenceNumber },
                 "a connection for each host, used again",
             )
-            assertEquals(2L, revokt.status().evaluations, "one evaluation for each host")
+            assertEquals(2L, revokt.counters().evaluations, "one evaluation for each host")
             drainListeners()
             assertEquals(listOf<String?>(TestPki.HOST_A, TestPki.HOST_B), events.map { it.host })
         }
@@ -398,7 +398,7 @@ class RevoktKtorOkHttpTest {
         assertEquals(OK_TEXT, acceptingClient.fetch(server.at("/accepting")))
         assertEquals(
             1L,
-            accepting.status().evaluations,
+            accepting.counters().evaluations,
             "the wired client handshook anew after the plain client's request",
         )
         // A pooled connection reused here would skip the handshake and let the request through.
@@ -568,7 +568,7 @@ class RevoktKtorOkHttpTest {
     }
 
     /**
-     * [Revokt.start] on its own thread, which joins the start task up to `awaitData`; returns once the instance is
+     * [Revokt.start] on its own thread, which joins the start task up to `initialDataWait`; returns once the instance is
      * `STARTED`, so a handshake runs while the start task is held.
      */
     private fun Revokt.startInBackground(): Thread {

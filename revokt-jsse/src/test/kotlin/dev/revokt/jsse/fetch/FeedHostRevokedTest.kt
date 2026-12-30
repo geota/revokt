@@ -151,7 +151,7 @@ class FeedHostRevokedTest {
                 val changesets = server.hits("/v1/buckets/security-state/collections/cert-revocations/changeset")
                 val synced = revokt.syncBlocking()
                 assertEquals(SyncOutcome.UNCHANGED, synced.outcome, "$synced")
-                assertNull(synced.failure, "$synced")
+                assertNull(synced.stopReason, "$synced")
                 assertTrue(
                     platform.serverChecks.size > handshakes,
                     "the fetch handshook over the platform's trust manager",

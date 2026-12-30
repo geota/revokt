@@ -6,8 +6,8 @@
 package dev.revokt.engine.update
 
 import dev.revokt.Dataset
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.runtime.StartChain
@@ -195,7 +195,7 @@ internal class StoreCrashTest : SeedFixture() {
         assertEquals(listOf(monitor, server.sinceUrl(ts2)), server.fetcher.requests.map { it.url }, "a 304")
         // The floor is max(watermark, the live <ts>): the stale watermark reopens no rollback.
         server.ts = ts2 - 1
-        sync(server, now = ts2 + 3 * hour).assert(SyncFailure.ROLLBACK_REFUSED)
+        sync(server, now = ts2 + 3 * hour).assert(SyncStopReason.ROLLBACK_REFUSED)
     }
 
     @Test
@@ -217,7 +217,7 @@ internal class StoreCrashTest : SeedFixture() {
         assertEquals(now, sourceRecord(now).lastVerifiedAtMillis)
         assertEquals(ts2, updater(now).watermarkMillis, "the watermark")
         server.ts = ts2 - 1
-        sync(server, now = now + hour).assert(SyncFailure.ROLLBACK_REFUSED)
+        sync(server, now = now + hour).assert(SyncStopReason.ROLLBACK_REFUSED)
     }
 
     /** [server] serving [records] at [at]. */

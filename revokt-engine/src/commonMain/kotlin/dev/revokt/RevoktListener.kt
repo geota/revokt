@@ -8,7 +8,7 @@ package dev.revokt
  * That executor's `execute` must hand the task off to another thread and return without blocking: the handshake thread
  * calls it, so a direct executor (`Runnable::run`) or a pool under `CallerRunsPolicy` runs listener code on the
  * handshake thread, and one that blocks in `execute` blocks the handshake. A throw from either method is caught and
- * counted in `RevoktStatus.listenerFailures`, and delivery goes on. After a fatal error (a `VirtualMachineError` other
+ * counted in `RevoktCounters.listenerFailures`, and delivery goes on. After a fatal error (a `VirtualMachineError` other
  * than `StackOverflowError`), which propagates, the next delivery starts again at the event whose call threw: delivery
  * is at least once after a fatal error.
  */

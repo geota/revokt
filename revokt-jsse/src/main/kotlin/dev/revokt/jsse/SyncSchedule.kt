@@ -361,7 +361,7 @@ internal class SyncSchedule(
     }
 
     /**
-     * The reset's first sync (spec §4 `resetState`: "schedules the first sync before completing"), queued on the loader
+     * The reset's first sync (spec §4 `resetStoredData`: "schedules the first sync before completing"), queued on the loader
      * as the start task's is: an automatic trigger, so the due-time gate reads it (§5.1), and a `sync()` joins it. A sync
      * already queued is that first sync; nothing is queued after [Revokt.close].
      */

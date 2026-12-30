@@ -173,7 +173,7 @@ class RevoktKtorJavaTest {
         assertEquals(OK_TEXT, client.fetch(server.url("127.0.0.1", "/ok")))
         val thrown = assertFailsWith<IOException> { client.fetch(server.url("localhost", "/ok")) }
         assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
-        assertEquals(2L, revokt.status().evaluations)
+        assertEquals(2L, revokt.counters().evaluations)
         assertEquals(1, server.hits("/ok"))
     }
 
@@ -197,26 +197,26 @@ class RevoktKtorJavaTest {
         // JvmPlatformTrust reads the store when the default trust manager is first made, under the properties below.
         val revokt = withTestCaAsPlatformTrust(dir) { builder().build().also { track(it).trustManager } }
         revokt.start()
-        val before = revokt.status().trustManagerCount
+        val before = revokt.counters().trustManagerCount
         val client = track(HttpClient(Java) { revokt(revokt) })
         assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
-        assertEquals(before, revokt.status().trustManagerCount)
-        assertEquals(1L, revokt.status().evaluations, "revokt's trust manager decided the handshake")
+        assertEquals(before, revokt.counters().trustManagerCount)
+        assertEquals(1L, revokt.counters().evaluations, "revokt's trust manager decided the handshake")
     }
 
     @Test
     fun `an explicit delegate is one further trust manager, which decides the handshake`() {
         val revokt = builder().started()
-        val before = revokt.status().trustManagerCount
+        val before = revokt.counters().trustManagerCount
         val delegate = TestPki.recordingTrustManager()
         val client = track(HttpClient(Java) { revokt(revokt, delegate) })
-        assertEquals(before + 1, revokt.status().trustManagerCount)
+        assertEquals(before + 1, revokt.counters().trustManagerCount)
         assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
         assertEquals(1, delegate.serverChecks.size, "revokt's flow step 1 ran the delegate")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
         // A second client over the same delegate shares that instance.
         track(HttpClient(Java) { revokt(revokt, delegate) })
-        assertEquals(before + 1, revokt.status().trustManagerCount)
+        assertEquals(before + 1, revokt.counters().trustManagerCount)
     }
 
     @Test
@@ -233,7 +233,7 @@ class RevoktKtorJavaTest {
             )
         assertEquals(OK_TEXT, earlier.fetch(server.url("/ok")))
         assertEquals(0, plain.serverChecks.size, "revokt's context replaced the earlier one")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
 
         val later =
             track(
@@ -244,7 +244,7 @@ class RevoktKtorJavaTest {
             )
         assertEquals(OK_TEXT, later.fetch(server.url("/ok")))
         assertEquals(1, plain.serverChecks.size, "the later block's context handshook")
-        assertEquals(1L, revokt.status().evaluations, "revokt evaluated nothing for the later client")
+        assertEquals(1L, revokt.counters().evaluations, "revokt evaluated nothing for the later client")
     }
 
     @Test
@@ -263,7 +263,7 @@ class RevoktKtorJavaTest {
         val revokt =
             track(
                 builder(Enforcement.OBSERVE, needsData)
-                    .awaitDataMillis(30_000)
+                    .initialDataWaitMillis(30_000)
                     .remoteSettings(MozillaRemoteSettings.DEFAULT)
                     .http(feed)
                     .build(),
@@ -273,8 +273,8 @@ class RevoktKtorJavaTest {
         val starter = revokt.startInBackground()
         assertTrue(feed.entered.await(10, TimeUnit.SECONDS), "the start task's first sync is fetching")
         assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
-        assertEquals(0L, revokt.status().readinessWaits, "the SSLEngine overload never waits")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(0L, revokt.counters().dataWaits, "the SSLEngine overload never waits")
+        assertEquals(1L, revokt.counters().evaluations)
         assertTrue(starter.isAlive, "the start task was still held during the request")
         feed.release.countDown()
         starter.join(10_000)
@@ -409,7 +409,7 @@ class RevoktKtorJavaTest {
     }
 
     /**
-     * [Revokt.start] on its own thread, which joins the start task up to `awaitData`; returns once the instance is
+     * [Revokt.start] on its own thread, which joins the start task up to `initialDataWait`; returns once the instance is
      * `STARTED`, so a handshake on the caller's thread runs while the start task is held.
      */
     private fun Revokt.startInBackground(): Thread {

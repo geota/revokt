@@ -13,8 +13,8 @@ import dev.revokt.Dataset
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.crlset.CrlSetClient
 import dev.revokt.engine.crlset.CrlSetFixture
 import dev.revokt.engine.crlset.CrlSetStore
@@ -74,7 +74,7 @@ internal class CrliteRuntimeCrlSetCancelTest : CrlSetRuntimeFixture() {
         try {
             val result = assertNotNull(runtime.startTaskWithSync(loadSeed = false) { ts + hour }.firstSync)
             assertTrue(Thread.currentThread().isInterrupted, "the loader's interrupt stays set")
-            assertEquals(SyncFailure.INTERNAL_ERROR, result.failure, "$result")
+            assertEquals(SyncStopReason.INTERNAL_ERROR, result.stopReason, "$result")
             assertTrue(result.cause is dev.revokt.engine.update.InstallCancelled, "${result.cause}")
         } finally {
             Thread.interrupted()
@@ -124,7 +124,7 @@ internal class CrliteRuntimeCrlSetCancelTest : CrlSetRuntimeFixture() {
         }
         try {
             val result = assertNotNull(runtime.startTaskWithSync(loadSeed = false) { ts + hour }.firstSync)
-            assertEquals(SyncFailure.STORE_FAILED, result.failure, "$result")
+            assertEquals(SyncStopReason.STORE_FAILED, result.stopReason, "$result")
         } finally {
             Thread.interrupted()
             storage.failWrite = { null }
@@ -172,7 +172,7 @@ internal class CrliteRuntimeCrlSetCancelTest : CrlSetRuntimeFixture() {
         val oom = OutOfMemoryError("injected")
         storage.failRead = { if (it == "crlset/full/current") oom else null }
         val step = runtime.syncStep(now + hour)
-        assertEquals(SyncFailure.INTERNAL_ERROR, step.result.failure)
+        assertEquals(SyncStopReason.INTERNAL_ERROR, step.result.stopReason)
         assertEquals(oom, step.fatal)
         assertEquals(now + hour + 30 * minute, step.nextAtMillis, "the second consecutive unresolved re-read")
         storage.failRead = { null }
@@ -253,7 +253,7 @@ internal class CrliteRuntimeCrlSetCancelTest : CrlSetRuntimeFixture() {
         val run = sync.syncOnce(ts)
         assertEquals(1, dispatched.get(), "the update check was dispatched")
         assertTrue(crlFetcher.requests.isEmpty(), "the dispatched work never entered the fetcher")
-        assertEquals(SyncFailure.INTERNAL_ERROR, run.result.failure, "${run.result}")
+        assertEquals(SyncStopReason.INTERNAL_ERROR, run.result.stopReason, "${run.result}")
         assertTrue(run.result.cause is dev.revokt.engine.update.InstallCancelled, "${run.result.cause}")
         assertTrue(crlSetStore().updater(ts) !is StoreRead.Found, "nothing written")
     }

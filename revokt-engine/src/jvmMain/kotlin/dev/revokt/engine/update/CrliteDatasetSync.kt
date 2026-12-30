@@ -14,8 +14,8 @@ import dev.revokt.Freshness
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncFailure
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.clubcard.RevoktInternalApi
 import dev.revokt.clubcard.api.ClubcardFilters
 import dev.revokt.clubcard.api.ClubcardFormatException
@@ -134,7 +134,7 @@ internal class CrliteDatasetSync(
                 }
             bodies.unlisted(placed)?.let { filter ->
                 val detail = "${filter.record.id} is in an encoding the engine does not list (${engine.formats})"
-                return end(Ended(SyncFailure.FORMAT_UNSUPPORTED, detail))
+                return end(Ended(SyncStopReason.FORMAT_UNSUPPORTED, detail))
             }
             val pending = pending(verified, built, bodies.format(placed))
             return installed(pending.file.lastModified, noneLoaded, repair) { publication, updated ->
@@ -182,7 +182,7 @@ internal class CrliteDatasetSync(
             val max = client.limits.maxFilterBytes
             attachments.firstOrNull { it.attachment.size > max }?.let { over ->
                 val detail = "${over.id}: ${over.attachment.size} bytes declared, cap $max"
-                return end(Ended(SyncFailure.ATTACHMENT_OVER_CAP, detail))
+                return end(Ended(SyncStopReason.ATTACHMENT_OVER_CAP, detail))
             }
             for (r in attachments) {
                 gates.nearCap(

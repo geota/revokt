@@ -18,7 +18,7 @@ import dev.revokt.VerifyResult
 import dev.revokt.cel.RevoktCel
 import dev.revokt.jsse.JdkHttpFetcher
 import dev.revokt.jsse.Revokt
-import dev.revokt.jsse.awaitData
+import dev.revokt.jsse.initialDataWait
 import dev.revokt.of
 import dev.revokt.okhttp.OkHttpFetcher
 import dev.revokt.fireStaleAfter
@@ -89,8 +89,8 @@ private fun generatedWorld() {
 
 /**
  * The `@JvmSynthetic` sugar Java cannot see (spec §4): the `Revokt { }` block with its `sources { }` and
- * `limits { }` blocks and assignment-style `var`s, `awaitData` and the policy's `kotlin.time.Duration` overloads, the
- * `suspend` `awaitReady()`, `sync()` and `resetState()`, and `state` collected as a flow.
+ * `limits { }` blocks and assignment-style `var`s, `initialDataWait` and the policy's `kotlin.time.Duration` overloads, the
+ * `suspend` `awaitReady()`, `sync()` and `resetStoredData()`, and `state` collected as a flow.
  */
 private fun facade() {
     val policy =
@@ -110,7 +110,7 @@ private fun facade() {
             sources { seed(SeedSource.none()) }
             this.policy = policy
             enforcement = Enforcement.OBSERVE
-            awaitData(1.seconds)
+            initialDataWait(1.seconds)
             limits { maxTrustManagers = 4 }
         }
     check(revokt.state.value.lifecycle == RevoktLifecycle.CREATED) { "state before start(): ${revokt.state.value}" }
@@ -125,7 +125,7 @@ private fun facade() {
                 val result = it.sync()
                 it.state.first { s -> s.lastSync != null }
                 check(result.outcome == it.state.value.lastSync?.outcome) { "sync() and state disagree: $result" }
-                it.resetState()
+                it.resetStoredData()
             }
             check(revokt.state.first { it.lifecycle == RevoktLifecycle.CLOSED }.lifecycle == RevoktLifecycle.CLOSED)
         }

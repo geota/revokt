@@ -9,7 +9,7 @@ package dev.revokt.engine.update
 
 import dev.revokt.CrliteChannel
 import dev.revokt.FilterFormat
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.clubcard.RevoktInternalApi
 import dev.revokt.clubcard.api.ClubcardFilters
 import dev.revokt.clubcard.api.ClubcardFormatException
@@ -82,19 +82,19 @@ internal sealed interface IndexBuild {
     ) : IndexBuild
 
     /**
-     * The record set builds no generation: [failure] is `INDEX_INCONSISTENT` (not exactly one full filter, two placed
+     * The record set builds no generation: [stopReason] is `INDEX_INCONSISTENT` (not exactly one full filter, two placed
      * attachments that map to one name or one that maps to a reserved name, or an index over
      * [C2spIndex.MAX_BYTES], spec §3.2 and §6.5), or `FILTER_UNREADABLE` (a placed filter does not decode under §6.3,
-     * or, read for its coverage alone, its coverage does not read). A sync fails with [failure]; a seed loader maps it
+     * or, read for its coverage alone, its coverage does not read). A sync fails with [stopReason]; a seed loader maps it
      * to `SEED_UNREADABLE` (spec §6.5).
      */
     class Refused(
-        val failure: SyncFailure,
+        val stopReason: SyncStopReason,
         val detail: String,
         val cause: Throwable? = null,
     ) : IndexBuild,
         Placement {
-        override fun toString(): String = "Refused($failure: $detail)"
+        override fun toString(): String = "Refused($stopReason: $detail)"
     }
 }
 
@@ -117,8 +117,8 @@ internal fun placeFilters(
             .sortedWith(compareBy<FilterRecord>({ it.incremental }, { it.effectiveTimestamp }, { it.id }))
             .map { PlacedFilter(it, GenerationNames.derive(it.filename)) }
     val fulls = placed.count { it.full }
-    if (fulls != 1) return IndexBuild.Refused(SyncFailure.INDEX_INCONSISTENT, "$wire has $fulls full filters, not 1")
-    collision(placed)?.let { return IndexBuild.Refused(SyncFailure.INDEX_INCONSISTENT, it) }
+    if (fulls != 1) return IndexBuild.Refused(SyncStopReason.INDEX_INCONSISTENT, "$wire has $fulls full filters, not 1")
+    collision(placed)?.let { return IndexBuild.Refused(SyncStopReason.INDEX_INCONSISTENT, it) }
     return Placement.Placed(placed)
 }
 
@@ -169,7 +169,7 @@ internal fun buildIndex(
                     FilterRead.COVERAGE -> ClubcardFilters.coverage(bytes)
                 }.logs
             } catch (e: ClubcardFormatException) {
-                return IndexBuild.Refused(SyncFailure.FILTER_UNREADABLE, "${p.record.id}: ${e.message}", e)
+                return IndexBuild.Refused(SyncStopReason.FILTER_UNREADABLE, "${p.record.id}: ${e.message}", e)
             }
         coverage += p.name to logs.entries.associate { (log, interval) -> log.bytes to window(interval) }
     }
@@ -177,7 +177,7 @@ internal fun buildIndex(
     val size = C2spIndex.byteSize(index)
     if (size > C2spIndex.MAX_BYTES) {
         return IndexBuild.Refused(
-            SyncFailure.INDEX_INCONSISTENT,
+            SyncStopReason.INDEX_INCONSISTENT,
             "index.bin would be $size bytes, over ${C2spIndex.MAX_BYTES}",
         )
     }

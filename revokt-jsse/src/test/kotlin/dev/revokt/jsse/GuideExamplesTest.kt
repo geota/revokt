@@ -310,7 +310,7 @@ class GuideExamplesTest : GuideFixtures() {
                 assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform))
             }
             assertTrue(Rule.DISTRUST_CONDITION in assertNotNull(reports.poll(30, TimeUnit.SECONDS)))
-            assertEquals(1, revokt.status().shadowWouldRejects[Rule.DISTRUST_CONDITION])
+            assertEquals(1, revokt.counters().shadowWouldRejects[Rule.DISTRUST_CONDITION])
         }
         executor.shutdown()
         assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS))

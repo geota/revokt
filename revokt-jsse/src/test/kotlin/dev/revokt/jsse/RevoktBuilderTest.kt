@@ -65,7 +65,7 @@ class RevoktBuilderTest {
         assertSame(RevoktLoggers.jul(), config.logger)
         assertSame(RevoktPolicy.DEFAULT, config.policy)
         assertEquals(Enforcement.ENFORCE, config.enforcement)
-        assertEquals(2_000L, config.awaitDataMillis)
+        assertEquals(2_000L, config.initialDataWaitMillis)
         assertSame(Dispatchers.IO, config.ioDispatcher)
         assertIs<JdkHttpFetcher>(config.http)
         assertEquals(RevoktLimits.MAX_FILTER_BYTES, config.maxFilterBytes)
@@ -154,7 +154,7 @@ class RevoktBuilderTest {
                 this.logger = logger
                 policy = strict
                 enforcement = Enforcement.OBSERVE
-                awaitData(3.seconds)
+                initialDataWait(3.seconds)
                 ioDispatcher = dispatcher
                 limits {
                     maxFilterBytes = (32L shl 20)
@@ -177,7 +177,7 @@ class RevoktBuilderTest {
                 .logger(logger)
                 .policy(strict)
                 .enforcement(Enforcement.OBSERVE)
-                .awaitData(java.time.Duration.ofSeconds(3))
+                .initialDataWait(java.time.Duration.ofSeconds(3))
                 .ioDispatcherForTest(dispatcher)
                 .maxFilterBytes((32L shl 20))
                 .maxJsonBytes((8L shl 20))
@@ -197,7 +197,7 @@ class RevoktBuilderTest {
             assertSame(logger, config.logger)
             assertSame(strict, config.policy)
             assertEquals(Enforcement.OBSERVE, config.enforcement)
-            assertEquals(3_000L, config.awaitDataMillis)
+            assertEquals(3_000L, config.initialDataWaitMillis)
             assertSame(dispatcher, config.ioDispatcher)
             assertEquals((32L shl 20), config.maxFilterBytes)
             assertEquals((8L shl 20), config.maxJsonBytes)
@@ -224,58 +224,62 @@ class RevoktBuilderTest {
     }
 
     @Test
-    fun `awaitData takes any non-negative duration, in each form`() {
+    fun `initialDataWait takes any non-negative duration, in each form`() {
         assertEquals(
             0L,
             bare()
-                .awaitDataMillis(0)
+                .initialDataWaitMillis(0)
                 .build()
-                .config.awaitDataMillis,
+                .config.initialDataWaitMillis,
         )
         assertEquals(
             1_500L,
             bare()
-                .awaitData(1_500.milliseconds)
+                .initialDataWait(1_500.milliseconds)
                 .build()
-                .config.awaitDataMillis,
+                .config.initialDataWaitMillis,
         )
         assertEquals(
             250L,
             bare()
-                .awaitData(java.time.Duration.ofMillis(250))
+                .initialDataWait(java.time.Duration.ofMillis(250))
                 .build()
-                .config.awaitDataMillis,
+                .config.initialDataWaitMillis,
         )
-        assertFailsWith<IllegalArgumentException> { bare().awaitDataMillis(-1) }
-        assertFailsWith<IllegalArgumentException> { bare().awaitData((-1).milliseconds) }
-        assertFailsWith<IllegalArgumentException> { bare().awaitData(java.time.Duration.ofMillis(-1)) }
-        assertFailsWith<IllegalArgumentException> { bare().awaitData(java.time.Duration.ofSeconds(Long.MAX_VALUE)) }
+        assertFailsWith<IllegalArgumentException> { bare().initialDataWaitMillis(-1) }
+        assertFailsWith<IllegalArgumentException> { bare().initialDataWait((-1).milliseconds) }
+        assertFailsWith<IllegalArgumentException> { bare().initialDataWait(java.time.Duration.ofMillis(-1)) }
+        assertFailsWith<IllegalArgumentException> {
+            bare().initialDataWait(
+                java.time.Duration.ofSeconds(Long.MAX_VALUE),
+            )
+        }
         // One rule for both forms: a sub-millisecond negative throws rather than rounding to 0, and so does unbounded.
-        assertFailsWith<IllegalArgumentException> { bare().awaitData((-1).nanoseconds) }
-        assertFailsWith<IllegalArgumentException> { bare().awaitData(java.time.Duration.ofNanos(-1)) }
-        assertFailsWith<IllegalArgumentException> { bare().awaitData(kotlin.time.Duration.INFINITE) }
-        assertFailsWith<IllegalArgumentException> { bare().awaitData(-kotlin.time.Duration.INFINITE) }
+        assertFailsWith<IllegalArgumentException> { bare().initialDataWait((-1).nanoseconds) }
+        assertFailsWith<IllegalArgumentException> { bare().initialDataWait(java.time.Duration.ofNanos(-1)) }
+        assertFailsWith<IllegalArgumentException> { bare().initialDataWait(kotlin.time.Duration.INFINITE) }
+        assertFailsWith<IllegalArgumentException> { bare().initialDataWait(-kotlin.time.Duration.INFINITE) }
         // A positive sub-millisecond duration truncates toward zero in both.
         assertEquals(
             0L,
             bare()
-                .awaitData(999_999.nanoseconds)
+                .initialDataWait(999_999.nanoseconds)
                 .build()
-                .config.awaitDataMillis,
+                .config.initialDataWaitMillis,
         )
         assertEquals(
             0L,
             bare()
-                .awaitData(java.time.Duration.ofNanos(999_999))
+                .initialDataWait(java.time.Duration.ofNanos(999_999))
                 .build()
-                .config.awaitDataMillis,
+                .config.initialDataWaitMillis,
         )
         assertEquals(
             1L,
             bare()
-                .awaitData(1_999_999.nanoseconds)
+                .initialDataWait(1_999_999.nanoseconds)
                 .build()
-                .config.awaitDataMillis,
+                .config.initialDataWaitMillis,
         )
     }
 

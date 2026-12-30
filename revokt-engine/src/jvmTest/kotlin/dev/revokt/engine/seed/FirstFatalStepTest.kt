@@ -8,8 +8,8 @@ package dev.revokt.engine.seed
 import dev.revokt.Dataset
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.VerifyResult
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.CrliteRuntime.SeedStep
@@ -244,9 +244,9 @@ internal class FirstFatalStepTest : OneCrlSeedFixture() {
     @Test
     fun `a sync's fatal install failure stays its cause when logging it throws a fatal error`() {
         val engine = TestEngine().apply { onPrepare = { throw first } }
-        throwOn = { if (SyncFailure.ENGINE_FAILED.name in it) later else null }
+        throwOn = { if (SyncStopReason.ENGINE_FAILED.name in it) later else null }
         val run = sync(Server(), engine = engine)
-        assertEquals(SyncFailure.ENGINE_FAILED, run.result.failure)
+        assertEquals(SyncStopReason.ENGINE_FAILED, run.result.stopReason)
         assertSame(first, run.result.cause)
     }
 

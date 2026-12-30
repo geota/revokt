@@ -61,7 +61,7 @@ Where the table says "works", your policy decides next. revokt has no data about
 - **`STRICT`** refuses it, also when the responder says that the certificate is good. Exempt your CA first:
   [Letting your company's servers through](exemptions.md#a-private-ca).
 
-**What the JDK refuses, revokt does not see.** There is no verdict, `revokt.status()` does not count it, no listener hears of it, and neither
+**What the JDK refuses, revokt does not see.** There is no verdict, `revokt.counters()` does not count it, no listener hears of it, and neither
 `Enforcement.OBSERVE` nor `Enforcement.OFF` lets it through. The connection fails with an `SSLException`. For a revoked certificate, one of its causes
 is a `CertificateRevokedException`.
 

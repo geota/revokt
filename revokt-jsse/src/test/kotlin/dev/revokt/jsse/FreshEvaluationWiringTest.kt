@@ -144,8 +144,8 @@ class FreshEvaluationWiringTest {
                 }
             }
         assertNotSame(thrown[0].verdict, thrown[1].verdict)
-        val status = revokt.status()
-        assertEquals(2, status.rejects.getValue(Rule.NO_ISSUER))
+        val counters = revokt.counters()
+        assertEquals(2, counters.rejects.getValue(Rule.NO_ISSUER))
         assertEquals(2, events.size)
     }
 
@@ -158,7 +158,7 @@ class FreshEvaluationWiringTest {
         assertIs<Verdict.Rejected>(evaluated)
         val other = TestPki.recordingTrustManager()
         revokt.evaluate(chain.toList(), delegate = other)
-        assertEquals(3, revokt.status().evaluations)
+        assertEquals(3, revokt.counters().evaluations)
         assertEquals(3, events.size)
     }
 
@@ -185,12 +185,12 @@ class FreshEvaluationWiringTest {
         }
         // The SSLEngine overload never waits: the dataset is pending, so the verdict is a pending allow.
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as SSLEngine?)
-        assertEquals(1, revokt.status().pendingEvaluations.getValue(Dataset.CRLITE))
-        assertEquals(0, revokt.status().wouldRejects.getValue(Rule.NO_DATA))
+        assertEquals(1, revokt.counters().evaluationsWhilePending.getValue(Dataset.CRLITE))
+        assertEquals(0, revokt.counters().wouldRejects.getValue(Rule.NO_DATA))
         held.countDown()
         starter.join(30_000)
         // The unreadable seed installs nothing: pending clears with generationEpoch advanced.
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as SSLEngine?)
-        assertEquals(1, revokt.status().wouldRejects.getValue(Rule.NO_DATA))
+        assertEquals(1, revokt.counters().wouldRejects.getValue(Rule.NO_DATA))
     }
 }

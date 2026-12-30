@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * `AndroidFuturesApi28Test` of test-plan.md "0.3 Android, OkHttp and Ktor rows" [emulator, API 28] ((h)): `startAsync()`
- * completes, then `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every
+ * completes, then `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStoredDataAsync()` → every
  * future completes exceptionally, with no `NoSuchMethodError` from a `CompletableFuture` method API 28's libcore lacks
  * (its `CompletableFuture` is Java 8's).
  * It runs on every image of the matrix; API 28 is the one where a Java 9 method would throw.
@@ -61,7 +61,7 @@ class AndroidFuturesApi28Test {
                 listOf(
                     "readyFuture()" to revokt.readyFuture(),
                     "syncAsync()" to revokt.syncAsync(),
-                    "resetStateAsync()" to revokt.resetStateAsync(),
+                    "resetStoredDataAsync()" to revokt.resetStoredDataAsync(),
                 )
             for ((name, future) in futures) assertFalse("$name is pending", future.isDone)
             revokt.close()

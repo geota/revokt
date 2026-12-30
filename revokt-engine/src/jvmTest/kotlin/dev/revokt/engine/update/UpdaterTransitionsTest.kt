@@ -4,8 +4,8 @@
 package dev.revokt.engine.update
 
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.Backoff
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.store.SourceRecord
@@ -54,23 +54,23 @@ class UpdaterTransitionsTest {
         server: Long? = null,
         from: UpdaterRecord = record,
         at: Long = now,
-        failure: SyncFailure? = null,
+        stopReason: SyncStopReason? = null,
     ): UpdaterRecord {
         // The transition reads the outcome from the failure, else from whether a <ts> was installed.
-        assertEquals(outcome, failure?.outcome ?: if (ts != null) SyncOutcome.INSTALLED else SyncOutcome.UNCHANGED)
-        return UpdaterTransitions.after(from, RS, failure, at, ts, server)
+        assertEquals(outcome, stopReason?.outcome ?: if (ts != null) SyncOutcome.INSTALLED else SyncOutcome.UNCHANGED)
+        return UpdaterTransitions.after(from, RS, stopReason, at, ts, server)
     }
 
-    /** The transition after a sync that stopped with [failure]. */
+    /** The transition after a sync that stopped with [stopReason]. */
     private fun after(
-        failure: SyncFailure,
+        stopReason: SyncStopReason,
         server: Long? = null,
         from: UpdaterRecord = record,
         at: Long = now,
-    ) = after(failure.outcome, null, server, from, at, failure)
+    ) = after(stopReason.outcome, null, server, from, at, stopReason)
 
     /** A `FAILED` sync's code, for the tests that need one: every `FAILED` code transitions alike. */
-    private val failed = SyncFailure.CHANGESET_FETCH
+    private val failed = SyncStopReason.CHANGESET_FETCH
 
     private fun UpdaterRecord.rs(): SourceRecord = sources.getValue(RS)
 
@@ -81,7 +81,7 @@ class UpdaterTransitionsTest {
                 after(SyncOutcome.INSTALLED, ts = now - hour),
                 after(SyncOutcome.INSTALLED, ts = now + 2 * day),
                 after(SyncOutcome.UNCHANGED),
-            ) + SyncFailure.entries.map { after(it) }
+            ) + SyncStopReason.entries.map { after(it) }
         for (r in cases) {
             assertEquals(now, r.datasetLastAttemptAtMillis)
             assertEquals(now, r.rs().lastAttemptAtMillis)
@@ -137,7 +137,7 @@ class UpdaterTransitionsTest {
 
     @Test
     fun `every FAILED code counts a failure and waits the computed backoff, advancing nothing`() {
-        for (outcome in SyncFailure.entries.filter { it.outcome == SyncOutcome.FAILED }) {
+        for (outcome in SyncStopReason.entries.filter { it.outcome == SyncOutcome.FAILED }) {
             val r = after(outcome)
             assertEquals(record.watermarkMillis, r.watermarkMillis, "$outcome")
             assertEquals(verified.lastVerifiedLastModified, r.rs().lastVerifiedLastModified, "$outcome")
@@ -161,45 +161,45 @@ class UpdaterTransitionsTest {
      */
     private val before222 =
         listOf(
-            Triple("SyncOutcome.BACKOFF", "BACKOFF", SyncFailure.BACKOFF),
-            Triple("SyncOutcome.ROLLBACK_REFUSED", "ROLLBACK_REFUSED", SyncFailure.ROLLBACK_REFUSED),
-            Triple("SyncOutcome.CLOCK_SKEW", "CLOCK_SKEW", SyncFailure.CLOCK_SKEW),
-            Triple("SyncOutcome.STORE_FAILED", "STORE_FAILED", SyncFailure.STORE_FAILED),
-            Triple("ClientFailure.HEADER_VALUE", "FAILED", SyncFailure.CHANGESET_FETCH),
-            Triple("ClientFailure.QUERY_VALUE", "FAILED", SyncFailure.CHANGESET_FETCH),
-            Triple("ClientFailure.FETCHER_THREW", "FAILED", SyncFailure.CHANGESET_FETCH),
-            Triple("ClientFailure.TIMEOUT", "FAILED", SyncFailure.CHANGESET_FETCH),
-            Triple("ClientFailure.HTTP_STATUS", "FAILED", SyncFailure.CHANGESET_FETCH),
-            Triple("ClientFailure.BODY_TOO_LARGE", "FAILED", SyncFailure.CHANGESET_FETCH),
+            Triple("SyncOutcome.BACKOFF", "BACKOFF", SyncStopReason.BACKOFF),
+            Triple("SyncOutcome.ROLLBACK_REFUSED", "ROLLBACK_REFUSED", SyncStopReason.ROLLBACK_REFUSED),
+            Triple("SyncOutcome.CLOCK_SKEW", "CLOCK_SKEW", SyncStopReason.CLOCK_SKEW),
+            Triple("SyncOutcome.STORE_FAILED", "STORE_FAILED", SyncStopReason.STORE_FAILED),
+            Triple("ClientFailure.HEADER_VALUE", "FAILED", SyncStopReason.CHANGESET_FETCH),
+            Triple("ClientFailure.QUERY_VALUE", "FAILED", SyncStopReason.CHANGESET_FETCH),
+            Triple("ClientFailure.FETCHER_THREW", "FAILED", SyncStopReason.CHANGESET_FETCH),
+            Triple("ClientFailure.TIMEOUT", "FAILED", SyncStopReason.CHANGESET_FETCH),
+            Triple("ClientFailure.HTTP_STATUS", "FAILED", SyncStopReason.CHANGESET_FETCH),
+            Triple("ClientFailure.BODY_TOO_LARGE", "FAILED", SyncStopReason.CHANGESET_FETCH),
             Triple(
                 "ClientFailure.HTTP_STATUS (or another exchange failure) at ATTACHMENT",
                 "FAILED",
-                SyncFailure.ATTACHMENT_FETCH,
+                SyncStopReason.ATTACHMENT_FETCH,
             ),
-            Triple("ClientFailure.MALFORMED", "FAILED", SyncFailure.CHANGESET_MALFORMED),
-            Triple("ClientFailure.X5U_URL", "FAILED", SyncFailure.X5U_URL),
-            Triple("ClientFailure.ATTACHMENT_OVER_CAP", "FAILED", SyncFailure.ATTACHMENT_OVER_CAP),
-            Triple("ClientFailure.ATTACHMENT_SIZE", "FAILED", SyncFailure.ATTACHMENT_MISMATCH),
-            Triple("ClientFailure.ATTACHMENT_HASH", "FAILED", SyncFailure.ATTACHMENT_MISMATCH),
-            Triple("ClientFailure.ATTACHMENT_BASE", "FAILED", SyncFailure.ATTACHMENT_BASE),
-            Triple("ClientFailure.SCHEMA", "FAILED", SyncFailure.SCHEMA_REJECTED),
-            Triple("ClientFailure.TOO_MANY_RECORDS", "FAILED", SyncFailure.TOO_MANY_RECORDS),
-            Triple("SignatureFailure.NO_SIGNATURES", "FAILED", SyncFailure.NO_SIGNATURE),
-            Triple("SignatureFailure.NONE_TRIED", "FAILED", SyncFailure.NO_SIGNATURE),
-            Triple("SignatureFailure.NULL_ENTRY", "FAILED", SyncFailure.NO_SIGNATURE),
-            Triple("SignatureFailure.X5U_FETCH", "FAILED", SyncFailure.X5U_FETCH),
-            Triple("SignatureFailure.X5U_PEM", "FAILED", SyncFailure.X5U_CHAIN),
-            Triple("SignatureFailure.X5U_CHAIN", "FAILED", SyncFailure.X5U_CHAIN),
-            Triple("SignatureFailure.X5U_VALIDITY", "CLOCK_SKEW", SyncFailure.CLOCK_SKEW),
-            Triple("SignatureFailure.CONTENT_SIGNATURE", "FAILED", SyncFailure.SIGNATURE_INVALID),
-            Triple("IndexRefusal.NAME_COLLISION", "FAILED", SyncFailure.INDEX_INCONSISTENT),
-            Triple("IndexRefusal.FULL_COUNT", "FAILED", SyncFailure.INDEX_INCONSISTENT),
-            Triple("IndexRefusal.OVER_CAP", "FAILED", SyncFailure.INDEX_INCONSISTENT),
-            Triple("IndexRefusal.FILTER_UNREADABLE", "FAILED", SyncFailure.FILTER_UNREADABLE),
-            Triple("install: index.bin over the cap", "FAILED", SyncFailure.INDEX_INCONSISTENT),
-            Triple("FORMAT_UNSUPPORTED at PREPARE", "FAILED", SyncFailure.FORMAT_UNSUPPORTED),
-            Triple("a throw at PREPARE or ACTIVATE", "FAILED", SyncFailure.ENGINE_FAILED),
-            Triple("a fatal throw at STORE, any throw at another stage", "FAILED", SyncFailure.INTERNAL_ERROR),
+            Triple("ClientFailure.MALFORMED", "FAILED", SyncStopReason.CHANGESET_MALFORMED),
+            Triple("ClientFailure.X5U_URL", "FAILED", SyncStopReason.X5U_URL),
+            Triple("ClientFailure.ATTACHMENT_OVER_CAP", "FAILED", SyncStopReason.ATTACHMENT_OVER_CAP),
+            Triple("ClientFailure.ATTACHMENT_SIZE", "FAILED", SyncStopReason.ATTACHMENT_MISMATCH),
+            Triple("ClientFailure.ATTACHMENT_HASH", "FAILED", SyncStopReason.ATTACHMENT_MISMATCH),
+            Triple("ClientFailure.ATTACHMENT_BASE", "FAILED", SyncStopReason.ATTACHMENT_BASE),
+            Triple("ClientFailure.SCHEMA", "FAILED", SyncStopReason.SCHEMA_REJECTED),
+            Triple("ClientFailure.TOO_MANY_RECORDS", "FAILED", SyncStopReason.TOO_MANY_RECORDS),
+            Triple("SignatureFailure.NO_SIGNATURES", "FAILED", SyncStopReason.NO_SIGNATURE),
+            Triple("SignatureFailure.NONE_TRIED", "FAILED", SyncStopReason.NO_SIGNATURE),
+            Triple("SignatureFailure.NULL_ENTRY", "FAILED", SyncStopReason.NO_SIGNATURE),
+            Triple("SignatureFailure.X5U_FETCH", "FAILED", SyncStopReason.X5U_FETCH),
+            Triple("SignatureFailure.X5U_PEM", "FAILED", SyncStopReason.X5U_CHAIN),
+            Triple("SignatureFailure.X5U_CHAIN", "FAILED", SyncStopReason.X5U_CHAIN),
+            Triple("SignatureFailure.X5U_VALIDITY", "CLOCK_SKEW", SyncStopReason.CLOCK_SKEW),
+            Triple("SignatureFailure.CONTENT_SIGNATURE", "FAILED", SyncStopReason.SIGNATURE_INVALID),
+            Triple("IndexRefusal.NAME_COLLISION", "FAILED", SyncStopReason.INDEX_INCONSISTENT),
+            Triple("IndexRefusal.FULL_COUNT", "FAILED", SyncStopReason.INDEX_INCONSISTENT),
+            Triple("IndexRefusal.OVER_CAP", "FAILED", SyncStopReason.INDEX_INCONSISTENT),
+            Triple("IndexRefusal.FILTER_UNREADABLE", "FAILED", SyncStopReason.FILTER_UNREADABLE),
+            Triple("install: index.bin over the cap", "FAILED", SyncStopReason.INDEX_INCONSISTENT),
+            Triple("FORMAT_UNSUPPORTED at PREPARE", "FAILED", SyncStopReason.FORMAT_UNSUPPORTED),
+            Triple("a throw at PREPARE or ACTIVATE", "FAILED", SyncStopReason.ENGINE_FAILED),
+            Triple("a fatal throw at STORE, any throw at another stage", "FAILED", SyncStopReason.INTERNAL_ERROR),
         )
 
     @Test
@@ -209,13 +209,13 @@ class UpdaterTransitionsTest {
         // CRLSet source's, which joined with that source (crlset.md, #532).
         val unread =
             setOf(
-                SyncFailure.SEED_UNREADABLE,
-                SyncFailure.UPDATE_CHECK,
-                SyncFailure.CRX_FETCH,
-                SyncFailure.CRX_INVALID,
-                SyncFailure.CRLSET_MALFORMED,
+                SyncStopReason.SEED_UNREADABLE,
+                SyncStopReason.UPDATE_CHECK,
+                SyncStopReason.CRX_FETCH,
+                SyncStopReason.CRX_INVALID,
+                SyncStopReason.CRLSET_MALFORMED,
             )
-        assertEquals(SyncFailure.entries.toSet() - unread, before222.map { it.third }.toSet())
+        assertEquals(SyncStopReason.entries.toSet() - unread, before222.map { it.third }.toSet())
         val waiting = record.copy(sources = mapOf(RS to verified.copy(backoffUntilMillis = now + hour)))
         for ((old, oldOutcome, code) in before222) {
             // SKIPPED is exactly what the Android worker maps to success before and after (§5.2).
@@ -266,7 +266,7 @@ class UpdaterTransitionsTest {
         )
         // Without it (a 304, a CRLite sync) and on every stopped sync, the poll time is kept.
         assertEquals(now - day, UpdaterTransitions.after(polled, RS, null, now).datasetVerifiedPollAtMillis)
-        for (failure in listOf(failed, SyncFailure.ROLLBACK_REFUSED, SyncFailure.BACKOFF)) {
+        for (failure in listOf(failed, SyncStopReason.ROLLBACK_REFUSED, SyncStopReason.BACKOFF)) {
             assertEquals(now - day, after(failure, from = polled).datasetVerifiedPollAtMillis, "$failure")
             assertFailsWith<IllegalArgumentException> {
                 UpdaterTransitions.after(polled, RS, failure, now, verifiedPoll = true)
@@ -292,10 +292,10 @@ class UpdaterTransitionsTest {
         assertEquals(4, failedAfter.consecutiveFailures)
         assertEquals(now + 2 * hour, failedAfter.backoffUntilMillis)
         // BACKOFF fetched nothing: the latest backoff and the highest count are kept.
-        val backedOff = UpdaterTransitions.sourceAfter(listOf(a, b), RS, SyncFailure.BACKOFF, now, null)
+        val backedOff = UpdaterTransitions.sourceAfter(listOf(a, b), RS, SyncStopReason.BACKOFF, now, null)
         assertEquals(3 to now + hour, backedOff.consecutiveFailures to backedOff.backoffUntilMillis)
         // ROLLBACK_REFUSED keeps the count; a success resets it; either takes the server's wait, or clears the backoff.
-        val refused = UpdaterTransitions.sourceAfter(listOf(a, b), RS, SyncFailure.ROLLBACK_REFUSED, now, null)
+        val refused = UpdaterTransitions.sourceAfter(listOf(a, b), RS, SyncStopReason.ROLLBACK_REFUSED, now, null)
         assertEquals(3 to null, refused.consecutiveFailures to refused.backoffUntilMillis)
         val ok = UpdaterTransitions.sourceAfter(listOf(a, b), RS, null, now, minute)
         assertEquals(0 to now + minute, ok.consecutiveFailures to ok.backoffUntilMillis)
@@ -304,14 +304,14 @@ class UpdaterTransitionsTest {
 
     @Test
     fun `ROLLBACK_REFUSED is not a feed failure`() {
-        val r = after(SyncFailure.ROLLBACK_REFUSED)
+        val r = after(SyncStopReason.ROLLBACK_REFUSED)
         assertEquals(verified.copy(lastAttemptAtMillis = now), r.rs())
         assertEquals(record.watermarkMillis, r.watermarkMillis)
     }
 
     @Test
     fun `data-path (a) a refused rollback leaves consecutiveFailures and lastVerified unchanged`() {
-        val refused = after(SyncFailure.ROLLBACK_REFUSED)
+        val refused = after(SyncStopReason.ROLLBACK_REFUSED)
         assertEquals(verified.consecutiveFailures, refused.rs().consecutiveFailures)
         assertEquals(verified.lastVerifiedAtMillis, refused.rs().lastVerifiedAtMillis)
         assertEquals(verified.lastVerifiedLastModified, refused.rs().lastVerifiedLastModified)
@@ -321,7 +321,7 @@ class UpdaterTransitionsTest {
     @Test
     fun `BACKOFF fetched nothing and keeps the backoff and the count`() {
         val waiting = record.copy(sources = mapOf(RS to verified.copy(backoffUntilMillis = now + hour)))
-        val r = after(SyncFailure.BACKOFF, server = 5, from = waiting)
+        val r = after(SyncStopReason.BACKOFF, server = 5, from = waiting)
         assertEquals(verified.copy(backoffUntilMillis = now + hour, lastAttemptAtMillis = now), r.rs())
         assertEquals(record.watermarkMillis, r.watermarkMillis)
     }
@@ -331,8 +331,8 @@ class UpdaterTransitionsTest {
         val server = Backoff.read(response(503, headers = arrayOf("Backoff" to "100000000")))
         assertEquals(RevoktLimits.MAX_BACKOFF, server)
         for ((outcome, failure) in listOf(SyncOutcome.FAILED to failed, SyncOutcome.UNCHANGED to null) +
-            (SyncOutcome.SKIPPED to SyncFailure.ROLLBACK_REFUSED)) {
-            val r = after(outcome, server = server, failure = failure)
+            (SyncOutcome.SKIPPED to SyncStopReason.ROLLBACK_REFUSED)) {
+            val r = after(outcome, server = server, stopReason = failure)
             val until = assertNotNull(r.rs().backoffUntilMillis)
             assertTrue(until <= now + RevoktLimits.MAX_BACKOFF, "$outcome")
             assertEquals(now + day, until, "$outcome")
@@ -355,7 +355,7 @@ class UpdaterTransitionsTest {
         assertEquals(now + 7_000, after(SyncOutcome.INSTALLED, ts = now, server = 7_000).rs().backoffUntilMillis)
         val waiting = record.copy(sources = mapOf(RS to verified.copy(backoffUntilMillis = now + hour)))
         assertNull(after(SyncOutcome.UNCHANGED, from = waiting).rs().backoffUntilMillis)
-        assertNull(after(SyncFailure.ROLLBACK_REFUSED, from = waiting).rs().backoffUntilMillis)
+        assertNull(after(SyncStopReason.ROLLBACK_REFUSED, from = waiting).rs().backoffUntilMillis)
         assertNull(after(SyncOutcome.INSTALLED, ts = now, from = waiting).rs().backoffUntilMillis)
     }
 
@@ -424,7 +424,7 @@ class UpdaterTransitionsTest {
         var t = start
         while (t + 6 * hour <= start + day) {
             t += 6 * hour
-            r = UpdaterTransitions.after(r, RS, SyncFailure.ROLLBACK_REFUSED, t)
+            r = UpdaterTransitions.after(r, RS, SyncStopReason.ROLLBACK_REFUSED, t)
             assertEquals(0, r.rs().consecutiveFailures)
             assertFalse(UpdaterTransitions.signedSourceFailing(r, RS, t, day), "at +${(t - start) / hour} h")
         }
@@ -432,7 +432,7 @@ class UpdaterTransitionsTest {
             UpdaterTransitions.after(
                 r,
                 RS,
-                SyncFailure.ROLLBACK_REFUSED,
+                SyncStopReason.ROLLBACK_REFUSED,
                 start + day + 1,
             )
         assertTrue(UpdaterTransitions.signedSourceFailing(r, RS, start + day + 1, day))
@@ -441,7 +441,7 @@ class UpdaterTransitionsTest {
     @Test
     fun `the inputs are checked`() {
         // A sync that stopped installed nothing, so it has no <ts>.
-        for (f in SyncFailure.entries) {
+        for (f in SyncStopReason.entries) {
             assertFailsWith<IllegalArgumentException>("$f") {
                 UpdaterTransitions.after(record, RS, f, now, signedTimestampMillis = now)
             }

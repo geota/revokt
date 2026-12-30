@@ -16,8 +16,8 @@ import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.VerifyResult
 import dev.revokt.engine.c2sp.C2spIndex
 import dev.revokt.engine.fetch.FetchLimits
@@ -67,7 +67,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
         val at = (0..3).map { ts + hour + it * 7 * hour }
         val throwing = Server()
         throwing.overrides[monitor] = { oom("fetcher") }
-        sync(throwing, now = at[0]).assert(SyncFailure.CHANGESET_FETCH).also {
+        sync(throwing, now = at[0]).assert(SyncStopReason.CHANGESET_FETCH).also {
             assertIs<OutOfMemoryError>(it.result.cause)
         }
         val verifierOom =
@@ -85,15 +85,15 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
             Server(),
             now = at[1],
             with = verifierOom,
-        ).assert(SyncFailure.INTERNAL_ERROR).also {
+        ).assert(SyncStopReason.INTERNAL_ERROR).also {
             assertIs<OutOfMemoryError>(it.result.cause)
         }
         val prepareOom = TestEngine().apply { onPrepare = { oom("prepare") } }
-        sync(Server(), now = at[2], engine = prepareOom).assert(SyncFailure.ENGINE_FAILED).also {
+        sync(Server(), now = at[2], engine = prepareOom).assert(SyncStopReason.ENGINE_FAILED).also {
             assertIs<OutOfMemoryError>(it.result.cause)
         }
         val coverageOom = TestEngine().apply { coverageEnd = { oom("coverage") } }
-        sync(Server(), now = at[3], engine = coverageOom).assert(SyncFailure.INTERNAL_ERROR).also {
+        sync(Server(), now = at[3], engine = coverageOom).assert(SyncStopReason.INTERNAL_ERROR).also {
             assertIs<OutOfMemoryError>(it.result.cause)
         }
         assertEquals(coverageOom.prepared, coverageOom.closed, "the candidate is discarded")
@@ -114,10 +114,10 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
             storage.failRead = { if (it.endsWith("updater.json")) thrown else null }
             val run = sync(server, now = at)
             if (thrown is OutOfMemoryError) {
-                run.assert(SyncFailure.INTERNAL_ERROR)
+                run.assert(SyncStopReason.INTERNAL_ERROR)
                 assertEquals(0, run.storeFailures)
             } else {
-                run.assert(SyncFailure.STORE_FAILED)
+                run.assert(SyncStopReason.STORE_FAILED)
                 assertEquals(1, run.storeFailures)
             }
             storage.failRead = { null }
@@ -134,14 +134,14 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     @Test
     fun `a store that throws is STORE_FAILED, and a failing updater write is counted, not thrown`() {
         storage.failRead = { if (it.endsWith("updater.json")) IllegalStateException("read") else null }
-        sync(Server()).assert(SyncFailure.STORE_FAILED).also {
+        sync(Server()).assert(SyncStopReason.STORE_FAILED).also {
             assertEquals(1, it.storeFailures)
         }
         storage.failRead = { null }
         storage.failWrite = { if (it.endsWith("updater.json")) IllegalStateException("write") else null }
         val server = Server()
         server.signature = Server(records = listOf(full.json())).sign()
-        sync(server, now = ts + 8 * hour).assert(SyncFailure.SIGNATURE_INVALID).also {
+        sync(server, now = ts + 8 * hour).assert(SyncStopReason.SIGNATURE_INVALID).also {
             assertEquals(1, it.storeFailures)
         }
     }
@@ -150,13 +150,13 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     fun `store reads and writes that throw are STORE_FAILED, whatever step they serve`() {
         // The reuse probe's blob read.
         storage.failRead = { if ("/blobs/" in it) IllegalStateException("blob read") else null }
-        sync(Server()).assert(SyncFailure.STORE_FAILED).also {
+        sync(Server()).assert(SyncStopReason.STORE_FAILED).also {
             assertEquals(1, it.storeFailures)
         }
         // A full's blob write.
         storage.failRead = { null }
         storage.failWrite = { if ("/blobs/" in it) IllegalStateException("blob write") else null }
-        sync(Server(), now = ts + 8 * hour).assert(SyncFailure.STORE_FAILED).also {
+        sync(Server(), now = ts + 8 * hour).assert(SyncStopReason.STORE_FAILED).also {
             assertEquals(1, it.storeFailures)
         }
         // The pointer read of the UNCHANGED check.
@@ -165,7 +165,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
         val now = ts + 15 * hour
         sync(server, now = now).assert(SyncOutcome.INSTALLED)
         storage.failRead = { if (it.endsWith("/current")) IllegalStateException("pointer read") else null }
-        sync(server, now = now + hour).assert(SyncFailure.STORE_FAILED).also {
+        sync(server, now = now + hour).assert(SyncStopReason.STORE_FAILED).also {
             assertEquals(1, it.storeFailures)
         }
     }
@@ -174,7 +174,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     fun `an OutOfMemoryError counts a store failure from the first body fetch on, not before`() {
         // Before any body: reading updater.json.
         storage.failRead = { if (it.endsWith("updater.json")) OutOfMemoryError("updater read") else null }
-        sync(Server()).assert(SyncFailure.INTERNAL_ERROR).also {
+        sync(Server()).assert(SyncStopReason.INTERNAL_ERROR).also {
             assertEquals(0, it.storeFailures)
             assertIs<OutOfMemoryError>(it.result.cause)
         }
@@ -182,7 +182,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
         // The body phase (§6.5's install): the delta's fetch, then the full's read-back for buildIndex.
         val fetchOom = Server()
         fetchOom.overrides[attachments + delta.location] = { oom("delta fetch") }
-        sync(fetchOom, now = ts + 8 * hour).assert(SyncFailure.ATTACHMENT_FETCH).also {
+        sync(fetchOom, now = ts + 8 * hour).assert(SyncStopReason.ATTACHMENT_FETCH).also {
             assertEquals(1, it.storeFailures)
         }
         val readBackOom = Server()
@@ -190,7 +190,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
             storage.failRead = { if ("/blobs/" in it) OutOfMemoryError("blob read-back") else null }
             response(200, delta.body)
         }
-        sync(readBackOom, now = ts + 15 * hour).assert(SyncFailure.INTERNAL_ERROR).also {
+        sync(readBackOom, now = ts + 15 * hour).assert(SyncStopReason.INTERNAL_ERROR).also {
             assertEquals(1, it.storeFailures)
             assertIs<OutOfMemoryError>(it.result.cause)
         }
@@ -204,7 +204,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
         val server = Server()
         server.records = listOf(full, delta, bad).map { it.json() }
         server.bodies = listOf(full, delta, bad).associate { it.location to it.body }
-        sync(server).assert(SyncFailure.FILTER_UNREADABLE)
+        sync(server).assert(SyncStopReason.FILTER_UNREADABLE)
         assertEquals(StoreRead.Absent, store.pointer())
         assertTrue(store.generationNames().isEmpty(), "no generation file written")
     }
@@ -227,7 +227,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
             server.overrides["$base/"] = root
             // Each sync after the last one's failure backoff (at most the 6 h poll interval).
             val now = ts + hour + i * 7 * hour
-            sync(server, now = now).assert(SyncFailure.ATTACHMENT_BASE)
+            sync(server, now = now).assert(SyncStopReason.ATTACHMENT_BASE)
             // No fallback: no attachment is fetched from any base, and the failure counts.
             assertEquals(emptyList(), server.attachmentRequests())
             assertNothingAdvanced(now, failures = i + 1)
@@ -307,7 +307,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     fun `data-path (e) UNCHANGED against a served generation the pointer does not name re-flips, no fetch`() {
         val server = Server()
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
-        sync(server).assert(SyncFailure.STORE_FAILED)
+        sync(server).assert(SyncStopReason.STORE_FAILED)
         assertEquals("$ts/${delta.id}", live().generationId)
         assertNull(liveName())
         assertNull(sourceRecord().lastVerifiedLastModified)
@@ -338,7 +338,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
         val old = assertNotNull(liveName())
         server.ts = ts + day
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
-        sync(server, now = ts + day + hour).assert(SyncFailure.STORE_FAILED)
+        sync(server, now = ts + day + hour).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         val served = assertNotNull(live().generationFile)
         assertNotEquals(old, served)
@@ -355,7 +355,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
         val old = assertNotNull(liveName())
         server.ts = ts + day
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
-        sync(server, now = ts + day + hour).assert(SyncFailure.STORE_FAILED)
+        sync(server, now = ts + day + hour).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         val a = assertNotNull(live().generationFile)
         store.point(Pointer(old, a))
@@ -367,7 +367,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
             armed && key == store.generationKey(a)
         }
         try {
-            val run = sync(server, now = ts + day + 2 * hour).assert(SyncFailure.STORE_FAILED)
+            val run = sync(server, now = ts + day + 2 * hour).assert(SyncStopReason.STORE_FAILED)
             assertEquals(1, run.storeFailures, "the refused target, once")
             assertEquals(StoreRead.Found(Pointer(old, a)), store.pointer(), "current unchanged")
         } finally {
@@ -379,7 +379,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     fun `data-path (e) a served file that does not re-hash is not re-flipped to, so the collection reinstalls it`() {
         val server = Server()
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
-        sync(server).assert(SyncFailure.STORE_FAILED)
+        sync(server).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         val served = assertNotNull(live().generationFile)
         val key = store.generationKey(served)
@@ -406,7 +406,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
         val old = assertNotNull(liveName())
         server.ts = ts + day
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
-        sync(server, now = ts + day + hour).assert(SyncFailure.STORE_FAILED)
+        sync(server, now = ts + day + hour).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         val served = assertNotNull(live().generationFile)
         val key = store.generationKey(served)
@@ -423,7 +423,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     fun `data-path (e) a served generation with a rotted blob is not re-flipped to, so its blob is fetched again`() {
         val server = Server()
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
-        sync(server).assert(SyncFailure.STORE_FAILED)
+        sync(server).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         val served = assertNotNull(live().generationFile)
         val key = store.blobKey(delta.body.toByteString().sha256())
@@ -510,7 +510,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     /** A sync of [server] whose flip fails after activation: the engine serves a file `current` does not name. */
     private fun failedFlip(server: Server): String {
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
-        sync(server).assert(SyncFailure.STORE_FAILED)
+        sync(server).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         return assertNotNull(live().generationFile)
     }
@@ -557,7 +557,7 @@ internal class CrliteSyncFailureTest : CrliteSyncFixture() {
     fun `a retried flip over the same ts re-signed re-flips to the served file, then is UNCHANGED, with no loop`() {
         val server = Server()
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
-        sync(server).assert(SyncFailure.STORE_FAILED)
+        sync(server).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         val first = assertNotNull(live().generationFile)
         // Remote Settings re-signs the same collection at the same <ts>: a fresh ECDSA signature.

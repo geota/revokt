@@ -297,12 +297,12 @@ class AndroidWiringStrictModeTest {
             val revokt = deviceBuilder().open().apply { start() }
             val bad = ScriptedDelegate(noDomain(), anchors)
             assertThrows(name, IllegalStateException::class.java) { revokt.trustManager(bad) }
-            assertEquals(name, 0, revokt.status().trustManagerCount)
+            assertEquals(name, 0, revokt.counters().trustManagerCount)
             assertThrows(name, IllegalStateException::class.java) { revokt.sslContext(bad) }
-            assertEquals(name, 0, revokt.status().trustManagerCount)
+            assertEquals(name, 0, revokt.counters().trustManagerCount)
             val good = revokt.trustManager(ScriptedDelegate(noDomain()))
             assertNotNull(name, good.status()?.anchorSnapshotId)
-            assertEquals(name, 1, revokt.status().trustManagerCount)
+            assertEquals(name, 1, revokt.counters().trustManagerCount)
         }
     }
 

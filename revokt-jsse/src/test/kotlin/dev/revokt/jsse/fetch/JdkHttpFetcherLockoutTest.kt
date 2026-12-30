@@ -11,8 +11,8 @@ import dev.revokt.FetchRequest
 import dev.revokt.HttpFetcher
 import dev.revokt.RevoktInternalApi
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.jsse.JdkHttpFetcher
 import dev.revokt.jsse.Revokt
 import dev.revokt.jsse.TestSeed
@@ -171,7 +171,7 @@ class JdkHttpFetcherLockoutTest {
                     while (revokt.state.value.lastSync == null && System.nanoTime() < deadline) Thread.sleep(10)
                     val synced = checkNotNull(revokt.state.value.lastSync) { "no first sync" }
                     assertEquals(SyncOutcome.FAILED, synced.outcome, "$synced")
-                    assertEquals(SyncFailure.CHANGESET_FETCH, synced.failure, "$synced")
+                    assertEquals(SyncStopReason.CHANGESET_FETCH, synced.stopReason, "$synced")
                     assertIs<IOException>(synced.cause, "$synced")
                     assertEquals(FETCH_REFUSAL, synced.cause.message)
                 }

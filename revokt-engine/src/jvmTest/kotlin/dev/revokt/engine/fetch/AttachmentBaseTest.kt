@@ -5,7 +5,7 @@ package dev.revokt.engine.fetch
 
 import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -32,7 +32,7 @@ class AttachmentBaseTest {
         body: String,
         source: MozillaRemoteSettings = MozillaRemoteSettings.DEFAULT,
     ) {
-        val failed = read(body, source).first.assertFailed(SyncFailure.ATTACHMENT_BASE)
+        val failed = read(body, source).first.assertFailed(SyncStopReason.ATTACHMENT_BASE)
         assertEquals(200, failed.httpStatus, body)
     }
 
@@ -97,7 +97,7 @@ class AttachmentBaseTest {
         // A failed fetch of the root is ATTACHMENT_BASE too, with the response's status and backoff.
         client(ScriptedFetcher { response(503, headers = arrayOf("Retry-After" to "7")) })
             .attachmentBase()
-            .assertFailed(SyncFailure.ATTACHMENT_BASE, "status ")
+            .assertFailed(SyncStopReason.ATTACHMENT_BASE, "status ")
             .also { assertEquals(503 to 7_000L, it.httpStatus to it.backoffMillis) }
     }
 

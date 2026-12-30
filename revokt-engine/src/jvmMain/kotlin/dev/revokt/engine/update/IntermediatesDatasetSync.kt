@@ -12,8 +12,8 @@ import dev.revokt.Freshness
 import dev.revokt.LogLevel
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncFailure
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.canonicalSubject
 import dev.revokt.engine.fetch.ChangesetVerification
 import dev.revokt.engine.fetch.ClientResult
@@ -128,8 +128,15 @@ internal class IntermediatesDatasetSync(
         }
 
         private fun rejected(check: PreloadSchema.Check.Rejected): SyncResult {
-            val failure = if (check.index == null) SyncFailure.TOO_MANY_RECORDS else SyncFailure.SCHEMA_REJECTED
-            return end(Ended(failure, "$dataset: ${check.detail}"))
+            val stopReason =
+                if (check.index ==
+                    null
+                ) {
+                    SyncStopReason.TOO_MANY_RECORDS
+                } else {
+                    SyncStopReason.SCHEMA_REJECTED
+                }
+            return end(Ended(stopReason, "$dataset: ${check.detail}"))
         }
 
         /**
@@ -140,7 +147,9 @@ internal class IntermediatesDatasetSync(
         private fun cap(records: List<PreloadRecord>): SyncResult? {
             val max = client.limits.maxX5uBytes
             records.firstOrNull { it.size > max }?.let { over ->
-                return end(Ended(SyncFailure.ATTACHMENT_OVER_CAP, "${over.id}: ${over.size} bytes declared, cap $max"))
+                return end(
+                    Ended(SyncStopReason.ATTACHMENT_OVER_CAP, "${over.id}: ${over.size} bytes declared, cap $max"),
+                )
             }
             for (r in records) {
                 gates.nearCap(r.size, RevoktLimits.MAX_X5U_BYTES, r.id) { "${r.id}: ${r.size} bytes" }

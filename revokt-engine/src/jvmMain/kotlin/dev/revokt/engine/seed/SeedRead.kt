@@ -49,7 +49,7 @@ internal class PassedHeader internal constructor(
 
 /**
  * One read of a seed archive, shared by both parts' loads of one logical seed load (onecrl.md §2 "The seed",
- * seed-archive.md): the start task's store step, `sync()`'s re-check, `resetState()`'s re-run, the job's self-load. Every
+ * seed-archive.md): the start task's store step, `sync()`'s re-check, `resetStoredData()`'s re-run, the job's self-load. Every
  * part reads this one archive, whose identity (its size and central directory) every later read of it re-checks, and
  * every archive-wide check is done here, before either part loads: a fault of the archive is [Ended], `SEED_UNREADABLE`
  * for both. Only a part's own signature, payload, validity or schema fault is that part's alone ([Part.Faulted]).
@@ -211,7 +211,7 @@ internal sealed interface SeedRead {
             } catch (t: Throwable) {
                 // A fatal one too is the store's: the install throws it as its store step, counted as main counts a
                 // blob write's (§6.5); the pass goes on to its end, writing nothing more. A fatal one is noted at once
-                // ([fatal]): nothing after it writes or publishes (resetState()).
+                // ([fatal]): nothing after it writes or publishes (resetStoredData()).
                 restoreInterrupt(t)
                 stagingFault = t
                 if (isFatal(t)) noteFatal(t)
@@ -463,7 +463,7 @@ internal class SeedReader(
 private fun fail(message: String): Nothing = throw SeedFormatException(message)
 
 /**
- * The fatal error this logical load has seen so far, the one slot `resetState()` checks before every commit point: a
+ * The fatal error this logical load has seen so far, the one slot `resetStoredData()` checks before every commit point: a
  * read's [SeedRead.Read.fatal], or an ended read's fatal cause; null when none, or with no read.
  */
 internal fun SeedRead?.fatalSeen(): Throwable? =

@@ -9,8 +9,8 @@ import dev.revokt.Dataset
 import dev.revokt.Freshness
 import dev.revokt.LogLevel
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.ok
 import dev.revokt.engine.generation.DatasetGeneration
@@ -229,12 +229,15 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
      * string id reaches the schema (`SCHEMA_REJECTED`, the test after these).
      */
     private fun failsAlone(
-        failure: SyncFailure,
+        stopReason: SyncStopReason,
         body: String,
     ) {
         oneCrl.answer = { ok(body) }
         val run = syncBoth(server())
-        assertEquals(listOf(SyncOutcome.FAILED, failure, Dataset.ONECRL, setOf(Dataset.CRLITE)), run.result.summary())
+        assertEquals(
+            listOf(SyncOutcome.FAILED, stopReason, Dataset.ONECRL, setOf(Dataset.CRLITE)),
+            run.result.summary(),
+        )
         assertNull(generation(Dataset.ONECRL).generationId)
         assertEquals(ts, record(store).watermarkMillis, "the CRLite install stands")
         for (s in listOf(store, oneCrlLayout)) assertEquals(1, entry(s).consecutiveFailures, s.root)
@@ -244,13 +247,16 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
 
     @Test
     fun `fixture (oc2) a change that is not an object fails ONECRL alone, the CRLite install kept`() {
-        failsAlone(SyncFailure.CHANGESET_MALFORMED, """{"changes":[1],"timestamp":$ts,"metadata":{"signatures":[]}}""")
+        failsAlone(
+            SyncStopReason.CHANGESET_MALFORMED,
+            """{"changes":[1],"timestamp":$ts,"metadata":{"signatures":[]}}""",
+        )
     }
 
     @Test
     fun `fixture (oc2) a record with no string id fails ONECRL alone, the CRLite install kept`() {
         failsAlone(
-            SyncFailure.SIGNATURE_INVALID,
+            SyncStopReason.SIGNATURE_INVALID,
             """{"changes":[{"id":1,"last_modified":$ts}],"timestamp":$ts,"metadata":{"signatures":""" +
                 """[{"x5u":"$x5u","signature":"${"A".repeat(128)}","mode":"p384ecdsa"}]}}""",
         )
@@ -292,7 +298,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         server.overrides[monitor] = { ok(listed("cert-revocations" to ts + hour, "onecrl" to oneCrl.ts)) }
         val run = syncBoth(server, now = ts + 2 * hour)
         assertEquals(
-            listOf(SyncOutcome.SKIPPED, SyncFailure.ROLLBACK_REFUSED, Dataset.ONECRL, setOf(Dataset.CRLITE)),
+            listOf(SyncOutcome.SKIPPED, SyncStopReason.ROLLBACK_REFUSED, Dataset.ONECRL, setOf(Dataset.CRLITE)),
             run.result.summary(),
         )
         assertEquals("$ts", generation(Dataset.ONECRL).generationId)
@@ -450,7 +456,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
             """{"deleted":true,"last_modified":${ts + hour}}"""
         val run = sync.syncOnce(ts + 2 * hour)
         assertEquals(
-            listOf(SyncOutcome.FAILED, SyncFailure.SCHEMA_REJECTED, Dataset.ONECRL, emptySet<Dataset>()),
+            listOf(SyncOutcome.FAILED, SyncStopReason.SCHEMA_REJECTED, Dataset.ONECRL, emptySet<Dataset>()),
             run.result.summary(),
         )
         assertEquals(before, oneCrlState())
@@ -467,8 +473,8 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         val records = oneCrl.records + listed("o2", byteArrayOf(0x02), at = ts + hour)
         val failures =
             listOf(
-                SyncFailure.SIGNATURE_INVALID to x5u,
-                SyncFailure.X5U_FETCH to "https://content-signature-2.cdn.mozilla.net/chains/absent.chain",
+                SyncStopReason.SIGNATURE_INVALID to x5u,
+                SyncStopReason.X5U_FETCH to "https://content-signature-2.cdn.mozilla.net/chains/absent.chain",
             )
         for ((n, failure) in failures.withIndex()) {
             val (code, chain) = failure
@@ -501,7 +507,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         storage.failWrite = { if (it == "onecrl/all/current") java.io.IOException("flip") else null }
         val failed = sync.syncOnce(ts + 2 * hour)
         assertEquals(
-            listOf(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, Dataset.ONECRL),
+            listOf(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED, Dataset.ONECRL),
             failed.result.summary().take(3),
         )
         // Published, so served, but the pointer and updater.json still name the first generation.
@@ -540,7 +546,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         storage.failWrite = { if (it == "onecrl/all/updater.json") java.io.IOException("updater") else null }
         val failed = sync.syncOnce(ts + 2 * hour)
         assertEquals(
-            listOf(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, Dataset.ONECRL),
+            listOf(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED, Dataset.ONECRL),
             failed.result.summary().take(3),
         )
         val served = assertNotNull(generation(Dataset.ONECRL).generationFile)
@@ -583,7 +589,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         oneCrl.records = listOf(listed("o1", byteArrayOf(0x01)), listed("o2", byteArrayOf(0x02), at = ts + hour))
         val run = syncBoth(server(), now = ts + 4 * hour)
         assertEquals(
-            listOf(SyncOutcome.SKIPPED, SyncFailure.ROLLBACK_REFUSED, Dataset.ONECRL),
+            listOf(SyncOutcome.SKIPPED, SyncStopReason.ROLLBACK_REFUSED, Dataset.ONECRL),
             run.result.summary().take(3),
         )
         assertEquals("$ts", generation(Dataset.ONECRL).generationId, "previous, served")

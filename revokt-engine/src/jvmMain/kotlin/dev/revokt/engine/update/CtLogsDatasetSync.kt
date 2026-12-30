@@ -6,8 +6,8 @@ package dev.revokt.engine.update
 import dev.revokt.Dataset
 import dev.revokt.Freshness
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncFailure
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.ct.CtLogList
 import dev.revokt.engine.ct.CtLogRecords
 import dev.revokt.engine.fetch.ChangesetVerification
@@ -76,7 +76,7 @@ internal class CtLogsDatasetSync(
     ) : Attempt(now, loaded, shared) {
         override fun checked(verified: ChangesetVerification.Verified): SyncResult {
             val read = CtLogRecords.read(verified.records)
-            if (read is CtLogRecords.Read.Rejected) return end(Ended(SyncFailure.SCHEMA_REJECTED, read.detail))
+            if (read is CtLogRecords.Read.Rejected) return end(Ended(SyncStopReason.SCHEMA_REJECTED, read.detail))
             val install =
                 when (val decision = decide(verified.timestamp)) {
                     is Decision.End -> return decision.result

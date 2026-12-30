@@ -26,11 +26,11 @@ import dev.revokt.PresentedChain;
 import dev.revokt.RevoktEvent;
 import dev.revokt.RevoktLifecycle;
 import dev.revokt.RevoktState;
-import dev.revokt.RevoktStatus;
+import dev.revokt.RevoktCounters;
 import dev.revokt.RevoktWarning;
 import dev.revokt.Rule;
 import dev.revokt.Severity;
-import dev.revokt.SyncFailure;
+import dev.revokt.SyncStopReason;
 import dev.revokt.SyncOutcome;
 import dev.revokt.SyncResult;
 import dev.revokt.TrustManagerStatus;
@@ -126,12 +126,12 @@ class TestOutputsJavaTest {
         assertEquals(Dataset.CRLITE, TestOutputs.revoktWarning(WarningCode.SEED_UNREADABLE, "m", Dataset.CRLITE)
                 .getDataset());
 
-        SyncFailure failure = SyncFailure.values()[0];
+        SyncStopReason failure = SyncStopReason.values()[0];
         SyncResult sync = TestOutputs.syncResult(failure.getOutcome(), 7L)
                 .installed(Map.of(Dataset.CRLITE, "fake/1"))
                 .sourceId("source")
                 .dataset(Dataset.CRLITE)
-                .failure(failure)
+                .stopReason(failure)
                 .httpStatus(500)
                 .cause(new IllegalStateException("cause"))
                 .warnings(List.of(warning))
@@ -144,7 +144,7 @@ class TestOutputsJavaTest {
                 .build();
         assertTrue(event.getRejectedUnderEnforce());
 
-        RevoktStatus status = TestOutputs.revoktStatus()
+        RevoktCounters counters = TestOutputs.revoktCounters()
                 .evaluations(1L)
                 .rejects(Map.of(Rule.REVOKED, 1L))
                 .wouldRejects(Map.of(Rule.REVOKED, 1L))
@@ -165,12 +165,12 @@ class TestOutputsJavaTest {
                 .droppedRejectedEvents(1L)
                 .listenerFailures(1L)
                 .unevaluated(Map.of(UnevaluatedReason.values()[0], 1L))
-                .readinessWaits(1L)
-                .readinessTimeouts(1L)
-                .readinessWaitNanosTotal(1L)
-                .pendingEvaluations(Map.of(Dataset.CRLITE, 1L))
+                .dataWaits(1L)
+                .dataWaitTimeouts(1L)
+                .dataWaitNanosTotal(1L)
+                .evaluationsWhilePending(Map.of(Dataset.CRLITE, 1L))
                 .build();
-        assertEquals(1L, status.getRejects().get(Rule.REVOKED));
+        assertEquals(1L, counters.getRejects().get(Rule.REVOKED));
         TrustManagerStatus tm = TestOutputs.trustManagerStatus()
                 .anchorCount(1)
                 .anchorSnapshotId(2L)

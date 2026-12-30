@@ -19,6 +19,7 @@ import dev.revokt.PlatformTrust
 import dev.revokt.PolicyDiagnostic
 import dev.revokt.PreparedGeneration
 import dev.revokt.RevocationEngine
+import dev.revokt.RevoktCounters
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLimits
@@ -26,7 +27,6 @@ import dev.revokt.RevoktListener
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
-import dev.revokt.RevoktStatus
 import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
@@ -36,8 +36,8 @@ import dev.revokt.SyncResult
 import dev.revokt.Verdict
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.Handshakes
+import dev.revokt.engine.runtime.LiveCounters
 import dev.revokt.engine.runtime.PolicyPair
-import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.runtime.awaitsData
 import dev.revokt.engine.runtime.preloadPublication
@@ -83,7 +83,7 @@ import kotlin.time.TimeSource
  * [validate] returns the V diagnostics for an enforcement. The lifecycle is `CREATED → STARTED → CLOSED` (spec §5.1):
  * [start] (or [startAsync], on a thread of its own) loads the data and [close] releases it, both idempotent;
  * [trustManager] checks each handshake's chain once the platform accepted it, [evaluator] evaluates in `STARTED`, [sync],
- * [syncAsync] and [syncBlocking] sync on demand, [state] publishes what changed, and [status] counts the verdicts.
+ * [syncAsync] and [syncBlocking] sync on demand, [state] publishes what changed, and [counters] counts the verdicts.
  */
 @Suppress("TooManyFunctions") // One member per spec §4 `Revokt` member and §5.1 loader step.
 public class Revokt private constructor(
@@ -163,8 +163,8 @@ public class Revokt private constructor(
     /** The sync schedule and its request plumbing (spec §4 `sync`, §5.1 "The sync schedule"). */
     internal val schedule = SyncSchedule(this)
 
-    /** The reset path (spec §4 `resetState`). */
-    private val resets = StateReset(this)
+    /** The reset path (spec §4 `resetStoredData`). */
+    private val resets = StoredDataReset(this)
 
     /** The `startAsync()` attempts and their start threads (spec §4 `startAsync`). */
     private val starts = AsyncStart(this)
@@ -216,9 +216,9 @@ public class Revokt private constructor(
      * [RevoktListener.onVerdict] for each verdict a trust manager computes under `ENFORCE` or `OBSERVE` after this call,
      * in sequence order, and [RevoktListener.onStateChanged] with the current [state], then each later one, conflated
      * and distinct. A listener that falls behind misses the events the ring of
-     * `EVENT_RING_CAPACITY` dropped before it read them (`status().droppedEvents`; `Rejected` and exempted ones overflow
+     * `EVENT_RING_CAPACITY` dropped before it read them (`counters().droppedEvents`; `Rejected` and exempted ones overflow
      * to a side queue first, `droppedRejectedEvents`) and sees a sequence jump. A throw from either method counts
-     * `status().listenerFailures` and delivery goes on; an [executor] that refuses a task (a shut-down one) counts it too
+     * `counters().listenerFailures` and delivery goes on; an [executor] that refuses a task (a shut-down one) counts it too
      * and removes the listener. A second call with a listener already registered (the same instance) does nothing, so
      * no event is delivered or counted twice. [evaluator] emits nothing.
      */
@@ -243,7 +243,7 @@ public class Revokt private constructor(
     private val closed = CountDownLatch(1)
 
     /** The readiness futures and flow step 0 (spec §4 `readyFuture`, §5.1 "Readiness"). */
-    internal val readiness = Readiness(config.timeSource, config.awaitDataMillis, runtime.counters)
+    internal val readiness = Readiness(config.timeSource, config.initialDataWaitMillis, runtime.counters)
 
     /**
      * A future that completes once `RevoktState.ready` first becomes true (spec §4 `readyFuture`), with no deadline of
@@ -322,7 +322,7 @@ public class Revokt private constructor(
      * default, measures nothing. On each verdict a trust manager computes under `ENFORCE` or `OBSERVE` (never `OFF`),
      * once the enforced verdict is final, decision steps 7 and 8 run again under it over the same path, CRLite results
      * and generation: its own required datasets, staleness map, outcomes and exemptions apply. Its verdict is
-     * `RevoktEvent.shadowVerdict` and its rejects `status().shadowWouldRejects`; it never throws, never waits and never
+     * `RevoktEvent.shadowVerdict` and its rejects `counters().shadowWouldRejects`; it never throws, never waits and never
      * changes the enforced verdict, and it is skipped when the enforced evaluation's boundary caught a throw.
      *
      * The setter is allowed in every lifecycle state and takes effect at the next handshake. It validates the new policy
@@ -438,23 +438,23 @@ public class Revokt private constructor(
     /** The in-flight count every trust manager of this instance shares (spec §5.1). */
     internal val handshakeGate = HandshakeGate()
 
-    /** The counters behind [status], which every trust manager of this instance applies to (spec §4, §5.1 step 3a). */
-    internal val counters: StatusCounters get() = runtime.counters
+    /** The counters behind [counters], which every trust manager of this instance applies to (spec §4, §5.1 step 3a). */
+    internal val liveCounters: LiveCounters get() = runtime.counters
 
     /**
-     * A cheap snapshot of this instance's counters (spec §4 `revokt.status()`), not atomic across counters, every map
+     * A cheap snapshot of this instance's counters (spec §4 `revokt.counters()`), not atomic across counters, every map
      * zero-filled over its key set. `unevaluated` is monotonic since `build()` and advances in every state: a handshake
      * or an [evaluate] call that passed the platform's checks in `CREATED`, after [close] or under `OFF`. Every other
      * counter is monotonic since [start] and frozen once [close] returns: verdicts applied by the trust managers, once per
      * handshake that reached flow step 3 (`rejects` under `ENFORCE` only, `wouldRejects` under `OBSERVE` only), and the store failures
      * the data path counted, and the listener ring's drops and the listeners' throws ([addListener]). [evaluator] counts
      * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
-     * `readinessWaits`, `readinessTimeouts` and `readinessWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
-     * internal sibling, spec §5.1 "Readiness"), and `pendingEvaluations` the verdicts computed while a dataset was pending.
+     * `dataWaits`, `dataWaitTimeouts` and `dataWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
+     * internal sibling, spec §5.1 "Readiness"), and `evaluationsWhilePending` the verdicts computed while a dataset was pending.
      * `trustManagerCount` is the live trust managers ([trustManager]),
      * read without the factory lock.
      */
-    public fun status(): RevoktStatus = counters.status(trustManagerCount = registry.liveCount())
+    public fun counters(): RevoktCounters = liveCounters.snapshot(trustManagerCount = registry.liveCount())
 
     /** The lifecycle as it is, for a read outside a handshake (`RevoktTrustManager.status()`). */
     internal val lifecycleState: RevoktLifecycle get() = lifecycle
@@ -490,7 +490,7 @@ public class Revokt private constructor(
      * `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`, or take [sslContext].
      *
      * Reading it does not start revokt. Before [start] and after [close], revokt does not evaluate a handshake that passes
-     * the platform's checks, and nothing fails to show it: `status().unevaluated` counts it.
+     * the platform's checks, and nothing fails to show it: `counters().unevaluated` counts it.
      */
     public val trustManager: RevoktTrustManager
         get() = factory.defaultTrustManager ?: lock.withLock { factory.trustManagerLocked(config.defaultDelegate) }
@@ -510,7 +510,7 @@ public class Revokt private constructor(
      *   the store is touched, and throws [IllegalStateException] when it cannot. Until then it runs step 1 only.
      * - **After [close]**, existing instances included, it runs step 1 only: the platform verdict alone.
      *
-     * So making one does not start revokt, and nothing fails to show it: `status().unevaluated` counts the handshakes
+     * So making one does not start revokt, and nothing fails to show it: `counters().unevaluated` counts the handshakes
      * that passed step 1 and ran nothing else.
      *
      * A new instance while `limits { maxTrustManagers }` live ones exist throws
@@ -550,7 +550,7 @@ public class Revokt private constructor(
      * changes: set it before you connect, since one set during a change can be lost.
      *
      * Making a context does not start revokt. Before [start] and after [close], revokt does not evaluate a handshake that
-     * passes the platform's checks, and nothing fails to show it: `status().unevaluated` counts it.
+     * passes the platform's checks, and nothing fails to show it: `counters().unevaluated` counts it.
      */
     @JvmOverloads
     public fun sslContext(
@@ -578,7 +578,7 @@ public class Revokt private constructor(
      * (SunJSSE's own TLS 1.3 authType: a signature-capable key-usage check, and no endpoint identification, there being
      * no peer), and a reject there propagates the delegate's [CertificateException] unchanged, with no verdict. Then
      * flow steps 2 to 3b over that trust manager's snapshot: [host] is used for host' only; the verdict is counted on
-     * [status], emitted to the listeners and measured under [shadowPolicy] as a handshake's is; it is returned, never
+     * [counters], emitted to the listeners and measured under [shadowPolicy] as a handshake's is; it is returned, never
      * thrown. It never waits for data. A null [delegate] is the default delegate, so [trustManager]; another delegate
      * uses, and if needed creates (counting toward `maxTrustManagers`), its registry instance, as [trustManager] does,
      * with that method's throws, which come before step 1. The registry holds its instances weakly, so a caller that
@@ -627,7 +627,7 @@ public class Revokt private constructor(
      *
      * A `start()` that throws leaves the instance `CREATED`, holding nothing, and may be called again; one that throws
      * after its loader started (only an `Error` can) leaves the store to the loader, and [close] releases it; a `start()`
-     * before that [close] throws [IllegalStateException]. Then `start()` publishes [state] and waits for that task up to `awaitData` (a bounded wait on the task, not a readiness future).
+     * before that [close] throws [IllegalStateException]. Then `start()` publishes [state] and waits for that task up to `initialDataWait` (a bounded wait on the task, not a readiness future).
      * It returns nothing: the start diagnostics are on [state] (spec §4), `validate()`'s `WARNING`s then the S
      * diagnostics (`SEED_PAST_REJECT_THRESHOLD` once a seed generation is live, `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP`,
      * `RULE_FLIPPED_THIS_MINOR`) on `diagnostics`, and the runtime warnings (`STORE_*`, `SEED_UNREADABLE` where it does
@@ -700,7 +700,7 @@ public class Revokt private constructor(
      * only thread of a single-thread `ioExecutor` deadlocks, as it does for [syncAsync]: the completion is queued behind
      * it. Cancelling or completing the future touches only it, never the start.
      */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>, as readyFuture() and resetStateAsync() (spec §4).
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>, as readyFuture() and resetStoredDataAsync() (spec §4).
     public fun startAsync(): CompletableFuture<Void> {
         // start()'s caller checks, here on the calling thread: on the start thread the new thread would wait for the
         // caller's own start(), and a get() on the future would never return.
@@ -869,7 +869,7 @@ public class Revokt private constructor(
      * returns once the first has done everything else. In order: the flip to `CLOSED` (under the factory lock, so a `close()` racing [start] waits for its
      * synchronous part; one that finds [start] decoding the seed with the lock released cancels that decode and waits,
      * unconditionally, for it to end, and that [start] throws `IllegalStateException("closed")`); a pending [sync],
-     * [syncAsync] or [syncBlocking] call, and a pending [resetState], [resetStateAsync] or [resetStateBlocking] call,
+     * [syncAsync] or [syncBlocking] call, and a pending [resetStoredData], [resetStoredDataAsync] or [resetStoredDataBlocking] call,
      * failed with `IllegalStateException("closed")`; the loader cancelled, and an in-flight install and the loader
      * thread's exit awaited, without a deadline, so the engine is never closed while it prepares a generation
      * and no loader thread outlives `close()`; every dataset still `pending` published as not pending; the readiness
@@ -878,7 +878,7 @@ public class Revokt private constructor(
      * `engine.close()`,
      * always, last, in `CREATED` too (`Revokt` owns the engine). A throw from `engine.close()` is rethrown once every
      * other step has run, so an engine that did not close is never hidden (`try`-with-resources and `use {}` attach it
-     * as suppressed when their body threw); a second `close()` is then a no-op. Then [status]'s counters other than
+     * as suppressed when their body threw); a second `close()` is then a no-op. Then [counters]'s counters other than
      * `unevaluated` are frozen, and [state] is published `CLOSED`, before a second `close()` waiting on this one
      * returns. Throws [IllegalStateException] on the loader thread, from [start]'s own thread, from a thread holding the
      * factory lock and from a thread with a handshake in flight (a listener on a direct executor), before doing anything.
@@ -963,7 +963,7 @@ public class Revokt private constructor(
         } finally {
             schedule.nextSyncAtMillis = null
             // Once the loader has stopped, so its last store failures are in: every counter but unevaluated stays here.
-            counters.freeze()
+            liveCounters.freeze()
             try {
                 publish()
             } finally {
@@ -1034,9 +1034,10 @@ public class Revokt private constructor(
     }
 
     /**
-     * Resets the local state (spec §4 `resetState`): in `STARTED` only, on the loader after any in-flight install. Every
-     * key the store lists but `store.version` is deleted (never `.lock`), `updater.json` included, so the rollback
-     * watermark restarts from the seed's timestamp, or from nothing without a seed (§10). While the published generation
+     * Deletes the stored data and loads the seed again, so rollback protection starts again from the seed, or from
+     * nothing without one (spec §4 `resetStoredData`, §10). In `STARTED` only, on the loader after any in-flight install.
+     * Every key the store lists but `store.version` is deleted (never `.lock`), `updater.json` with the rollback
+     * watermark included. While the published generation
      * stays served, the loader's start task runs again (the seed), then the new generation replaces the old in one
      * write, `generationEpoch++`; only when no local source yields a generation is the empty snapshot published. An
      * evaluation that read the old generation finishes on it. A handshake during the reset is never `NO_DATA` while the
@@ -1053,28 +1054,30 @@ public class Revokt private constructor(
     @JvmSynthetic
     // It suspends in kotlinx.coroutines.future.await, which detekt's type resolution does not resolve.
     @Suppress("RedundantSuspendModifier")
-    public suspend fun resetState() {
+    public suspend fun resetStoredData() {
         io.dependent(resets.requestReset()).await()
     }
 
     /**
-     * [resetState] as a future: a fresh one per call, completed on the I/O executor (`ioExecutor`), never on the loader,
-     * so its dependent stages do not run there. Cancelling or completing it touches only this future. [close] completes
+     * [resetStoredData] as a future: the stored data is deleted, and rollback protection starts again from the seed. A
+     * fresh future per call, completed on the I/O executor (`ioExecutor`), never on the loader, so its dependent stages
+     * do not run there. Cancelling or completing it touches only this future. [close] completes
      * a pending one exceptionally with `IllegalStateException("closed")`. Throws [IllegalStateException] at once in
      * `CREATED` and after [close].
      */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
-    public fun resetStateAsync(): CompletableFuture<Void> = io.dependent(resets.requestReset())
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStoredDataAsync(): CompletableFuture<Void>`.
+    public fun resetStoredDataAsync(): CompletableFuture<Void> = io.dependent(resets.requestReset())
 
     /**
-     * [resetState], blocking the calling thread until the reset ends. Throws [IllegalStateException] as [resetState]
+     * [resetStoredData], blocking the calling thread until the reset ends: the stored data is deleted, and rollback
+     * protection starts again from the seed. Throws [IllegalStateException] as [resetStoredData]
      * does, and on the loader thread, where it would wait for itself; an interrupt throws [InterruptedException] and
      * leaves the reset running.
      */
     @Throws(InterruptedException::class)
-    public fun resetStateBlocking() {
+    public fun resetStoredDataBlocking() {
         check(Thread.currentThread() !== loaderThread) {
-            "resetStateBlocking() on the revokt loader thread, which it would wait for (spec §4)"
+            "resetStoredDataBlocking() on the revokt loader thread, which it would wait for (spec §4)"
         }
         val future = resets.requestReset()
         try {
@@ -1232,12 +1235,12 @@ public class Revokt private constructor(
         val oneCrl: Boolean,
     )
 
-    /** [start]'s wait for the start task: up to `awaitData` from the flip, measured on the configured time source. */
+    /** [start]'s wait for the start task: up to `initialDataWait` from the flip, measured on the configured time source. */
     private fun join(
         done: CountDownLatch,
         flipped: TimeMark,
     ) {
-        val remaining = config.awaitDataMillis - flipped.elapsedNow().inWholeMilliseconds
+        val remaining = config.initialDataWaitMillis - flipped.elapsedNow().inWholeMilliseconds
         if (remaining <= 0) return
         try {
             done.await(remaining, TimeUnit.MILLISECONDS)
@@ -1461,7 +1464,7 @@ public class Revokt private constructor(
         @get:JvmSynthetic @set:JvmSynthetic
         public var shadowPolicy: RevoktPolicy? = null
 
-        internal var awaitDataMillis: Long = AWAIT_DATA_MILLIS
+        internal var initialDataWaitMillis: Long = INITIAL_DATA_WAIT_MILLIS
             private set
 
         /**
@@ -1560,25 +1563,25 @@ public class Revokt private constructor(
          * sub-millisecond one included, and for one beyond `Long` milliseconds; the Kotlin `kotlin.time.Duration` form
          * takes the same rule, so `Duration.INFINITE` throws too.
          */
-        public fun awaitData(d: java.time.Duration): Builder {
-            require(!d.isNegative) { "awaitData is non-negative, got $d" }
-            return awaitDataMillis(
+        public fun initialDataWait(d: java.time.Duration): Builder {
+            require(!d.isNegative) { "initialDataWait is non-negative, got $d" }
+            return initialDataWaitMillis(
                 try {
                     d.toMillis()
                 } catch (
                     // The message says why; the ArithmeticException adds nothing.
                     @Suppress("SwallowedException") e: ArithmeticException,
                 ) {
-                    throw IllegalArgumentException("awaitData does not fit in Long milliseconds: $d")
+                    throw IllegalArgumentException("initialDataWait does not fit in Long milliseconds: $d")
                 },
             )
         }
 
-        /** [awaitData] in milliseconds; a negative value throws [IllegalArgumentException]. */
-        public fun awaitDataMillis(millis: Long): Builder =
+        /** [initialDataWait] in milliseconds; a negative value throws [IllegalArgumentException]. */
+        public fun initialDataWaitMillis(millis: Long): Builder =
             apply {
-                require(millis >= 0) { "awaitData is non-negative, got $millis ms" }
-                awaitDataMillis = millis
+                require(millis >= 0) { "initialDataWait is non-negative, got $millis ms" }
+                initialDataWaitMillis = millis
             }
 
         /** Where fetches run, from an `Executor` (Kotlin: the `ioDispatcher` property); it must not run tasks inline. */
@@ -1748,8 +1751,8 @@ public class Revokt private constructor(
     }
 }
 
-/** Spec §5.1 limits table: `AWAIT_DATA_<CHANNEL>` is a fixed 2 s on the JVM (measured on Android, 0.3). */
-internal const val AWAIT_DATA_MILLIS: Long = 2_000L
+/** Spec §5.1 limits table: `INITIAL_DATA_WAIT_<CHANNEL>` is a fixed 2 s on the JVM (measured on Android, 0.3). */
+internal const val INITIAL_DATA_WAIT_MILLIS: Long = 2_000L
 
 /**
  * Runs [wait] until it returns without being interrupted, then restores the interrupt it absorbed: [Revokt.close] keeps

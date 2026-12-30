@@ -535,7 +535,7 @@ and the model must pass at its default seed budget before review.
   - §3: the `RevoktStorage` and `JvmStorage` notes. A lock collision and an unreadable store run in memory for the
     process (Q3); `JvmStorage` fsyncs every store directory at open and the parent of each directory it creates
     (section 8); temp files are swept at open;
-  - §4: `RevoktState.readOnly` and `storageFallback`, `STORE_LOCKED`, and `resetState`'s read-only clause;
+  - §4: `RevoktState.readOnly` and `storageFallback`, `STORE_LOCKED`, and `resetStoredData`'s read-only clause;
   - §5.1's references to the modes;
   - the `test-plan.md` rows for the store and seed tests;
   - `docs/spec/changes/<n>.md` for the implementation issue.

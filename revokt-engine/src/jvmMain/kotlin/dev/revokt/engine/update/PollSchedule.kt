@@ -4,8 +4,8 @@
 package dev.revokt.engine.update
 
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import kotlin.random.Random
 
 /**
@@ -45,7 +45,7 @@ internal object PollSchedule {
                 backoffUntil ?: retryAtMillis(nowMillis)
             }
 
-            result.failure == SyncFailure.BACKOFF -> {
+            result.stopReason == SyncStopReason.BACKOFF -> {
                 backoffUntil ?: nowMillis
             }
 

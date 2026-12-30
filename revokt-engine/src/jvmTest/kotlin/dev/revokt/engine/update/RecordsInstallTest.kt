@@ -7,7 +7,7 @@ package dev.revokt.engine.update
 
 import dev.revokt.Dataset
 import dev.revokt.Freshness
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.json
 import dev.revokt.engine.generation.DatasetGeneration
@@ -136,7 +136,7 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
         val published = snapshot.snapshot
         storage.failRead = { if (it == layout.generationKey(first.name)) IOException("read") else null }
         val failed = assertIs<InstallResult.Failed>(install(file(ts + hour)))
-        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.served)
+        assertEquals(SyncStopReason.STORE_FAILED to false, failed.stopReason to failed.served)
         assertIs<IOException>(failed.cause)
         storage.failRead = { null }
         assertEquals(pointer, (layout.pointer() as StoreRead.Found).value)
@@ -149,7 +149,7 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
         val other = StoreLayout(storage, Dataset.INTERMEDIATES, null)
         val failed = assertIs<InstallResult.Failed>(install(store = other) { error("unexpected serve") })
         assertTrue(storage.names().isEmpty())
-        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.served)
+        assertEquals(SyncStopReason.STORE_FAILED to false, failed.stopReason to failed.served)
         assertEquals(1, failed.storeFailures)
         assertSame(before, snapshot.snapshot)
     }
@@ -157,7 +157,7 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
     @Test
     fun `a file over the cap is STORE_FAILED with nothing written or published`() {
         val failed = assertIs<InstallResult.Failed>(install(file(pad = 2 shl 20)))
-        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.served)
+        assertEquals(SyncStopReason.STORE_FAILED to false, failed.stopReason to failed.served)
         assertEquals(1, failed.storeFailures)
         assertTrue(storage.names().isEmpty())
         assertSame(before, snapshot.snapshot)
@@ -167,13 +167,13 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
     fun `a write that throws or does not load back is STORE_FAILED, nothing published`() {
         storage.failWrite = { IOException("disk full") }
         val thrown = assertIs<InstallResult.Failed>(install())
-        assertEquals(SyncFailure.STORE_FAILED to false, thrown.failure to thrown.served)
+        assertEquals(SyncStopReason.STORE_FAILED to false, thrown.stopReason to thrown.served)
         assertIs<IOException>(thrown.cause)
         storage.failWrite = { null }
         // A store that drops the write: the load-back finds no file.
         storage.hidden = { it.startsWith("onecrl/all/generations/") }
         val lost = assertIs<InstallResult.Failed>(install())
-        assertEquals(SyncFailure.STORE_FAILED to false, lost.failure to lost.served)
+        assertEquals(SyncStopReason.STORE_FAILED to false, lost.stopReason to lost.served)
         assertSame(before, snapshot.snapshot)
         assertEquals(StoreRead.Absent, layout.pointer())
     }
@@ -181,11 +181,11 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
     @Test
     fun `a serve that refuses the file is STORE_FAILED, one that throws INTERNAL_ERROR, a fatal one INTERNAL_ERROR`() {
         val refused = assertIs<InstallResult.Failed>(install(serve = { null }))
-        assertEquals(SyncFailure.STORE_FAILED to false, refused.failure to refused.served)
+        assertEquals(SyncStopReason.STORE_FAILED to false, refused.stopReason to refused.served)
         val threw = assertIs<InstallResult.Failed>(install(serve = { error("boom") }))
-        assertEquals(SyncFailure.INTERNAL_ERROR to false, threw.failure to threw.served)
+        assertEquals(SyncStopReason.INTERNAL_ERROR to false, threw.stopReason to threw.served)
         val fatal = assertIs<InstallResult.Failed>(install(serve = { throw OutOfMemoryError("test") }))
-        assertEquals(SyncFailure.INTERNAL_ERROR to false, fatal.failure to fatal.served)
+        assertEquals(SyncStopReason.INTERNAL_ERROR to false, fatal.stopReason to fatal.served)
         assertSame(before, snapshot.snapshot)
         assertEquals(StoreRead.Absent, layout.pointer())
     }
@@ -202,7 +202,7 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
 
     private fun assertServeMismatch(mismatch: (DatasetGeneration) -> DatasetGeneration) {
         val failed = assertIs<InstallResult.Failed>(install { mismatch(assertNotNull(sync.serve(it, updater))) })
-        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.served)
+        assertEquals(SyncStopReason.STORE_FAILED to false, failed.stopReason to failed.served)
         assertEquals(1, failed.storeFailures)
         assertSame(before, snapshot.snapshot)
         // Load-back needed the generation file. Neither current nor updater.json was written.
@@ -214,7 +214,7 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
     fun `a flip or updater json write that fails after the publish is STORE_FAILED with the generation activated`() {
         storage.failWrite = { if (it == "onecrl/all/current") IOException("flip") else null }
         val flip = assertIs<InstallResult.Failed>(install())
-        assertEquals(SyncFailure.STORE_FAILED to true, flip.failure to flip.served)
+        assertEquals(SyncStopReason.STORE_FAILED to true, flip.stopReason to flip.served)
         assertEquals(
             "$ts",
             snapshot.snapshot.datasets
@@ -224,7 +224,7 @@ internal class RecordsInstallTest : MultiDatasetFixture() {
         assertEquals(StoreRead.Absent, layout.pointer())
         storage.failWrite = { if (it == "onecrl/all/updater.json") OutOfMemoryError("test") else null }
         val fatal = assertIs<InstallResult.Failed>(install(file(ts + hour)))
-        assertEquals(SyncFailure.INTERNAL_ERROR to true, fatal.failure to fatal.served)
+        assertEquals(SyncStopReason.INTERNAL_ERROR to true, fatal.stopReason to fatal.served)
         assertNull((layout.updater(ts + hour) as? StoreRead.Found)?.value)
     }
 }

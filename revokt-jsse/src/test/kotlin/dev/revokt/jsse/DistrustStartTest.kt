@@ -64,7 +64,7 @@ class DistrustStartTest {
     private fun Revokt.id(dataset: Dataset): String? = state.value.dataStates[dataset]?.generationId
 
     @Test
-    fun `both files are generations when start returns, and a resetState keeps them`() {
+    fun `both files are generations when start returns, and a resetStoredData keeps them`() {
         val revokt = started(mapOf(DENYLIST to denylist, DISTRUST to distrust))
         val data = assertNotNull(revokt.state.value.dataStates[Dataset.DISTRUST_AFTER])
         assertEquals("2026.12.28", data.generationId)
@@ -73,7 +73,7 @@ class DistrustStartTest {
         assertEquals(emptySet(), data.firedRules, "the dates fire no data rule")
         assertEquals("2026.12.07", revokt.id(Dataset.DENYLIST))
         assertEquals(emptyList(), revokt.unreadable())
-        revokt.resetStateBlocking()
+        revokt.resetStoredDataBlocking()
         assertEquals("2026.12.28", revokt.id(Dataset.DISTRUST_AFTER))
         assertEquals("2026.12.07", revokt.id(Dataset.DENYLIST))
     }
@@ -85,7 +85,7 @@ class DistrustStartTest {
         assertEquals(listOf<Dataset?>(Dataset.DISTRUST_AFTER), badDates.unreadable())
         assertNull(badDates.id(Dataset.DISTRUST_AFTER))
         assertEquals("2026.12.07", badDates.id(Dataset.DENYLIST))
-        badDates.resetStateBlocking()
+        badDates.resetStoredDataBlocking()
         assertEquals(listOf<Dataset?>(Dataset.DISTRUST_AFTER), badDates.unreadable(), "sticky")
 
         val badList = started(mapOf(DENYLIST to denylist.replace(hash, "x"), DISTRUST to distrust))

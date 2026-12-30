@@ -16,8 +16,8 @@ import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.VerifyResult
 import dev.revokt.WarningCode
 import dev.revokt.engine.c2sp.C2spIndex
@@ -185,7 +185,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
                             it.body
                     },
             )
-        sync(server).assert(SyncFailure.INDEX_INCONSISTENT)
+        sync(server).assert(SyncStopReason.INDEX_INCONSISTENT)
         assertEquals(emptyList(), server.attachmentRequests())
         assertNothingAdvanced()
     }
@@ -202,7 +202,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
             sync(
                 server,
                 now = ts + hour + i * 7 * hour,
-            ).assert(SyncFailure.INDEX_INCONSISTENT)
+            ).assert(SyncStopReason.INDEX_INCONSISTENT)
             assertEquals(emptyList(), server.attachmentRequests())
         }
     }
@@ -240,7 +240,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
                   "location":"security-state-staging/intermediates/x.pem","mimetype":"application/x-pem-file"},
                 "id":"53279a21-f633-432a-b73b-0b7f38f730c1","last_modified":1792771022925}"""
         val server = Server(records = listOf(intermediate))
-        sync(server).assert(SyncFailure.SCHEMA_REJECTED)
+        sync(server).assert(SyncStopReason.SCHEMA_REJECTED)
         assertEquals(emptyList(), server.attachmentRequests())
         assertNothingAdvanced()
     }
@@ -259,7 +259,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
                 parent = full.id,
             )
         val server = Server(records = listOf(full.json(), big.json()))
-        sync(server).assert(SyncFailure.ATTACHMENT_OVER_CAP)
+        sync(server).assert(SyncStopReason.ATTACHMENT_OVER_CAP)
         assertEquals(emptyList(), server.attachmentRequests())
         assertNothingAdvanced()
     }
@@ -279,7 +279,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
         val server = Server(records = listOf(full.json(), atCap.json()))
         // Fetched under its signed size, and ATTACHMENT_MISMATCH because the scripted body is shorter. Not over the
         // cap, but above half of it: the CAP_NEAR_LIMIT warning (§4, #141).
-        sync(server).assert(SyncFailure.ATTACHMENT_MISMATCH, WarningCode.CAP_NEAR_LIMIT)
+        sync(server).assert(SyncStopReason.ATTACHMENT_MISMATCH, WarningCode.CAP_NEAR_LIMIT)
         assertEquals(listOf(attachments + full.location, attachments + delta.location), server.attachmentRequests())
     }
 
@@ -307,7 +307,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
         val server = Server()
         server.overrides[server.changesetUrl] =
             { response(302, ByteArray(0), "Location" to "https://elsewhere.example/") }
-        val run = sync(server).assert(SyncFailure.CHANGESET_FETCH)
+        val run = sync(server).assert(SyncStopReason.CHANGESET_FETCH)
         assertEquals(302, run.result.httpStatus)
         assertEquals(listOf(monitor, server.changesetUrl), server.fetcher.requests.map { it.url })
         assertNothingAdvanced()
@@ -317,7 +317,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
     fun `a signature that does not verify is SIGNATURE_INVALID and advances nothing`() {
         val server = Server()
         server.signature = Server(records = listOf(full.json())).sign()
-        sync(server).assert(SyncFailure.SIGNATURE_INVALID)
+        sync(server).assert(SyncStopReason.SIGNATURE_INVALID)
         assertEquals(emptyList(), server.attachmentRequests())
         assertNothingAdvanced()
     }
@@ -326,7 +326,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
     fun `an x5u link outside its window at now is CLOCK_SKEW`() {
         val server = Server()
         val late = millis("2051-01-01T00:00:00Z")
-        sync(server, now = late).assert(SyncFailure.CLOCK_SKEW)
+        sync(server, now = late).assert(SyncStopReason.CLOCK_SKEW)
         assertNothingAdvanced(late)
     }
 
@@ -346,7 +346,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
         val installedAt = ts + hour
         assertEquals(installedAt + 600_000, sourceRecord().backoffUntilMillis)
         server.fetcher.requests.clear()
-        val run = sync(server, now = installedAt + 1_000).assert(SyncFailure.BACKOFF)
+        val run = sync(server, now = installedAt + 1_000).assert(SyncStopReason.BACKOFF)
         assertNull(run.result.httpStatus)
         assertEquals(emptyList(), server.fetcher.requests)
         assertEquals(installedAt + 1_000, sourceRecord(installedAt + 1_000).lastAttemptAtMillis)
@@ -370,7 +370,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
         for (records in listOf(listOf(full.json()), listOf(full.json(), delta.json()))) {
             server.ts = ts - 1
             server.records = records
-            sync(server, now = ts + 2 * hour).assert(SyncFailure.ROLLBACK_REFUSED)
+            sync(server, now = ts + 2 * hour).assert(SyncStopReason.ROLLBACK_REFUSED)
             assertEquals("$ts/${delta.id}", live().generationId)
         }
     }
@@ -391,7 +391,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
         val server = Server()
         server.bodies =
             server.bodies + (delta.location to delta.body.copyOf().also { it[it.size - 1] = (it.last() + 1).toByte() })
-        sync(server).assert(SyncFailure.ATTACHMENT_MISMATCH)
+        sync(server).assert(SyncStopReason.ATTACHMENT_MISMATCH)
         assertNothingAdvanced()
     }
 
@@ -423,7 +423,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
         server.bodies = server.bodies + (d.location to v4)
         val now = ts + 2 * hour
         sync(server, now = now, engine = engine)
-            .assert(SyncFailure.FORMAT_UNSUPPORTED)
+            .assert(SyncStopReason.FORMAT_UNSUPPORTED)
         assertEquals(listOf(previous), engine.prepared)
         assertEquals(previous, live().generationId)
         assertEquals(previousName, liveName())
@@ -437,7 +437,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
         sync(
             Server(),
             engine = engine,
-        ).assert(SyncFailure.FORMAT_UNSUPPORTED)
+        ).assert(SyncStopReason.FORMAT_UNSUPPORTED)
         assertEquals(emptyList(), engine.prepared)
         assertNothingAdvanced()
     }
@@ -469,7 +469,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
         // Older than the live generation, so the rollback guard would refuse it after the placement.
         val server = Server(ts = ts - 1, records = listOf(f.json(), d.json()))
         sync(server, now = ts + 2 * hour)
-            .assert(SyncFailure.INDEX_INCONSISTENT)
+            .assert(SyncStopReason.INDEX_INCONSISTENT)
     }
 
     @Test
@@ -487,7 +487,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
         val server = Server()
         server.signature = Server(records = listOf(full.json())).sign()
         server.records = listOf(full.json(), delta.json(), """{"last_modified":$ts,"deleted":true}""")
-        sync(server).assert(SyncFailure.SIGNATURE_INVALID)
+        sync(server).assert(SyncStopReason.SIGNATURE_INVALID)
         assertEquals(listOf(monitor, server.changesetUrl, x5u), server.fetcher.requests.map { it.url })
         assertNothingAdvanced()
     }
@@ -496,7 +496,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
     fun `a prepare that throws is ENGINE_FAILED and counts a store failure`() {
         val engine = TestEngine().apply { onPrepare = { error("prepare") } }
         val run = sync(Server(), engine = engine)
-        run.assert(SyncFailure.ENGINE_FAILED)
+        run.assert(SyncStopReason.ENGINE_FAILED)
         assertEquals(1, run.storeFailures)
         assertNothingAdvanced()
     }
@@ -514,7 +514,7 @@ internal class CrliteSyncTest : CrliteSyncFixture() {
         val server = Server()
         server.headers = arrayOf("Retry-After" to "60")
         server.overrides[x5u] = { response(500, ByteArray(0), "Retry-After" to "60") }
-        sync(server).assert(SyncFailure.X5U_FETCH).also {
+        sync(server).assert(SyncStopReason.X5U_FETCH).also {
             assertEquals(500, it.result.httpStatus)
         }
         assertEquals(ts + hour + 60_000, sourceRecord().backoffUntilMillis)

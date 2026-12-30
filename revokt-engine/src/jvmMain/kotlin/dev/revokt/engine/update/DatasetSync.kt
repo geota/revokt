@@ -17,9 +17,9 @@ import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktWarning
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.clubcard.RevoktInternalApi
 import dev.revokt.clubcard.api.ClubcardFilters
@@ -128,7 +128,7 @@ internal abstract class DatasetSync(
      * 3. Verify it ([ChangesetVerifier]) over the stored records with its changes merged, tombstones first
      *    ([ContentSignature.merge]); everything after reads only the verified records and `<ts>`
      *    ([ChangesetVerification.Verified]), never the changeset's `changes`. A `_since` changeset whose changes do not
-     *    merge, or whose signature fails as Firefox's `InvalidSignatureError` does ([SyncFailure.resets]), is
+     *    merge, or whose signature fails as Firefox's `InvalidSignatureError` does ([SyncStopReason.resets]), is
      *    fetched once more as the whole collection, which must verify (§7.1 "reset-and-retry once"); any other failure
      *    ends the sync.
      * 4. to 9. [Attempt.checked]: the schema, the generation, the rollback guard before any body ([decide]: `UNCHANGED`,
@@ -195,7 +195,7 @@ internal abstract class DatasetSync(
             throw StoreReadThrew(t)
         }
 
-    /** [DatasetChain.resolved]: `resetState()` deleted the store, so there is nothing left to re-read. */
+    /** [DatasetChain.resolved]: `resetStoredData()` deleted the store, so there is nothing left to re-read. */
     fun resolved() = chain.resolved()
 
     /**
@@ -367,8 +367,8 @@ internal abstract class DatasetSync(
             }
             val storeFailure = storing && !isFatal(t)
             if (storeFailure || installing) storeFailures++
-            val failure = if (storeFailure) SyncFailure.STORE_FAILED else SyncFailure.INTERNAL_ERROR
-            return end(Ended(failure, "the sync threw", cause = t))
+            val stopReason = if (storeFailure) SyncStopReason.STORE_FAILED else SyncStopReason.INTERNAL_ERROR
+            return end(Ended(stopReason, "the sync threw", cause = t))
         }
 
         /**
@@ -437,7 +437,7 @@ internal abstract class DatasetSync(
                             "its changes do not merge with the stored records"
                         }
 
-                        first is Fetched.Unverified && first.failure.failure.resets -> {
+                        first is Fetched.Unverified && first.failure.stopReason.resets -> {
                             // Only an x5u fetch failure carries an HTTP status, and it never resets.
                             backoff(first.failure.backoffMillis)
                             "it did not verify (${first.failure})"
@@ -587,7 +587,7 @@ internal abstract class DatasetSync(
 
                 is InstallResult.Failed -> {
                     storeFailures += result.storeFailures
-                    end(Ended(result.failure, "the install failed", cause = result.cause))
+                    end(Ended(result.stopReason, "the install failed", cause = result.cause))
                 }
             }
         }
@@ -614,7 +614,7 @@ internal abstract class DatasetSync(
                 }
 
                 SyncDecision.ROLLBACK_REFUSED -> {
-                    end(Ended(SyncFailure.ROLLBACK_REFUSED, "$ts rolls back"))
+                    end(Ended(SyncStopReason.ROLLBACK_REFUSED, "$ts rolls back"))
                 }
             }
 
@@ -781,12 +781,12 @@ internal abstract class DatasetSync(
                 is ClientResult.Failed -> {
                     // A fetcher's fatal error during the body phase is an OutOfMemoryError during an install (§6.5).
                     if (installing && result.cause?.let(::isFatal) == true) storeFailures++
-                    failed(end(Ended(result.failure, result.detail, cause = result.cause)))
+                    failed(end(Ended(result.stopReason, result.detail, cause = result.cause)))
                 }
 
                 // Only the conditional changeset fetch answers Unchanged, and [changeset] reads that one itself.
                 is ClientResult.Unchanged -> {
-                    failed(end(Ended(SyncFailure.INTERNAL_ERROR, "304 to an unconditional request")))
+                    failed(end(Ended(SyncStopReason.INTERNAL_ERROR, "304 to an unconditional request")))
                 }
             }
         }
@@ -794,11 +794,11 @@ internal abstract class DatasetSync(
         private fun unverified(failure: ChangesetVerification.Failed): SyncResult {
             backoff(failure.backoffMillis)
             failure.httpStatus?.let { lastStatus = it }
-            return end(Ended(failure.failure, failure.detail, failure.cause))
+            return end(Ended(failure.stopReason, failure.detail, failure.cause))
         }
 
         protected fun refused(refusal: IndexBuild.Refused): SyncResult =
-            end(Ended(refusal.failure, refusal.detail, refusal.cause))
+            end(Ended(refusal.stopReason, refusal.detail, refusal.cause))
 
         protected fun backoff(millis: Long?) {
             if (millis != null) backoff = maxOf(backoff ?: millis, millis)
@@ -814,22 +814,22 @@ internal abstract class DatasetSync(
                 UpdaterTransitions.after(
                     record,
                     source.sourceId,
-                    ended.failure,
+                    ended.stopReason,
                     now,
                     signedTimestampMillis = ended.verifiedAt,
                     serverBackoffMillis = backoff,
                     verifiedPoll = ended.verifiedPoll && freshness == Freshness.LAST_VERIFIED_POLL,
                 )
             if (ended.outcome == SyncOutcome.FAILED) {
-                val message = "${ended.failure}: ${ended.detail}"
+                val message = "${ended.stopReason}: ${ended.detail}"
                 logger.safeLog(LogLevel.WARN, "${source.sourceId} ${store.root}: $message", ended.cause)
             }
-            return result(ended.outcome, ended.failure, emptyList(), emptyMap(), ended.cause)
+            return result(ended.outcome, ended.stopReason, emptyList(), emptyMap(), ended.cause)
         }
 
         protected fun result(
             outcome: SyncOutcome,
-            failure: SyncFailure?,
+            stopReason: SyncStopReason?,
             warnings: List<RevoktWarning>,
             installed: Map<Dataset, String>,
             cause: Throwable? = null,
@@ -840,9 +840,9 @@ internal abstract class DatasetSync(
                 .atMillis(now)
                 .installed(installed)
                 .sourceId(source.sourceId)
-                .dataset(dataset.takeIf { failure != null })
-                .failure(failure)
-                .httpStatus(if (failure == SyncFailure.BACKOFF) null else lastStatus)
+                .dataset(dataset.takeIf { stopReason != null })
+                .stopReason(stopReason)
+                .httpStatus(if (stopReason == SyncStopReason.BACKOFF) null else lastStatus)
                 .cause(cause)
                 .warnings(warnings + gates.nearCaps)
                 .build()
@@ -860,19 +860,19 @@ internal abstract class DatasetSync(
             .build()
 
     /**
-     * How a sync that installs nothing ended: `UNCHANGED` when [failure] is null, else its outcome, `SKIPPED` or
+     * How a sync that installs nothing ended: `UNCHANGED` when [stopReason] is null, else its outcome, `SKIPPED` or
      * `FAILED`. [verifiedAt] is the `<ts>` an `UNCHANGED` sync writes `updater.json` at as its install would, when the
      * file's cursor or watermark was behind it (spec §6.5); null writes the attempt fields only. [verifiedPoll] for an
      * `UNCHANGED` whose changeset verified, which a 304 never is.
      */
     protected class Ended(
-        val failure: SyncFailure?,
+        val stopReason: SyncStopReason?,
         val detail: String,
         val cause: Throwable? = null,
         val verifiedAt: Long? = null,
         val verifiedPoll: Boolean = false,
     ) {
-        val outcome: SyncOutcome get() = if (failure != null) failure.outcome else SyncOutcome.UNCHANGED
+        val outcome: SyncOutcome get() = if (stopReason != null) stopReason.outcome else SyncOutcome.UNCHANGED
     }
 
     /** What [Attempt.decide] decided: the sync's [End], or the [Install] to make (spec §7.1, §6.5). */

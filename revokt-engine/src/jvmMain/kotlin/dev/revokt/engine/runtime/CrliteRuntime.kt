@@ -27,9 +27,9 @@ import dev.revokt.RevoktState
 import dev.revokt.RevoktStorage
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.canonicalSubject
 import dev.revokt.engine.crlset.CrlSetSync
@@ -239,10 +239,10 @@ public class CrliteRuntime internal constructor(
     private var seededSynchronously = false
 
     /**
-     * The counters behind `revokt.status()` (spec §4 `RevoktStatus`): the trust managers apply verdicts and the
+     * The counters behind `revokt.counters()` (spec §4 `RevoktCounters`): the trust managers apply verdicts and the
      * unevaluated handshakes to it, and this runtime adds the store failures each step counted.
      */
-    public val counters: StatusCounters = StatusCounters()
+    public val counters: LiveCounters = LiveCounters()
 
     /** The listeners and their event ring (spec §5.1 "Listeners"): the trust managers emit to it, on [counters]. */
     public val listeners: Listeners = Listeners(counters)
@@ -676,7 +676,7 @@ public class CrliteRuntime internal constructor(
         return try {
             if (storeReadUnresolved) {
                 reRead(nowMillis, read.value)?.let {
-                    val held = stepResult(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, nowMillis, null, sourceId)
+                    val held = stepResult(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED, nowMillis, null, sourceId)
                     return SyncStep(held, it, null)
                 }
             }
@@ -692,7 +692,7 @@ public class CrliteRuntime internal constructor(
             // A fatal error that already failed the sync came before a fatal one of reporting it.
             val earlier = result?.cause?.takeIf { isFatal(it) && isFatal(t) }
             SyncStep(
-                result ?: stepResult(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, nowMillis, t, sourceId),
+                result ?: stepResult(SyncOutcome.FAILED, SyncStopReason.INTERNAL_ERROR, nowMillis, t, sourceId),
                 PollSchedule.retryAtMillis(nowMillis),
                 logger.syncThrew(t, earlier),
             )
@@ -725,7 +725,7 @@ public class CrliteRuntime internal constructor(
             val read = loader.read().also(oneCrlSeed::noteRead)
             val crlite =
                 if (storeReadUnresolved && reRead(nowMillis, read) != null) {
-                    SeedLoad.Failed(SyncFailure.STORE_FAILED, "the store read is unresolved", null, false, 0)
+                    SeedLoad.Failed(SyncStopReason.STORE_FAILED, "the store read is unresolved", null, false, 0)
                 } else {
                     loader.load(nowMillis, sync = true, read = read).also { gate.noteSuccess(nowMillis, it.written) }
                 }
@@ -736,7 +736,7 @@ public class CrliteRuntime internal constructor(
             SyncStep(SeedRecheck(counters, logger, read.fatalSeen()).result(loads, nowMillis), null, null)
         } catch (t: Throwable) {
             restoreInterrupt(t)
-            val result = stepResult(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, nowMillis, t, sourceId)
+            val result = stepResult(SyncOutcome.FAILED, SyncStopReason.INTERNAL_ERROR, nowMillis, t, sourceId)
             SyncStep(result, null, logger.syncThrew(t))
         }
 
@@ -780,7 +780,7 @@ public class CrliteRuntime internal constructor(
     }
 
     /**
-     * `resetState()`'s data side (spec §4), on the loader after any in-flight install; the binding schedules the first
+     * `resetStoredData()`'s data side (spec §4), on the loader after any in-flight install; the binding schedules the first
      * sync after it. In order:
      * 1. Every key the store lists but `store.version` deleted ([deleteForReset]), `updater.json` included, so the
      *    rollback watermark restarts from the seed's `<ts>`, or from nothing without a seed (§10). A delete that throws
@@ -836,7 +836,7 @@ public class CrliteRuntime internal constructor(
         val boundary = CommitBoundary { syncsCancelled() || read.fatalSeen() != null || reloaded.swapFailure != null }
         val clocks = PartClocks(nowMillis)
         val fatal =
-            logger.guarded("resetState()'s store step threw") {
+            logger.guarded("resetStoredData()'s store step threw") {
                 // The read's own fatal error: not even the probe of the store runs.
                 read.fatalSeen()?.let { throw it }
                 val part =
@@ -918,7 +918,7 @@ public class CrliteRuntime internal constructor(
      * seed install, `previous` or nothing is not), and the start's store failures: the chain's, and each pass's new
      * ones through one fault set ([SeedLoader.load]'s `faults`), so each fault is counted once across passes. A fatal error propagates, for the
      * start task to rethrow after `pending` is cleared. [ref] is the generation reference the step reads and publishes
-     * through, and [seedLoader] the seed loader over it: the published one, or `resetState()`'s private one ([reset]).
+     * through, and [seedLoader] the seed loader over it: the published one, or `resetStoredData()`'s private one ([reset]).
      */
     @Suppress("TooGenericExceptionCaught", "ReturnCount", "CyclomaticComplexMethod") // One arm per way a step ends.
     private fun recover(
@@ -955,7 +955,7 @@ public class CrliteRuntime internal constructor(
             reported = true
             // A generation the chain failed is a fault of its own unless a seed pass counted it first.
             counted += failed.count { faults.add(it) }
-            // Noted for [startStoreFailures], counted for status(), and logged.
+            // Noted for [startStoreFailures], counted for counters(), and logged.
             startStoreFailures = counted
             counters.storeFailures(counted)
             if (counted > 0) logger.safeLog(LogLevel.WARN, "the start task counted $counted store failures")
@@ -1286,7 +1286,7 @@ public class CrliteRuntime internal constructor(
 private fun report(
     run: SyncRun,
     logger: RevoktLogger,
-    counters: StatusCounters,
+    counters: LiveCounters,
 ) {
     val result = run.result
     if (result.outcome == SyncOutcome.INSTALLED) {

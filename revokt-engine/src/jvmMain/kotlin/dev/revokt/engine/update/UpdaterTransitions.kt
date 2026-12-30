@@ -4,8 +4,8 @@
 package dev.revokt.engine.update
 
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.store.SourceRecord
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRead
@@ -45,7 +45,7 @@ internal class LoadedUpdater(
  *   moves the watermark and the cursor back with the generation, as Firefox's local timestamp becomes the imported
  *   data's;
  * - `UNCHANGED` and `INSTALLED` end a run of failures (`consecutiveFailures = 0`);
- * - `FAILED`, whatever its [SyncFailure], is a feed failure: `consecutiveFailures + 1`, leaving the cursor,
+ * - `FAILED`, whatever its [SyncStopReason], is a feed failure: `consecutiveFailures + 1`, leaving the cursor,
  *   `lastVerified*` and the watermark untouched;
  * - `SKIPPED` is not: `ROLLBACK_REFUSED` (§7.1) keeps `consecutiveFailures` and `lastVerified*`, and `BACKOFF`
  *   fetched nothing: the attempt fields only.
@@ -66,8 +66,8 @@ internal object UpdaterTransitions {
     const val SIGNED_SOURCE_FAILURES: Int = 3
 
     /**
-     * [record] after a sync of [sourceId] that ended at [nowMillis] with [failure] (`SKIPPED` or `FAILED`), or, when
-     * [failure] is null, `INSTALLED` when [signedTimestampMillis] is given and `UNCHANGED` otherwise. For `INSTALLED`,
+     * [record] after a sync of [sourceId] that ended at [nowMillis] with [stopReason] (`SKIPPED` or `FAILED`), or, when
+     * [stopReason] is null, `INSTALLED` when [signedTimestampMillis] is given and `UNCHANGED` otherwise. For `INSTALLED`,
      * [signedTimestampMillis] is the installed changeset's `<ts>`, and [noneLoaded] whether it installed with no
      * generation loaded (§7.1): the watermark is then set to `<ts>`, lowered if it was higher, as Firefox's local
      * timestamp becomes the imported data's; otherwise it is raised to the higher of the two. [serverBackoffMillis] is
@@ -80,23 +80,23 @@ internal object UpdaterTransitions {
     fun after(
         record: UpdaterRecord,
         sourceId: String,
-        failure: SyncFailure?,
+        stopReason: SyncStopReason?,
         nowMillis: Long,
         signedTimestampMillis: Long? = null,
         serverBackoffMillis: Long? = null,
         noneLoaded: Boolean = false,
         verifiedPoll: Boolean = false,
     ): UpdaterRecord {
-        requireTransition(failure, signedTimestampMillis, serverBackoffMillis, noneLoaded, verifiedPoll)
+        requireTransition(stopReason, signedTimestampMillis, serverBackoffMillis, noneLoaded, verifiedPoll)
         val outcome =
             when {
-                failure != null -> failure.outcome
+                stopReason != null -> stopReason.outcome
                 signedTimestampMillis != null -> SyncOutcome.INSTALLED
                 else -> SyncOutcome.UNCHANGED
             }
         val attempted = (record.sources[sourceId] ?: SourceRecord()).copy(lastAttemptAtMillis = nowMillis)
-        val source = source(attempted, outcome, failure, nowMillis, serverBackoffMillis)
-        val succeeded = failure == null || failure == SyncFailure.ROLLBACK_REFUSED
+        val source = source(attempted, outcome, stopReason, nowMillis, serverBackoffMillis)
+        val succeeded = stopReason == null || stopReason == SyncStopReason.ROLLBACK_REFUSED
         val success = if (succeeded) nowMillis else record.datasetLastSuccessAtMillis
         val poll = if (verifiedPoll) nowMillis else record.datasetVerifiedPollAtMillis
         if (signedTimestampMillis == null) {
@@ -123,15 +123,15 @@ internal object UpdaterTransitions {
 
     /** [after]'s preconditions: a stopped sync installs and verifies nothing, and a server wait is never negative. */
     private fun requireTransition(
-        failure: SyncFailure?,
+        stopReason: SyncStopReason?,
         signedTimestampMillis: Long?,
         serverBackoffMillis: Long?,
         noneLoaded: Boolean,
         verifiedPoll: Boolean,
     ) {
-        require(failure == null || signedTimestampMillis == null) { "a stopped sync ($failure) installs nothing" }
+        require(stopReason == null || signedTimestampMillis == null) { "a stopped sync ($stopReason) installs nothing" }
         require(!noneLoaded || signedTimestampMillis != null) { "noneLoaded is an install's" }
-        require(!verifiedPoll || failure == null) { "only an INSTALLED or UNCHANGED sync verified the poll" }
+        require(!verifiedPoll || stopReason == null) { "only an INSTALLED or UNCHANGED sync verified the poll" }
         require(serverBackoffMillis == null || serverBackoffMillis >= 0) { "a server backoff is negative" }
     }
 
@@ -139,14 +139,14 @@ internal object UpdaterTransitions {
      * The source's one failure count and backoff after a whole sync of its datasets (spec §7.1 "Datasets in one sync":
      * one backoff and one `consecutiveFailures` for the source, as Firefox has one poll and one server backoff), from the
      * highest count and the latest backoff any of [records] holds for [sourceId] (fail closed: a file a crash left behind
-     * never shortens a backoff or forgives a failure), after [failure], the sync's (null: `INSTALLED` or `UNCHANGED`).
+     * never shortens a backoff or forgives a failure), after [stopReason], the sync's (null: `INSTALLED` or `UNCHANGED`).
      * Only `consecutiveFailures` and `backoffUntilMillis` of the result are meant; the loop writes them into every
      * dataset's entry.
      */
     fun sourceAfter(
         records: Collection<UpdaterRecord>,
         sourceId: String,
-        failure: SyncFailure?,
+        stopReason: SyncStopReason?,
         nowMillis: Long,
         serverBackoffMillis: Long?,
     ): SourceRecord {
@@ -156,18 +156,18 @@ internal object UpdaterTransitions {
                 backoffUntilMillis = entries.mapNotNull { it.backoffUntilMillis }.maxOrNull(),
                 consecutiveFailures = entries.maxOfOrNull { it.consecutiveFailures } ?: 0,
             )
-        val outcome = failure?.outcome ?: SyncOutcome.UNCHANGED
-        return source(prior, outcome, failure, nowMillis, serverBackoffMillis)
+        val outcome = stopReason?.outcome ?: SyncOutcome.UNCHANGED
+        return source(prior, outcome, stopReason, nowMillis, serverBackoffMillis)
     }
 
     /**
-     * [attempted] after [outcome] and [failure]: its failure count and backoff; an install's `lastVerified*` are
+     * [attempted] after [outcome] and [stopReason]: its failure count and backoff; an install's `lastVerified*` are
      * [after]'s.
      */
     private fun source(
         attempted: SourceRecord,
         outcome: SyncOutcome,
-        failure: SyncFailure?,
+        stopReason: SyncStopReason?,
         nowMillis: Long,
         serverBackoffMillis: Long?,
     ): SourceRecord =
@@ -190,7 +190,7 @@ internal object UpdaterTransitions {
 
             // BACKOFF fetched nothing; ROLLBACK_REFUSED polled, so a server wait applies, and is not a failure (§7.1).
             SyncOutcome.SKIPPED -> {
-                if (failure == SyncFailure.BACKOFF) {
+                if (stopReason == SyncStopReason.BACKOFF) {
                     attempted
                 } else {
                     attempted.copy(backoffUntilMillis = backoffUntil(nowMillis, serverBackoffMillis, null))

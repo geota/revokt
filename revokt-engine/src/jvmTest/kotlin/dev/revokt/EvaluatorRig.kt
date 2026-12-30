@@ -12,8 +12,8 @@ import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.Listeners
+import dev.revokt.engine.runtime.LiveCounters
 import dev.revokt.engine.runtime.PolicyPair
-import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.walker.AnchorOrigins
 import dev.revokt.engine.walker.ByteChain
 import dev.revokt.engine.walker.CandidateIndex
@@ -168,7 +168,7 @@ internal class EvaluatorRig(
      * epoch 0).
      */
     fun handshakes(
-        counters: StatusCounters,
+        counters: LiveCounters,
         listeners: Listeners,
         shadow: () -> RevoktPolicy? = { null },
         policy: () -> PolicyPair<RevoktPolicy> = { PolicyPair(this.policy.also { policyReads++ }, 0) },

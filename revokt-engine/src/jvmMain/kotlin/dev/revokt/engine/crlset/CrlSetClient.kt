@@ -8,7 +8,7 @@ import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.HttpFetcher
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.Backoff
 import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.Timed
@@ -64,16 +64,16 @@ internal class CrlSetClient(
      * refused, any other status and a failed fetch are `FAILED` with `UPDATE_CHECK`.
      */
     fun updateCheck(version: String?): ClientResult<String?> {
-        val failure = SyncFailure.UPDATE_CHECK
+        val stopReason = SyncStopReason.UPDATE_CHECK
         val response =
-            when (val exchange = exchange(failure, updateCheckUrl(version), maxCheckBytes)) {
+            when (val exchange = exchange(stopReason, updateCheckUrl(version), maxCheckBytes)) {
                 is Exchange.Ended -> return exchange.result
                 is Exchange.Answered -> exchange.response
             }
         val status = response.status
         val backoff = Backoff.read(response)
 
-        fun failed(detail: String) = ClientResult.Failed(failure, detail, status, null, backoff)
+        fun failed(detail: String) = ClientResult.Failed(stopReason, detail, status, null, backoff)
         return when (status) {
             NO_CONTENT -> {
                 if (version.isNullOrEmpty()) {
@@ -104,15 +104,15 @@ internal class CrlSetClient(
      * over the cap is `FAILED` with `CRX_FETCH`.
      */
     fun fetchCrx(url: String): ClientResult<ByteString> {
-        val failure = SyncFailure.CRX_FETCH
+        val stopReason = SyncStopReason.CRX_FETCH
         val response =
-            when (val exchange = exchange(failure, url, maxCrxBytes)) {
+            when (val exchange = exchange(stopReason, url, maxCrxBytes)) {
                 is Exchange.Ended -> return exchange.result
                 is Exchange.Answered -> exchange.response
             }
         val status = response.status
         val backoff = Backoff.read(response)
-        if (status != OK) return ClientResult.Failed(failure, "status $status", status, null, backoff)
+        if (status != OK) return ClientResult.Failed(stopReason, "status $status", status, null, backoff)
         val bytes = response.bodyBytes
         return ClientResult.Ok(bytes, status, backoff, bytes.size.toLong())
     }
@@ -130,10 +130,10 @@ internal class CrlSetClient(
 
     /**
      * One request to [url] under [maxBodyBytes]. A header value holding a CR or LF, a throw, a null response, a timeout
-     * and a body over the cap are `FAILED` with [failure], the code of the fetch it is.
+     * and a body over the cap are `FAILED` with [stopReason], the code of the fetch it is.
      */
     private fun exchange(
-        failure: SyncFailure,
+        stopReason: SyncStopReason,
         url: String,
         maxBodyBytes: Long,
     ): Exchange {
@@ -146,11 +146,11 @@ internal class CrlSetClient(
                 .timeoutMillis(fetchTimeoutMillis)
                 .build()
         for ((name, value) in request.headers) {
-            if ('\r' in value || '\n' in value) return ended(failure, "$name holds a CR or LF")
+            if ('\r' in value || '\n' in value) return ended(stopReason, "$name holds a CR or LF")
         }
         if (closed()) {
             return Exchange.Ended(
-                ClientResult.Failed(failure, "cancelled by close()", cause = InstallCancelled()),
+                ClientResult.Failed(stopReason, "cancelled by close()", cause = InstallCancelled()),
             )
         }
         val response =
@@ -161,27 +161,27 @@ internal class CrlSetClient(
                         fetcher.fetch(request)
                     }
             ) {
-                is Timed.Done -> timed.response ?: return ended(failure, "the fetcher returned null")
+                is Timed.Done -> timed.response ?: return ended(stopReason, "the fetcher returned null")
 
                 is Timed.Threw -> return Exchange.Ended(
-                    ClientResult.Failed(failure, "the fetcher threw", cause = timed.cause),
+                    ClientResult.Failed(stopReason, "the fetcher threw", cause = timed.cause),
                 )
 
-                Timed.TimedOut -> return ended(failure, "no response within ${request.timeoutMillis} ms")
+                Timed.TimedOut -> return ended(stopReason, "no response within ${request.timeoutMillis} ms")
             }
         val size = response.bodyBytes.size
         if (size > maxBodyBytes) {
             val backoff = Backoff.read(response)
             val detail = "$size bytes, cap $maxBodyBytes"
-            return Exchange.Ended(ClientResult.Failed(failure, detail, response.status, null, backoff))
+            return Exchange.Ended(ClientResult.Failed(stopReason, detail, response.status, null, backoff))
         }
         return Exchange.Answered(response)
     }
 
     private fun ended(
-        failure: SyncFailure,
+        stopReason: SyncStopReason,
         detail: String,
-    ): Exchange = Exchange.Ended(ClientResult.Failed(failure, detail))
+    ): Exchange = Exchange.Ended(ClientResult.Failed(stopReason, detail))
 
     private companion object {
         const val OK = 200

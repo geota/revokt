@@ -8,8 +8,8 @@ package dev.revokt.engine.update
 import dev.revokt.Dataset
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.json
 import dev.revokt.engine.fetch.ok
 import dev.revokt.engine.fetch.response

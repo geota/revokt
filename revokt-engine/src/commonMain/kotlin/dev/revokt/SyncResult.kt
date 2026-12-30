@@ -6,7 +6,7 @@ package dev.revokt
 /**
  * How one sync ended (spec §4): what it installed, or why it stopped, without parsing a message. An output type: a
  * value with a private constructor and an internal builder; equality is by content except [cause]. The
- * builder checks that [failure] is set exactly when [outcome] is `SKIPPED` or `FAILED`, and is a code of that outcome.
+ * builder checks that [stopReason] is set exactly when [outcome] is `SKIPPED` or `FAILED`, and is a code of that outcome.
  */
 public class SyncResult private constructor(
     builder: Builder,
@@ -24,7 +24,7 @@ public class SyncResult private constructor(
     public val sourceId: String? = builder.sourceId
 
     /**
-     * The dataset [outcome], [failure], [httpStatus] and [cause] come from: the first `FAILED` dataset of the sync, else
+     * The dataset [outcome], [stopReason], [httpStatus] and [cause] come from: the first `FAILED` dataset of the sync, else
      * the first `SKIPPED` one; null for `INSTALLED`, `UNCHANGED` and a whole-sync `SKIPPED` (spec §7.1 "Datasets in one
      * sync").
      */
@@ -34,7 +34,7 @@ public class SyncResult private constructor(
      * Why a `SKIPPED` or `FAILED` sync stopped; null otherwise. A 401 or 407 is the code of the fetch it interrupted:
      * `CHANGESET_FETCH`, `X5U_FETCH` or `ATTACHMENT_FETCH` (§3).
      */
-    public val failure: SyncFailure? = builder.failure
+    public val stopReason: SyncStopReason? = builder.stopReason
 
     /** The last response status, when a fetch was involved. */
     public val httpStatus: Int? = builder.httpStatus
@@ -47,10 +47,10 @@ public class SyncResult private constructor(
 
     init {
         val stopped = outcome == SyncOutcome.SKIPPED || outcome == SyncOutcome.FAILED
-        require((failure != null) == stopped) {
-            "failure is set exactly when outcome is SKIPPED or FAILED (spec §4): got outcome=$outcome, failure=$failure"
+        require((stopReason != null) == stopped) {
+            "stopReason is set exactly when outcome is SKIPPED or FAILED (spec §4): got outcome=$outcome, stopReason=$stopReason"
         }
-        require(failure == null || failure.outcome == outcome) { "$failure is not a $outcome code (spec §4)" }
+        require(stopReason == null || stopReason.outcome == outcome) { "$stopReason is not a $outcome code (spec §4)" }
     }
 
     /** A builder holding this result's values, [cause] included. */
@@ -61,7 +61,7 @@ public class SyncResult private constructor(
             .installed(installed)
             .sourceId(sourceId)
             .dataset(dataset)
-            .failure(failure)
+            .stopReason(stopReason)
             .httpStatus(httpStatus)
             .cause(cause)
             .warnings(warnings)
@@ -77,7 +77,7 @@ public class SyncResult private constructor(
             "installed" to installed,
             "sourceId" to sourceId,
             "dataset" to dataset,
-            "failure" to failure,
+            "stopReason" to stopReason,
             "httpStatus" to httpStatus,
             "warnings" to warnings,
         )
@@ -102,7 +102,7 @@ public class SyncResult private constructor(
             private set
         internal var dataset: Dataset? = null
             private set
-        internal var failure: SyncFailure? = null
+        internal var stopReason: SyncStopReason? = null
             private set
         internal var httpStatus: Int? = null
             private set
@@ -126,7 +126,7 @@ public class SyncResult private constructor(
 
         public fun dataset(dataset: Dataset?): Builder = apply { this.dataset = dataset }
 
-        public fun failure(failure: SyncFailure?): Builder = apply { this.failure = failure }
+        public fun stopReason(stopReason: SyncStopReason?): Builder = apply { this.stopReason = stopReason }
 
         public fun httpStatus(status: Int?): Builder = apply { httpStatus = status }
 

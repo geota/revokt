@@ -13,8 +13,8 @@ import dev.revokt.Dataset
 import dev.revokt.GenerationFiles
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.VerifyResult
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.json
@@ -577,10 +577,10 @@ internal class StoreModel : SeedFixture() {
             if (stopped) restart()
             last =
                 fault?.let { " ($it)" }.orEmpty() +
-                run.result.failure
+                run.result.stopReason
                     ?.let { failure -> " $failure: ${run.result.cause}" }
                     .orEmpty()
-            lastFailure = run.result.failure
+            lastFailure = run.result.stopReason
             return run.result.outcome.takeUnless { stopped }
         }
 
@@ -999,7 +999,7 @@ internal class StoreModel : SeedFixture() {
         private var last = ""
 
         /** The failure of the last sync, or null. */
-        private var lastFailure: SyncFailure? = null
+        private var lastFailure: SyncStopReason? = null
 
         /** Damage to one key of the store, recorded so I1, I3 and I8 exempt what it hit. */
         @Suppress("CyclomaticComplexMethod") // One arm per damage generator of design note section 14.
@@ -1309,7 +1309,7 @@ internal class StoreModel : SeedFixture() {
                 }
                 settled =
                     o == SyncOutcome.INSTALLED || o == SyncOutcome.UNCHANGED ||
-                    (o == SyncOutcome.SKIPPED && lastFailure == SyncFailure.ROLLBACK_REFUSED)
+                    (o == SyncOutcome.SKIPPED && lastFailure == SyncStopReason.ROLLBACK_REFUSED)
             }
             if (!settled) fail("I4: the last publication ${last.ts} never settled")
             publish(newPublication())

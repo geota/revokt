@@ -7,8 +7,8 @@ package dev.revokt.engine.update
 
 import dev.revokt.Dataset
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.fetch.FetchLimits
 import dev.revokt.engine.fetch.json
@@ -38,7 +38,7 @@ internal class PreloadSchemaTest : PreloadFixture() {
 
     /** `INSTALLED`, with the record count's `CAP_NEAR_LIMIT` warning among only such warnings (§4). */
     private fun SyncRun.assertNearCap() {
-        assertEquals(SyncOutcome.INSTALLED to null, result.outcome to result.failure, "$result")
+        assertEquals(SyncOutcome.INSTALLED to null, result.outcome to result.stopReason, "$result")
         val warnings = result.warnings
         assertTrue(warnings.all { it.code == WarningCode.CAP_NEAR_LIMIT }, "$warnings")
         assertTrue(
@@ -114,7 +114,7 @@ internal class PreloadSchemaTest : PreloadFixture() {
         pres = (1..RevoktLimits.MAX_PRELOAD_RECORDS + 1).map { pre(it) }
         val server = preloadServer()
         // The changeset of 8,193 placeholder records is above half of MAX_JSON_BYTES.
-        preloadSync(server).assert(SyncFailure.TOO_MANY_RECORDS, WarningCode.CAP_NEAR_LIMIT)
+        preloadSync(server).assert(SyncStopReason.TOO_MANY_RECORDS, WarningCode.CAP_NEAR_LIMIT)
         assertEquals(emptyList(), server.attachmentRequests())
         assertNull(preloadLive())
     }

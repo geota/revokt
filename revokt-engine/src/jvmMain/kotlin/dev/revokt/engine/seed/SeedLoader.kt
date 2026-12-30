@@ -18,7 +18,7 @@ import dev.revokt.RevoktLogger
 import dev.revokt.RevoktWarning
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.clubcard.RevoktInternalApi
 import dev.revokt.clubcard.api.ClubcardFilters
@@ -199,12 +199,12 @@ internal sealed interface SeedLoad {
     }
 
     /**
-     * A store read or write failed ([failure] `STORE_FAILED`), or the install failed once the generation was published
+     * A store read or write failed ([stopReason] `STORE_FAILED`), or the install failed once the generation was published
      * ([served]: handshakes read it, as [InstallResult.Failed] says). A store read that throws fails
      * the load before anything is written, so `updater.json` is never written from a record that was not read (#209).
      */
     class Failed(
-        val failure: SyncFailure,
+        val stopReason: SyncStopReason,
         val detail: String,
         val cause: Throwable?,
         val served: Boolean,
@@ -212,7 +212,7 @@ internal sealed interface SeedLoad {
     ) : SeedLoad {
         override val warnings: List<RevoktWarning> get() = emptyList()
 
-        override fun toString(): String = "Failed($failure: $detail, served=$served)"
+        override fun toString(): String = "Failed($stopReason: $detail, served=$served)"
     }
 }
 
@@ -250,7 +250,7 @@ internal class SeedLoader(
     channel: CrliteChannel? = null,
     private val serve: ((StoredGeneration, UpdaterRecord?) -> DatasetGeneration?)? = null,
     crliteStore: StoreLayout? = null,
-    /** `close()`'s cancellation every [load] checks by default before each write (`resetState()`'s OneCRL part). */
+    /** `close()`'s cancellation every [load] checks by default before each write (`resetStoredData()`'s OneCRL part). */
     private val cancelled: () -> Boolean = { false },
 ) {
     private val dataset: Dataset = store.dataset
@@ -353,7 +353,7 @@ internal class SeedLoader(
         refused: MutableSet<String> = HashSet(),
     ): SeedLoad =
         Attempt(nowMillis, unloadable, excluded, faults, cancelled, sync, read, refused).run().also { load ->
-            // A fatal cause any load of the read met is the logical load's: resetState() reports it (#563 review).
+            // A fatal cause any load of the read met is the logical load's: resetStoredData() reports it (#563 review).
             val cause = (load as? SeedLoad.Failed)?.cause ?: (load as? SeedLoad.Unreadable)?.cause
             if (cause != null && isFatal(cause)) (read as? SeedRead.Read)?.noteFatal(cause)
         }
@@ -475,14 +475,20 @@ internal class SeedLoader(
         private fun thrown(t: Throwable): SeedLoad {
             // A write an admitting store refused once cancelled: no seed fault, no store failure.
             if (t is InstallCancelled) {
-                return SeedLoad.Failed(SyncFailure.INTERNAL_ERROR, "cancelled before a write", t, false, storeFailures)
+                return SeedLoad.Failed(
+                    SyncStopReason.INTERNAL_ERROR,
+                    "cancelled before a write",
+                    t,
+                    false,
+                    storeFailures,
+                )
             }
             val storeFault = inStore && t !is SeedFormatException && !isFatal(t)
             if (storeFault) {
                 storeFailures++
                 logger.safeLog(LogLevel.WARN, "${store.root}: the seed load failed at STORE", t)
                 val detail = t.message ?: t.toString()
-                return SeedLoad.Failed(SyncFailure.STORE_FAILED, detail, t, false, storeFailures)
+                return SeedLoad.Failed(SyncStopReason.STORE_FAILED, detail, t, false, storeFailures)
             }
             // An archive over its total cap is a source fault, not a store fault, so it is not counted (#138).
             val fatalInStore = inStore && isFatal(t)
@@ -590,12 +596,18 @@ internal class SeedLoader(
             // A fatal error this read already met (the start attempt's latch) stops the load before its first write; the
             // start's boundary delivers that error (#589 review).
             seed.fatalSeen()?.let {
-                return SeedLoad.Failed(SyncFailure.INTERNAL_ERROR, "stopped by a fatal error", it, false, storeFailures)
+                return SeedLoad.Failed(
+                    SyncStopReason.INTERNAL_ERROR,
+                    "stopped by a fatal error",
+                    it,
+                    false,
+                    storeFailures,
+                )
             }
             // close()'s cancellation stops the load before its first write, as an install's does (spec §5.1 (i)).
             if (cancelled()) {
                 return SeedLoad.Failed(
-                    SyncFailure.INTERNAL_ERROR,
+                    SyncStopReason.INTERNAL_ERROR,
                     "cancelled before a write",
                     InstallCancelled(),
                     false,
@@ -793,7 +805,7 @@ internal class SeedLoader(
                 // close() between prepare and the publish: nothing published or written, and the scan stops (§5.1 (i)).
                 if (served.cause is InstallCancelled) {
                     return SeedLoad.Failed(
-                        SyncFailure.INTERNAL_ERROR,
+                        SyncStopReason.INTERNAL_ERROR,
                         "cancelled before a write",
                         served.cause,
                         false,
@@ -809,9 +821,9 @@ internal class SeedLoader(
                     logger.safeLog(LogLevel.WARN, "${store.root}: the adopted generation $name does not load: $served")
                     if (!sync) return null
                 }
-                val failure = if (served.cause != null) SyncFailure.ENGINE_FAILED else SyncFailure.STORE_FAILED
+                val stopReason = if (served.cause != null) SyncStopReason.ENGINE_FAILED else SyncStopReason.STORE_FAILED
                 return SeedLoad.Failed(
-                    failure,
+                    stopReason,
                     "the adopted $name does not load: $served",
                     served.cause,
                     false,
@@ -911,7 +923,7 @@ internal class SeedLoader(
 
                 is InstallResult.Failed -> {
                     SeedLoad.Failed(
-                        result.failure,
+                        result.stopReason,
                         "the flip failed: $result",
                         result.cause,
                         served,
@@ -1164,14 +1176,14 @@ internal class SeedLoader(
                     val detail = "the install failed: $result"
                     // A cancelled install (spec §5.1 outcome (i)) is no seed fault: Failed, not served, not logged.
                     // Nor is a fatal error: it stays Failed with its cause, never an unreadable seed, so it stops
-                    // resetState()'s publish (#563 review). CRLite's up to and in prepare keeps store.md's reading.
+                    // resetStoredData()'s publish (#563 review). CRLite's up to and in prepare keeps store.md's reading.
                     val fatal = result.cause?.let(::isFatal) == true
                     val kept = result.cause is InstallCancelled || (fatal && (oneCrl || result.prepared))
-                    if (!result.served && result.failure != SyncFailure.STORE_FAILED && !kept) {
+                    if (!result.served && result.stopReason != SyncStopReason.STORE_FAILED && !kept) {
                         unreadable(detail, result.cause, storeFailures)
                     } else {
                         SeedLoad.Failed(
-                            result.failure,
+                            result.stopReason,
                             detail,
                             result.cause,
                             result.served,

@@ -43,7 +43,7 @@ import kotlin.test.assertTrue
  */
 @Timeout(60)
 class StepFourTest {
-    private val counters = StatusCounters()
+    private val counters = LiveCounters()
     private val listeners = Listeners(counters)
     private val h = Honest()
     private val honest =

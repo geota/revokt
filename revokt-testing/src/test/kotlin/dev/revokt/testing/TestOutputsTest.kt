@@ -30,21 +30,21 @@ import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.PolicyDiagnostic
 import dev.revokt.PresentedChain
+import dev.revokt.RevoktCounters
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
-import dev.revokt.RevoktStatus
 import dev.revokt.RevoktTestingApi
 import dev.revokt.RevoktWarning
 import dev.revokt.Rule
 import dev.revokt.SeedSource
 import dev.revokt.Severity
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.TrustManagerStatus
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
@@ -134,7 +134,7 @@ class TestOutputsTest {
         assertEquals(context, rebuild(context))
         assertEquals(context.chain, rebuild(checkNotNull(context.chain)))
 
-        assertEquals(revokt.status(), rebuild(revokt.status()))
+        assertEquals(revokt.counters(), rebuild(revokt.counters()))
         val tm = assertNotNull(manager.status())
         assertEquals(tm, rebuild(tm))
         assertEquals(revokt.state.value, rebuild(revokt.state.value))
@@ -246,7 +246,7 @@ class TestOutputsTest {
         fetching.start()
         // The start task's sync fails at the fetch, and the explicit one meets its backoff: both stop, with a failure.
         val stopped = fetching.syncBlocking()
-        assertNotNull(stopped.failure)
+        assertNotNull(stopped.stopReason)
         assertEquals(stopped, rebuild(stopped))
         assertTrue(requests.isNotEmpty())
         requests.forEach { assertEquals(it, rebuild(it)) }
@@ -292,7 +292,7 @@ class TestOutputsTest {
         assertNull(context.host)
         assertEquals(emptyMap(), context.dataStates)
         val sync = TestOutputs.syncResult(SyncOutcome.UNCHANGED, 7).build()
-        val stopped = listOf(sync.sourceId, sync.dataset, sync.failure, sync.httpStatus, sync.cause)
+        val stopped = listOf(sync.sourceId, sync.dataset, sync.stopReason, sync.httpStatus, sync.cause)
         assertEquals(
             listOf(emptyMap<Dataset, String>(), emptyList<RevoktWarning>()),
             listOf(sync.installed, sync.warnings),
@@ -303,10 +303,10 @@ class TestOutputsTest {
         assertNull(event.host)
         assertNull(event.leafSerial)
         assertNull(event.shadowVerdict)
-        val status = TestOutputs.revoktStatus().build()
+        val status = TestOutputs.revoktCounters().build()
         assertEquals(Rule.entries, status.rejects.keys.toList())
         assertTrue(status.rejects.values.all { it == 0L })
-        assertEquals(Dataset.entries, status.pendingEvaluations.keys.toList())
+        assertEquals(Dataset.entries, status.evaluationsWhilePending.keys.toList())
         assertEquals(UnevaluatedReason.entries, status.unevaluated.keys.toList())
         assertEquals(PathReason.entries.filter { it.status == PathStatus.NO_ISSUER }, status.noIssuer.keys.toList())
         assertEquals(0, status.evaluations)
@@ -413,10 +413,10 @@ class TestOutputsTest {
         }
         assertFailsWith<IllegalArgumentException> { TestOutputs.algorithmIdMismatch(-1) }
         assertFailsWith<IllegalArgumentException> { TestOutputs.engineError("m", EngineErrorProducer.ENGINE) }
-        val skippedCode = SyncFailure.entries.first { it.outcome == SyncOutcome.SKIPPED }
-        val failedCode = SyncFailure.entries.first { it.outcome == SyncOutcome.FAILED }
+        val skippedCode = SyncStopReason.entries.first { it.outcome == SyncOutcome.SKIPPED }
+        val failedCode = SyncStopReason.entries.first { it.outcome == SyncOutcome.FAILED }
         assertFailsWith<IllegalArgumentException> {
-            TestOutputs.syncResult(SyncOutcome.UNCHANGED, 1).failure(failedCode).build()
+            TestOutputs.syncResult(SyncOutcome.UNCHANGED, 1).stopReason(failedCode).build()
         }
         for (stopped in listOf(SyncOutcome.SKIPPED, SyncOutcome.FAILED)) {
             assertFailsWith<IllegalArgumentException> { TestOutputs.syncResult(stopped, 1).build() }
@@ -426,7 +426,7 @@ class TestOutputsTest {
                 .syncResult(
                     SyncOutcome.FAILED,
                     1,
-                ).failure(skippedCode)
+                ).stopReason(skippedCode)
                 .build()
         }
         assertFailsWith<IllegalArgumentException> { TestOutputs.fetchRequest("https://example.test/", -1).build() }
@@ -463,14 +463,14 @@ class TestOutputsTest {
         for (producer in EngineErrorProducer.entries.filter { it != EngineErrorProducer.ENGINE }) {
             assertNull(TestOutputs.engineError("m", producer).engineName)
         }
-        for (failure in SyncFailure.entries) {
+        for (failure in SyncStopReason.entries) {
             assertEquals(
                 failure,
                 TestOutputs
                     .syncResult(failure.outcome, 1)
-                    .failure(failure)
+                    .stopReason(failure)
                     .build()
-                    .failure,
+                    .stopReason,
             )
         }
         assertEquals(
@@ -642,7 +642,7 @@ class TestOutputsTest {
         assertContentEquals(der, chain.der(0))
 
         val counts = mutableMapOf(Rule.REVOKED to 3L)
-        val status = TestOutputs.revoktStatus().rejects(counts)
+        val status = TestOutputs.revoktCounters().rejects(counts)
         counts[Rule.REVOKED] = 9L
         assertEquals(3L, status.build().rejects.getValue(Rule.REVOKED))
 
@@ -698,7 +698,7 @@ class TestOutputsTest {
                 RevoktWarning::class.java,
                 SyncResult::class.java,
                 RevoktEvent::class.java,
-                RevoktStatus::class.java,
+                RevoktCounters::class.java,
                 TrustManagerStatus::class.java,
                 RevoktState::class.java,
                 FetchRequest::class.java,
@@ -887,15 +887,15 @@ class TestOutputsTest {
                 .installed(r.installed)
                 .sourceId(r.sourceId)
                 .dataset(r.dataset)
-                .failure(r.failure)
+                .stopReason(r.stopReason)
                 .httpStatus(r.httpStatus)
                 .cause(r.cause)
                 .warnings(r.warnings.map(::rebuild))
                 .build()
 
-        fun rebuild(s: RevoktStatus): RevoktStatus =
+        fun rebuild(s: RevoktCounters): RevoktCounters =
             TestOutputs
-                .revoktStatus()
+                .revoktCounters()
                 .evaluations(s.evaluations)
                 .rejects(s.rejects)
                 .wouldRejects(s.wouldRejects)
@@ -916,10 +916,10 @@ class TestOutputsTest {
                 .droppedRejectedEvents(s.droppedRejectedEvents)
                 .listenerFailures(s.listenerFailures)
                 .unevaluated(s.unevaluated)
-                .readinessWaits(s.readinessWaits)
-                .readinessTimeouts(s.readinessTimeouts)
-                .readinessWaitNanosTotal(s.readinessWaitNanosTotal)
-                .pendingEvaluations(s.pendingEvaluations)
+                .dataWaits(s.dataWaits)
+                .dataWaitTimeouts(s.dataWaitTimeouts)
+                .dataWaitNanosTotal(s.dataWaitNanosTotal)
+                .evaluationsWhilePending(s.evaluationsWhilePending)
                 .build()
 
         fun rebuild(t: TrustManagerStatus): TrustManagerStatus =
