@@ -56,21 +56,21 @@ class EvaluatorRuleModelTest {
         // STRICT rejects NO_SCTS and, past 30 days, STALE; NO_SCTS precedes STALE.
         val old = generation(31 * DAY)
         val strict = verdictOf(RevoktPolicy.STRICT, CrliteQueryResult.NO_SCTS, old)
-        assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), strict.rules)
-        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(strict).rule)
+        assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), strict.firedRules)
+        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(strict).rejectingRule)
         val exempting =
             RevoktPolicy.STRICT
                 .newBuilder()
                 .exempt(Rule.NO_SCTS, anchorIn(h.root))
                 .build()
         val v = verdictOf(exempting, CrliteQueryResult.NO_SCTS, old)
-        assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(listOf(Rule.NO_SCTS), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
         val both = exempting.newBuilder().exempt(Rule.STALE, anchorIn(h.root)).build()
         val accepted = verdictOf(both, CrliteQueryResult.NO_SCTS, old)
         assertIs<Verdict.Accepted>(accepted)
-        assertNull(accepted.rule)
-        assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), accepted.rules, "exempted rules still fired")
+        assertNull(accepted.rejectingRule)
+        assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), accepted.firedRules, "exempted rules still fired")
     }
 
     @Test
@@ -91,7 +91,7 @@ class EvaluatorRuleModelTest {
         assertEquals(KeyabilityClause.NAME, rig.detail(v).keyabilityClause)
         assertNull(v.crlite)
         assertEquals(emptyList(), engine.queries, "never queried")
-        assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
+        assertEquals(setOf(Rule.PARSE_FAILED), v.firedRules)
         assertIs<Verdict.Accepted>(v)
         // An issuer candidate outside the profile is not dropped: the path is found through it and queried under it.
         val w = h.w
@@ -110,7 +110,7 @@ class EvaluatorRuleModelTest {
         val issuerEngine = StubEngine.always(CrliteQueryResult.REVOKED)
         val found = EvaluatorRig(f, engine = issuerEngine).presented(f.presented)
         assertEquals(PathStatus.FOUND, found.path.status)
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(found).rule)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(found).rejectingRule)
         assertEquals(listOf(i6.keyHash), issuerEngine.queries.map { okio.ByteString.of(*it.issuerSpkiHash) })
     }
 
@@ -124,7 +124,7 @@ class EvaluatorRuleModelTest {
         val v = verdictOf(policy, generation = generation(4 * DAY))
         assertIs<Verdict.Accepted>(v)
         assertTrue(v.dataStates.getValue(Dataset.CRLITE).stale)
-        assertEquals(emptySet(), v.rules)
+        assertEquals(emptySet(), v.firedRules)
     }
 
     @Test
@@ -140,13 +140,13 @@ class EvaluatorRuleModelTest {
             "from a seed, a sync attempt completed since" to generation(4 * DAY, fromSeed = true, gateOpen = true),
         )) {
             val v = verdictOf(policy, generation = gen)
-            assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rule, case)
-            assertEquals(setOf(Rule.STALE), v.dataStates.getValue(Dataset.CRLITE).rules, case)
+            assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rejectingRule, case)
+            assertEquals(setOf(Rule.STALE), v.dataStates.getValue(Dataset.CRLITE).firedRules, case)
             val exempt = policy.newBuilder().exempt(Rule.STALE, anchorIn(h.root)).build()
             val e = verdictOf(exempt, generation = gen)
             assertIs<Verdict.Accepted>(e, case)
             assertEquals(listOf(Rule.STALE), e.findings.filterIsInstance<Finding.Exempted>().map { it.rule }, case)
-            assertEquals(setOf(Rule.STALE), e.dataStates.getValue(Dataset.CRLITE).rules, case)
+            assertEquals(setOf(Rule.STALE), e.dataStates.getValue(Dataset.CRLITE).firedRules, case)
         }
     }
 
@@ -154,7 +154,7 @@ class EvaluatorRuleModelTest {
     fun `a NO_SCTS chain under DEFAULT is Accepted`() {
         val v = verdictOf(crlite = CrliteQueryResult.NO_SCTS)
         assertIs<Verdict.Accepted>(v)
-        assertEquals(setOf(Rule.NO_SCTS), v.rules)
+        assertEquals(setOf(Rule.NO_SCTS), v.firedRules)
     }
 
     @Test
@@ -166,8 +166,8 @@ class EvaluatorRuleModelTest {
                 decidePresented = { _, _, _, _ -> throw IllegalStateException("walker") },
             )
         val v = rig.presented(chain)
-        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rule)
-        assertEquals(setOf(Rule.NO_DATA, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(v).rejectingRule)
+        assertEquals(setOf(Rule.NO_DATA, Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(PathStatus.NOT_WALKED, v.path.status)
         assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
         assertNull(v.crlite)

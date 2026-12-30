@@ -446,7 +446,7 @@ tests; **live checks** are informational.
   a NULL-vs-absent pair → `NOT_DER` with no finding;
   **(s1)** (o) with 62 related junk ahead of the honest intermediate and the attacker CA last → `Found` through the
   honest intermediate, `candidatesExplored = 64`, `REVOKED`; **(s2)** the same with 255 junk → `Budget`, no path,
-  `Rejected` with `rule ∈ {REVOKED, PATH_BUDGET_EXCEEDED}`, and `REVOKED ⇔ honestKey ∈ issuerSpkiSha256s` (only a
+  `Rejected` with `rejectingRule ∈ {REVOKED, PATH_BUDGET_EXCEEDED}`, and `REVOKED ⇔ honestKey ∈ issuerSpkiSha256s` (only a
   fallback path's key is evaluated); **(t)** the same with 300 junk → same expectation as (s2); **(i), (e) with 63
   junk, (s1), (s2), (t), (y) and (y2) present more than `MAX_PRESENTED` certificates and are walker-harness only; on
   every trust-manager path and `Revokt.evaluate` they are cut at step 3: `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`
@@ -464,7 +464,7 @@ tests; **live checks** are informational.
   under `exempt(ONECRL, anchorIn(A))` too; **(pl2)** I has a second certificate under anchor B, presented after the
   listed one → the re-walk finds `leaf → I_B → B`, clean: `Accepted`, `Verdict.path` that path, the hit kept as a
   `PathHit` with `onReportedPath = false`, `rewalkEnd` complete, `pathsFound = 2`; **(pl3)** path 1 carries a denylist
-  hit and path 2 a OneCRL hit, no third path → `Rejected(DENYLIST)` with `Verdict.path` path 1 and `rules` holding only
+  hit and path 2 a OneCRL hit, no third path → `Rejected(DENYLIST)` with `Verdict.path` path 1 and `firedRules` holding only
   `DENYLIST`; with path 1's hit OneCRL and `exempt(ONECRL, anchorIn(A))` → `Accepted` with `Finding.Exempted(ONECRL)`;
   **(pl4)** the leaf itself OneCRL-listed while I has two clean issuers → `Rejected(ONECRL)` with no re-walk
   (`rewalkEnd` absent, `pathsFound = 1`); **(pl5)** a `PLATFORM` chain with a listed intermediate and a clean
@@ -483,14 +483,14 @@ tests; **live checks** are informational.
   {DENYLIST, PARSE_FAILED}`, status `PARSE_FAILED(PRODUCER_UNKEYABLE)`, `keyabilityClause = EXTENSION`,
   `anchorSha256` A's, `issuerSpkiSha256s` empty, no `Finding.Crlite` and no engine query; the same with I OneCRL-listed
   and `exempt(ONECRL, anchorIn(A))` → `Accepted` with `Finding.Exempted(ONECRL)` under `DEFAULT`, `Rejected(PARSE_FAILED)`
-  under `STRICT`; **(pu2)** that leaf on a clean path → `Accepted` under `DEFAULT` with `rules = {PARSE_FAILED}` and
+  under `STRICT`; **(pu2)** that leaf on a clean path → `Accepted` under `DEFAULT` with `firedRules = {PARSE_FAILED}` and
   `pathsFound = 1`, `Rejected(PARSE_FAILED)` under `STRICT`; with no candidate for its issuer →
   `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never `NO_ISSUER`, `walkerReason = NO_CANDIDATE` and one `FallbackNotUsed`;
   **(pu3)** that leaf with (y)'s 254 decoys → `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)` with `keyabilityClause =
   EXTENSION`; over `MAX_PRESENTED` → `PATH_BUDGET_EXCEEDED` without a walk; a leaf that is not strict DER (a UTCTime
   `notBefore` in 1950) under the denylisted I → `Rejected(NOT_DER)`, no walk and no `PathHit`; **(np1)** leaf → X → I
   → A with X an extKeyUsage-limited sub-CA of I, which the walker refuses, and I listed by the denylist, OneCRL or the
-  CRLSet → that rule fires in both presets, `rules` = {it, `NO_ISSUER`}, one `PathHit(I, onReportedPath = false)`, the
+  CRLSet → that rule fires in both presets, `firedRules` = {it, `NO_ISSUER`}, one `PathHit(I, onReportedPath = false)`, the
   status, reason and empty reported path as without a listing; nothing listed → `NO_ISSUER` alone; **(np2)** the leaf and
   an unrelated presented certificate listed → both hit; **(np3)** a CRLSet serial listed under the key that signed
   the certificate, an anchor's that is not presented or a presented one's that is not next → `CRLSET`; under a presented
@@ -528,7 +528,7 @@ tests; **live checks** are informational.
   root in the snapshot → `Found`, `verifications = 3` (leaf/I1, I1/I2, I2/root; the junk is never explored because the store root sorts first at I2, which pins store-first ordering); **(z)** `NotFound` where only
   an unrelated presented certificate has an unsupported key OID, never a candidate → `NO_ISSUER(UNANCHORED)`, no
   `UnsupportedAlgorithm`; (aa) root-issued leaf with the root also presented → `pathsFound = 1`;
-  (ab) `PARSE_FAILED` leaf (strict-DER TLVs, a `Certificate` nested in a SEQUENCE) with no CRLite generation → `rules = {PARSE_FAILED, NO_DATA}`, `rule = NO_DATA`;
+  (ab) `PARSE_FAILED` leaf (strict-DER TLVs, a `Certificate` nested in a SEQUENCE) with no CRLite generation → `firedRules = {PARSE_FAILED, NO_DATA}`, `rejectingRule = NO_DATA`;
   (ac) a custom delegate's misclassification (on both default delegates every honest issuer
   is related, since `X500Principal`'s canonical form hex-encodes TeletexString and both platforms
   chain by it): issuer unrelated by encoding, the TeletexString difference on the issuer certificate's subject, not
@@ -539,10 +539,10 @@ tests; **live checks** are informational.
   15); (ad) leaf,
   honest issuer unrelated by encoding, six same-name mutually cross-signing junk certificates ahead →
   `Budget`, `candidatesExplored = 256`, `usedFallback = true`,
-  `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, `rule = REVOKED`, the fallback's honest key alone in
+  `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, `rejectingRule = REVOKED`, the fallback's honest key alone in
   `issuerSpkiSha256s`; with the fallback disabled the
   same walk → `PATH_BUDGET_EXCEEDED`, `usedFallback = false`, `FallbackNotUsed(DISABLED)`, no key evaluated, so
-  `rule = PATH_BUDGET_EXCEEDED`; (ae) platform
+  `rejectingRule = PATH_BUDGET_EXCEEDED`; (ae) platform
   accepts, walker `UNANCHORED` and fallback fails → `NO_ISSUER(PLATFORM_ONLY)`,
   `walkerReason = UNANCHORED`, `FallbackNotUsed(FAILED)`; (af) 9 presented certificates with a link the walker cannot reproduce
   (custom delegate) → fallback skipped, `PATH_BUDGET_EXCEEDED`; with the fallback disabled → `PATH_BUDGET_EXCEEDED`
@@ -690,7 +690,7 @@ tests; **live checks** are informational.
   engine whose `query` throws on the second key → `ENGINE_ERROR(BOUNDARY)` with `engineName` null, the first key's
   finding kept and no third query.
 - **`Rule` model tests** (tagged by milestone: **0.1** the enum, preset tables, golden fixture, the `revokt-engine` jvmMain `Rule → BasicReason` map and precedence; **0.2** everything that needs `evaluate` alone; **0.3** exceptions, counters, the shadow policy, listeners and the Java compile; revision 49 moved the parts of [0.2] items that need 0.3 machinery to [0.3]): [0.1] both preset tables are total over `Rule.entries`, the two status-map ranges are subsets of it, the `Rule → BasicReason` map is total, and the `RevoktStatus` and `RevoktEvent` rule-keyed maps are zero-filled over `Rule.entries`; `entries == entries.sortedBy { ruleClass }`; the golden growability fixture diff is
-  additive; the `PathStatus → Rule` and `CrliteQueryResult → Rule` tables; `parseFailed` zero-filled over the `PARSE_FAILED` `PathReason`s; [0.2] `Verdict.rule` is the
+  additive; the `PathStatus → Rule` and `CrliteQueryResult → Rule` tables; `parseFailed` zero-filled over the `PARSE_FAILED` `PathReason`s; [0.2] `Verdict.rejectingRule` is the
   first fired non-exempted `REJECT` rule; a leaf failing K5 →
   `PARSE_FAILED(PRODUCER_UNKEYABLE)` with `keyabilityClause = NAME` in the decision's detail and `crlite == null` (a
   leaf failing K6 is `NOT_DER`, strict DER coming first), and an issuer candidate outside the profile not dropped;
@@ -698,14 +698,14 @@ tests; **live checks** are informational.
   (`StrictDerTest`); per-dataset
   `NO_DATA` and `STALE` with a fresh CRLite and a 30-day-old OneCRL generation (M2) fire nothing;
   `DEFAULT.newBuilder().rule(STALE, REJECT)` with 4-day-old data → `Accepted`, `DataState.stale`,
-  `rules` empty; the same with `rejectStaleAfter(CRLITE, 3 d)` on a generation that is not `fromSeed` (or, when `fromSeed`, after a sync attempt has completed since the seed install: persisted `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`) → `Rejected(STALE)`, and with `exempt(STALE, anchorIn(privateCa))` a chain under that anchor → `Accepted` with `Finding.Exempted(STALE)`;
-  `dataStates[CRLITE].rules == {STALE}`; a `NO_SCTS` chain under `DEFAULT` → `Accepted`;
+  `firedRules` empty; the same with `rejectStaleAfter(CRLITE, 3 d)` on a generation that is not `fromSeed` (or, when `fromSeed`, after a sync attempt has completed since the seed install: persisted `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`) → `Rejected(STALE)`, and with `exempt(STALE, anchorIn(privateCa))` a chain under that anchor → `Accepted` with `Finding.Exempted(STALE)`;
+  `dataStates[CRLITE].firedRules == {STALE}`; a `NO_SCTS` chain under `DEFAULT` → `Accepted`;
   `requiredDatasets = {CRLITE}`, no generation after the start task completed (`pending == false`), and a walker that throws → `Rejected(NO_DATA)` with
-  `rules == {ENGINE_ERROR, NO_DATA}`; the golden fixture accepts the `ALLOW → REJECT` flip exactly
+  `firedRules == {ENGINE_ERROR, NO_DATA}`; the golden fixture accepts the `ALLOW → REJECT` flip exactly
   once per rule and preset and rejects a second; [0.3] the parts of former [0.2] items that need 0.3
   machinery (revision 49): `parseFailed.values.sum() == fired[PARSE_FAILED]`; `rejects` sums equal rejection counts; a `NOT_DER` verdict counts in
   `wouldRejects[NOT_DER]` under `OBSERVE` and never in `parseFailed`, unless step 8 left it on an unkeyable leaf (onecrl.md §4, B177), whose kept `PARSE_FAILED`
-  counts as `PRODUCER_UNKEYABLE`, and whose `Verdict.rule`, so its `wouldRejects` key, is the first rejecting one
+  counts as `PRODUCER_UNKEYABLE`, and whose `Verdict.rejectingRule`, so its `wouldRejects` key, is the first rejecting one
   (`StatusCountersTest`); the K5 leaf above on a repeated evaluation → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
   `DEFAULT`/`ENFORCE` with a `NO_SCTS` chain → `Accepted`, `shadowVerdict` is `Rejected(NO_SCTS)`,
   `shadowWouldRejects[NO_SCTS] == 1`, `rejects` unchanged, one event; `RevoktCertificateException.cause.reason` equals
@@ -884,7 +884,7 @@ tests; **live checks** are informational.
     checked by `JcaSignatureVerifier`]: two `builder()` calls → distinct builders, each with its own in-memory store
     and engine (`name == "fake"`, `formats` empty); the preset → `validate(ENFORCE)` only V `NO_REVOCATION_SOURCE`, `build()` and `start()`
     succeed with no `channel`, and `state.value.ready` is true after `start()`; a second `build()` of one builder →
-    throws; a chain the delegate accepts under `ENFORCE` → `Accepted` with `rules` empty; a chain the delegate rejects → the delegate's `CertificateException`, no
+    throws; a chain the delegate accepts under `ENFORCE` → `Accepted` with `firedRules` empty; a chain the delegate rejects → the delegate's `CertificateException`, no
     verdict; the preset with a `channel` and a seed added → `start()` succeeds under `ENFORCE` and `OBSERVE` with
     `SEED_UNREADABLE` on `warnings` and no generation, and with
     a `channel` and `remoteSettings` added → `validate(ENFORCE)` holds V `FORMAT_UNSUPPORTED` as an `ERROR`.
@@ -908,7 +908,7 @@ tests; **live checks** are informational.
     from the same properties (each output type an evaluation, a sync or the state flow produces, read from a `FakeRevokt`
     instance or a revokt-engine evaluation, rebuilt property by property), and one built with only the factory's
     arguments has the stated starting values (`timeoutMillis == FETCH_TIMEOUT`; `RevoktStatus`'s maps zero-filled);
-    `rejected(rule, path)` → `rules == {rule}`; `revoktEvent(…)` → `rejectedUnderEnforce` true exactly for a `Rejected` verdict
+    `rejected(rule, path)` → `firedRules == {rule}`; `revoktEvent(…)` → `rejectedUnderEnforce` true exactly for a `Rejected` verdict
     under `ENFORCE`; an `ExemptionContext` host of `"Foo.Example."` → `"foo.example"`; `presentedChain` with a second
     certificate that does not parse → `parsed(1)` false and its other fields empty; each check of testing.md's
     "Checks" list → `IllegalArgumentException`, and a value revokt would never produce (`ready` true in `CREATED`)
@@ -1524,7 +1524,7 @@ related candidates only, a certificate repeating the leaf's raw subject and raw 
 so the result does not depend on the presented order; depth ≤ `MAX_DEPTH`; no other limits; the fuzzer runs both
 walkers with the platform canonicaliser) → `refKeys`, and `refKeysByName` over name-related links only (the
 walker's loop skip can cut a path whose repeated certificate was related to its child by SKI alone, a path neither
-reference builds; over name-related links a repeat can always be cut out, so `refKeysByName` is exact); a CRLite stub mapping the honest key to `REVOKED` in half the runs and every other key to `NOT_ENROLLED` (so `rules` is predictable under `Recover(CertifiedBy)`); a fake
+reference builds; over name-related links a repeat can always be cut out, so `refKeysByName` is exact); a CRLite stub mapping the honest key to `REVOKED` in half the runs and every other key to `NOT_ENROLLED` (so `firedRules` is predictable under `Recover(CertifiedBy)`); a fake
 `PathBuilderFallback` equal to the reference. From 0.4 (B149) the reference also takes the preload certificates as
 candidates, after the anchors and the presented ones, and gives `refPreloadKeys` and `refPreloadKeysByName`, the keys of
 the paths that end at a preload certificate from which no anchor is reachable; an L1/L2 stub holds `listed`, empty in
@@ -1543,8 +1543,8 @@ anchor). Properties:
   (a `Budget` walk stops before its first path, so it carries no key).
 - **P3 never-improve** (attacker mutations only, under `DEFAULT`, with the CRLite stub always
   holding data; honest is the world with its world mutations only): honest `Rejected ⇒` mutated `Rejected` with
-  `rule ∈ {REVOKED, PATH_BUDGET_EXCEEDED, NOT_DER}`; if no limit was hit, `(mutated is Rejected, mutated.rule) ==
-  (honest is Rejected, honest.rule)`, unless the mutated decision is `NOT_DER` under a `ReEncode` that replaces a
+  `rejectingRule ∈ {REVOKED, PATH_BUDGET_EXCEEDED, NOT_DER}`; if no limit was hit, `(mutated is Rejected, mutated.rejectingRule) ==
+  (honest is Rejected, honest.rejectingRule)`, unless the mutated decision is `NOT_DER` under a `ReEncode` that replaces a
   certificate (a rewrite of the unsigned envelope, which an on-path attacker can cause and which only rejects), where a limit is a `Budget` walk or a `PATH_BUDGET_EXCEEDED` decision of either world, of
   either reason (`FALLBACK_LIMIT` included: attacker certificates can take a chain without a path past
   `FALLBACK_MAX_PRESENTED`). Not under `Recover(leaf, CertifiedBy(anchor))`: an anchor-certified CA for a recovered key

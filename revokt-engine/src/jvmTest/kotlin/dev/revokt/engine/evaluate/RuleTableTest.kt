@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 /**
  * The rule table of decision step 8 (spec §4 "Status-to-rule mappings", "Key aggregation (L3, M1)", "Path
  * aggregation", "Data rules"; §5.1 step 8; §5.5's three `ENGINE_ERROR` producers; §8): one row per rule in precedence,
- * each row against the 0.1 mapping tables, key aggregation, the path-level rules and `Verdict.rule`'s precedence over
+ * each row against the 0.1 mapping tables, key aggregation, the path-level rules and `Verdict.rejectingRule`'s precedence over
  * every set of fired rules.
  */
 @OptIn(RevoktTestingApi::class)
@@ -45,7 +45,7 @@ class RuleTableTest {
                     Finding.DataState
                         .Builder()
                         .dataset(Dataset.CRLITE)
-                        .rules(dataRules)
+                        .firedRules(dataRules)
                         .build(),
             ),
             boundaryError,
@@ -244,8 +244,8 @@ class RuleTableTest {
                 val exempted = fired.filterTo(HashSet()) { random.nextInt(3) == 0 }
                 val list = fired.map { FiredRule(it, outcomes.getValue(it)) }
                 val want = rules.firstOrNull { it in fired && outcomes[it] == Outcome.REJECT && it !in exempted }
-                assertEquals(want, verdictRule(list, exempted), "$list exempted $exempted")
-                assertEquals(want, verdictRule(list.reversed(), exempted), "reversed $list exempted $exempted")
+                assertEquals(want, rejectingRule(list, exempted), "$list exempted $exempted")
+                assertEquals(want, rejectingRule(list.reversed(), exempted), "reversed $list exempted $exempted")
             }
         }
     }
@@ -255,10 +255,10 @@ class RuleTableTest {
         for ((i, first) in Rule.PRECEDENCE.withIndex()) {
             for (second in Rule.PRECEDENCE.drop(i + 1)) {
                 val both = listOf(FiredRule(second, Outcome.REJECT), FiredRule(first, Outcome.REJECT))
-                assertEquals(first, verdictRule(both, emptySet()), "$first before $second")
-                assertEquals(second, verdictRule(both, setOf(first)), "$first exempted")
-                assertNull(verdictRule(both, setOf(first, second)), "both exempted")
-                assertEquals(second, verdictRule(listOf(FiredRule(first, Outcome.ALLOW)) + both.take(1), emptySet()))
+                assertEquals(first, rejectingRule(both, emptySet()), "$first before $second")
+                assertEquals(second, rejectingRule(both, setOf(first)), "$first exempted")
+                assertNull(rejectingRule(both, setOf(first, second)), "both exempted")
+                assertEquals(second, rejectingRule(listOf(FiredRule(first, Outcome.ALLOW)) + both.take(1), emptySet()))
             }
         }
     }

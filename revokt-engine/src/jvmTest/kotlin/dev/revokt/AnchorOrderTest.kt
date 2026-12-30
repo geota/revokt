@@ -112,7 +112,7 @@ class AnchorOrderTest {
             if (first === p) {
                 assertIs<Verdict.Accepted>(v, "$f")
             } else {
-                assertEquals(Rule.NOT_ENROLLED, assertIs<Verdict.Rejected>(v, "$f").rule)
+                assertEquals(Rule.NOT_ENROLLED, assertIs<Verdict.Rejected>(v, "$f").rejectingRule)
             }
         }
     }

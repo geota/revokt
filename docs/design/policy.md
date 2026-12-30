@@ -285,13 +285,13 @@ Otherwise another root can give another answer.
            if (rejected == shadow is Verdict.Rejected) return
            if (rejected) return count("newly accepted", event.host)
            val exempted = shadow.findings.filterIsInstance<Finding.Exempted>().map { it.rule }
-           val causes = shadow.rules.filter { next.outcome(it) == Outcome.REJECT && it !in exempted }
+           val causes = shadow.firedRules.filter { next.outcome(it) == Outcome.REJECT && it !in exempted }
            count("newly rejected by $causes", event.host)
        }
    }, executor)
    ```
 
-   `shadow.rules` also holds rules that are allowed or exempted, hence the filter. A newly accepted host is possible
+   `shadow.firedRules` also holds rules that are allowed or exempted, hence the filter. A newly accepted host is possible
    (evaluation.md §7). `status()` counts lost events in `droppedEvents` and `droppedRejectedEvents`, for all listeners together.
 
 **During**

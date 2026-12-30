@@ -121,7 +121,7 @@ class MtcRouteTest {
             assertEquals(name, setOf(PolicyRule.MTC_UNCHECKED), fired(accepting(), call))
             val strict = started(RevoktPolicy.STRICT).trustManager(accepting())
             val e = assertThrows(name, RevoktCertificateException::class.java) { call(strict) }
-            assertEquals(name, PolicyRule.MTC_UNCHECKED, (e.verdict as Verdict.Rejected).rule)
+            assertEquals(name, PolicyRule.MTC_UNCHECKED, (e.verdict as Verdict.Rejected).rejectingRule)
         }
     }
 
@@ -146,11 +146,11 @@ class MtcRouteTest {
         val evaluator = started().evaluator
         val path = listOf(leaf.encoded, ca.encoded)
         val verified = evaluator.evaluate(EvaluationRequest.Builder().verifiedPath(path).build())
-        assertEquals(setOf(PolicyRule.MTC_UNCHECKED), verified.rules)
+        assertEquals(setOf(PolicyRule.MTC_UNCHECKED), verified.firedRules)
         assertNull(verified.path.reason)
         for (presented in listOf(path, path.take(1))) {
             val walked = evaluator.evaluate(EvaluationRequest.Builder().presented(presented).build())
-            assertEquals(setOf(PolicyRule.PARSE_FAILED), walked.rules)
+            assertEquals(setOf(PolicyRule.PARSE_FAILED), walked.firedRules)
             assertEquals(PathReason.PRODUCER_UNKEYABLE, walked.path.reason)
         }
     }

@@ -139,7 +139,7 @@ class CtDecisionOracleTest {
                     CtStatus.LIST_UNUSABLE -> Rule.CT_LIST_UNUSABLE
                     else -> Rule.CT_UNVERIFIED
                 }
-            assertEquals(setOfNotNull(fires, Rule.MTC_UNCHECKED.takeIf { case.mtc }), v.rules, "$case")
+            assertEquals(setOfNotNull(fires, Rule.MTC_UNCHECKED.takeIf { case.mtc }), v.firedRules, "$case")
             // STRICT accepts exactly where the SCTs suffice or CT has no say.
             assertEquals(fires == null && !case.mtc, v is Verdict.Accepted, "$case")
             assertTrue(evaluate(case, RevoktPolicy.DEFAULT) is Verdict.Accepted, "$case")

@@ -268,7 +268,7 @@ internal class CrliteRuntimeTest : SeedFixture() {
             assertEquals(runtime.crlite().generationId, state.generationId)
             assertTrue(state.fromSeed)
             if (revoked) {
-                assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(verdict).rule)
+                assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(verdict).rejectingRule)
             } else {
                 assertIs<Verdict.Accepted>(verdict)
             }

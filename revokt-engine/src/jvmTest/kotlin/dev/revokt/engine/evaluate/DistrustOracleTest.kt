@@ -351,7 +351,7 @@ class DistrustOracleTest : NoPathFixtures() {
                 ) { decideOver(f, stepFour = StepFour(host, paths))(it) }
             val e = run.evaluate(keepAnswers = true)
             val verdict: Verdict = if (shadow) assertNotNull(e.shadow(policy.form)) else e.verdict
-            if (verdict.path.status != PathStatus.FOUND) return Outcome(NO_PATH, verdict.rules, questions)
+            if (verdict.path.status != PathStatus.FOUND) return Outcome(NO_PATH, verdict.firedRules, questions)
             val reported =
                 e
                     .detail()
@@ -362,7 +362,7 @@ class DistrustOracleTest : NoPathFixtures() {
             // The shadow's own path shows in its anchor alone; a path named without its root ends at the CA.
             val ends = roots.withIndex().associate { (i, r) -> r.bytesHash to i } + byHash
             val shown = if (anchor == null) reported else ends[anchor]
-            return Outcome(assertNotNull(shown), verdict.rules, questions)
+            return Outcome(assertNotNull(shown), verdict.firedRules, questions)
         }
     }
 

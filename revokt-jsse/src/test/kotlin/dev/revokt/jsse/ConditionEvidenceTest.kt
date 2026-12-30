@@ -89,13 +89,17 @@ class ConditionEvidenceTest : EvidenceFixtures() {
             revokt.policy = policy(p256("ISSUER_ADDED"))
             assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform), "shipped")
             revokt.policy = policy(p256("ISSUER_SYSTEM"))
-            assertEquals(setOf(Rule.DISTRUST_CONDITION), revokt.evaluate(chain, null, platform).rules)
+            assertEquals(setOf(Rule.DISTRUST_CONDITION), revokt.evaluate(chain, null, platform).firedRules)
         }
         started(null, listOf(rsaRoot.certificate)).use { revokt ->
             revokt.evaluate(chain, null, platform)
             for (position in listOf("ISSUER_ADDED", "ISSUER_SYSTEM")) {
                 revokt.policy = policy(p256(position))
-                assertEquals(setOf(Rule.DISTRUST_CONDITION), revokt.evaluate(chain, null, platform).rules, position)
+                assertEquals(
+                    setOf(Rule.DISTRUST_CONDITION),
+                    revokt.evaluate(chain, null, platform).firedRules,
+                    position,
+                )
             }
         }
     }
@@ -135,10 +139,14 @@ class ConditionEvidenceTest : EvidenceFixtures() {
         val trust = Ships(null)
         started(system, null, trust).use { revokt ->
             val manager = revokt.trustManager(platform)
-            assertEquals(setOf(Rule.DISTRUST_CONDITION), revokt.evaluate(chain, null, platform).rules)
+            assertEquals(setOf(Rule.DISTRUST_CONDITION), revokt.evaluate(chain, null, platform).firedRules)
             trust.roots = listOf(rsaRoot.certificate)
             manager.refreshAnchors().get(10, TimeUnit.SECONDS)
-            assertEquals(setOf(Rule.DISTRUST_CONDITION), revokt.evaluate(chain, null, platform).rules, "may be dropped")
+            assertEquals(
+                setOf(Rule.DISTRUST_CONDITION),
+                revokt.evaluate(chain, null, platform).firedRules,
+                "may be dropped",
+            )
             val digest = MessageDigest.getInstance("SHA-256").digest(root.certificate.encoded)
             val own = Exemption.anchorIn(listOf(digest))
             revokt.policy = policy(system).newBuilder().exempt(Rule.DISTRUST_CONDITION, own).build()
@@ -152,7 +160,7 @@ class ConditionEvidenceTest : EvidenceFixtures() {
         manager: RevoktTrustManager,
         shadow: Boolean,
     ): Set<Rule> {
-        if (!shadow) return revokt.evaluate(chain, null, platform).rules
+        if (!shadow) return revokt.evaluate(chain, null, platform).firedRules
         val before = revokt.status().shadowWouldRejects
         manager.checkServerTrusted(chain.toTypedArray(), "UNKNOWN")
         return revokt
@@ -176,7 +184,7 @@ class ConditionEvidenceTest : EvidenceFixtures() {
             for ((at, served) in chains) {
                 assertTrue(accepts(platform, served), at)
                 val v = assertIs<Verdict.Rejected>(revokt.evaluate(served, null, platform), at)
-                assertEquals(setOf(Rule.DISTRUST_CONDITION), v.rules, at)
+                assertEquals(setOf(Rule.DISTRUST_CONDITION), v.firedRules, at)
                 val found = v.findings.filterIsInstance<Finding.DistrustedCertificate>()
                 assertEquals(2, found.count { it.onReportedPath && it.isIssuer }, "$at: $found")
                 assertRefused(guarded, Case(at, served, PathStatus.FOUND), platform)
@@ -205,7 +213,7 @@ class ConditionEvidenceTest : EvidenceFixtures() {
             for ((position, rejects) in listOf("ISSUER_SYSTEM" to system, "ISSUER_ADDED" to added)) {
                 started(p256(position), ships).use { revokt ->
                     val v = revokt.evaluate(chain, null, platform)
-                    assertEquals(rejects, v is Verdict.Rejected, "$position, ${ships?.size}: ${v.rules}")
+                    assertEquals(rejects, v is Verdict.Rejected, "$position, ${ships?.size}: ${v.firedRules}")
                 }
             }
         }

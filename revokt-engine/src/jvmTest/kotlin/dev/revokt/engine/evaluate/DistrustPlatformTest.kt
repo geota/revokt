@@ -85,7 +85,7 @@ class DistrustPlatformTest : NoPathFixtures() {
     }
 
     private fun Evaluated.rules(rejected: Boolean): Set<Rule> =
-        if (rejected) assertIs<Verdict.Rejected>(verdict).rules else assertIs<Verdict.Accepted>(verdict).rules
+        if (rejected) assertIs<Verdict.Rejected>(verdict).firedRules else assertIs<Verdict.Accepted>(verdict).firedRules
 
     @Test
     fun `a dated path reported in place of a clean one fires the rules of its own hits`() {
@@ -107,8 +107,8 @@ class DistrustPlatformTest : NoPathFixtures() {
                         answer = { it },
                     )
                 val at = "$dataset lists ${listed.label}"
-                assertEquals(setOf(rule, Rule.DISTRUST_AFTER), assertIs<Verdict.Rejected>(e.verdict, at).rules, at)
-                assertEquals(rule, assertIs<Verdict.Rejected>(e.verdict).rule, at)
+                assertEquals(setOf(rule, Rule.DISTRUST_AFTER), assertIs<Verdict.Rejected>(e.verdict, at).firedRules, at)
+                assertEquals(rule, assertIs<Verdict.Rejected>(e.verdict).rejectingRule, at)
                 assertEquals(a.bytesHash, e.detail().reportedPathSha256s.last(), at)
             }
         }
@@ -121,7 +121,7 @@ class DistrustPlatformTest : NoPathFixtures() {
         assertEquals(setOf(Rule.DISTRUST_AFTER), refused.rules(rejected = true))
         assertEquals(hashes(end, i, a), refused.detail().reportedPathSha256s)
         assertEquals(1, asked)
-        assertEquals(setOf(Rule.DISTRUST_AFTER), assertNotNull(refused.shadow(RevoktPolicy.STRICT.form)).rules)
+        assertEquals(setOf(Rule.DISTRUST_AFTER), assertNotNull(refused.shadow(RevoktPolicy.STRICT.form)).firedRules)
         val accepted = run(listOf(end, i, iB), chain = chain) { it }
         assertEquals(emptySet(), accepted.rules(rejected = false))
         assertEquals(hashes(end, iB, b), accepted.detail().reportedPathSha256s)
@@ -184,7 +184,7 @@ class DistrustPlatformTest : NoPathFixtures() {
                 val e = run(presented, chain = chain)
                 assertTrue(Rule.NOT_DER in e.rules(rejected = true))
                 assertEquals(PathStatus.NOT_DER, e.verdict.path.status)
-                assertTrue(Rule.NOT_DER in assertNotNull(e.shadow(RevoktPolicy.STRICT.form)).rules)
+                assertTrue(Rule.NOT_DER in assertNotNull(e.shadow(RevoktPolicy.STRICT.form)).firedRules)
                 val hit =
                     assertNotNull(
                         e.verdict.findings
@@ -327,11 +327,11 @@ class DistrustPlatformTest : NoPathFixtures() {
                     setOf(Rule.DISTRUST_AFTER, unchecked, Rule.PATH_BUDGET_EXCEEDED) + own,
                     e.rules(rejected = true),
                 )
-                assertEquals(Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(e.verdict).rule)
+                assertEquals(Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(e.verdict).rejectingRule)
                 assertEquals(dates.size, e.pastDate().size)
                 assertEquals(dates, e.pastDate().toSet())
                 val shadow = assertNotNull(e.shadow(lenient.form))
-                assertEquals(e.verdict.rules, assertIs<Verdict.Rejected>(shadow).rules)
+                assertEquals(e.verdict.firedRules, assertIs<Verdict.Rejected>(shadow).firedRules)
                 // The budget had left no path before the platform's own was looked at, so CT has none to judge.
                 assertNull(CtFixtures.ct(e.verdict))
                 assertNull(CtFixtures.ct(shadow))
@@ -382,7 +382,7 @@ class DistrustPlatformTest : NoPathFixtures() {
                     chain = { ders(end, loose, a) },
                 )
             assertTrue(Rule.CT_UNVERIFIED in e.rules(rejected = true))
-            assertEquals(dates.size == 2, Rule.NOT_DER in e.verdict.rules)
+            assertEquals(dates.size == 2, Rule.NOT_DER in e.verdict.firedRules)
         }
     }
 
@@ -417,7 +417,7 @@ class DistrustPlatformTest : NoPathFixtures() {
         // A shadow takes the answer over, and one with a path of its own finds the signatures verified.
         for (shadow in listOf(lenient, lenient.distrusting(Conditions.P256_ISSUERS))) {
             val v = assertNotNull(e.shadow(shadow.form))
-            assertTrue(Rule.NOT_DER in v.rules)
+            assertTrue(Rule.NOT_DER in v.firedRules)
             assertEquals(CtFixtures.finding(CtStatus.MET), CtFixtures.ct(v))
             assertEquals(3, logs.calls.size)
         }
@@ -460,7 +460,7 @@ class DistrustPlatformTest : NoPathFixtures() {
                 .build()
         val refused = run(listOf(end, i), policy = exempt, chain = { refuse() })
         assertEquals(setOf(Rule.DISTRUST_AFTER, unchecked), refused.rules(rejected = true))
-        assertEquals(Rule.DISTRUST_AFTER, assertIs<Verdict.Rejected>(refused.verdict).rule)
+        assertEquals(Rule.DISTRUST_AFTER, assertIs<Verdict.Rejected>(refused.verdict).rejectingRule)
         val named = run(listOf(end, i), policy = exempt, chain = { ders(end, i, a) })
         assertEquals(setOf(Rule.DISTRUST_AFTER), named.rules(rejected = false))
     }
@@ -523,7 +523,7 @@ class DistrustPlatformTest : NoPathFixtures() {
         assertTrue(Rule.DENYLIST in enforced.rules(rejected = true))
         val plain = run(listOf(end, old, iB), snapshot = lists, chain = { refuse() })
         val shadow = assertNotNull(plain.shadow(policy.form))
-        assertTrue(Rule.DENYLIST in assertIs<Verdict.Rejected>(shadow).rules)
+        assertTrue(Rule.DENYLIST in assertIs<Verdict.Rejected>(shadow).firedRules)
     }
 
     @Test
@@ -582,7 +582,7 @@ class DistrustPlatformTest : NoPathFixtures() {
         assertEquals(setOf(Rule.DISTRUST_AFTER), e.rules(rejected = true))
         assertEquals(hashes(end, iB, b), e.detail().reportedPathSha256s)
         val plain = run(listOf(end, old, iB), snapshot = dates, chain = { refuse() }) { it }
-        assertEquals(setOf(Rule.DISTRUST_AFTER), assertIs<Verdict.Rejected>(plain.shadow(policy.form)).rules)
+        assertEquals(setOf(Rule.DISTRUST_AFTER), assertIs<Verdict.Rejected>(plain.shadow(policy.form)).firedRules)
     }
 
     @Test
@@ -622,7 +622,7 @@ class DistrustPlatformTest : NoPathFixtures() {
                 Run(f.presented, RevoktPolicy.DEFAULT, dated, host = "h.test") { now ->
                     decideOver(f, stepFour = StepFour("h.test", paths))(now)
                 }.evaluate().verdict
-            assertEquals(rules, v.rules)
+            assertEquals(rules, v.firedRules)
         }
     }
 
@@ -772,7 +772,7 @@ class DistrustPlatformTest : NoPathFixtures() {
                 val v = world.evaluate(policy(RevoktPolicy.DEFAULT, lists, Outcome.ALLOW)).verdict
                 if (v is Verdict.Accepted && world.valid.all(world::dated)) {
                     open++
-                    assertTrue(unchecked in v.rules, "$name: every path of the platform's is dated")
+                    assertTrue(unchecked in v.firedRules, "$name: every path of the platform's is dated")
                     assertTrue(mode != Mode.HOST, "$name: the platform named a dated path")
                 }
             }
@@ -795,7 +795,7 @@ class DistrustPlatformTest : NoPathFixtures() {
                 rejected++
                 assertIs<Verdict.Rejected>(with.verdict, name)
             }
-            assertEquals(with.verdict.rules, assertNotNull(with.shadow(strictest.form)).rules, name)
+            assertEquals(with.verdict.firedRules, assertNotNull(with.shadow(strictest.form)).firedRules, name)
         }
         assertTrue(rejected > 500, "$rejected rejected")
     }

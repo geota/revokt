@@ -113,7 +113,7 @@ class ConditionRouteTest {
             val delegate = delegate(accepts = false)
             val manager = trustManager(delegate, condition)
             val e = assertThrows(name, RevoktCertificateException::class.java) { call(manager) }
-            assertEquals(name, PolicyRule.DISTRUST_CONDITION, (e.verdict as Verdict.Rejected).rule)
+            assertEquals(name, PolicyRule.DISTRUST_CONDITION, (e.verdict as Verdict.Rejected).rejectingRule)
             assertEquals(name, listOf(HOST to chain.toList(), HOST to other), delegate.calls)
         }
     }
@@ -135,7 +135,7 @@ class ConditionRouteTest {
                 }
             val manager = trustManager(delegate, condition)
             val e = assertThrows(name, RevoktCertificateException::class.java) { call(manager) }
-            assertEquals(name, PolicyRule.DISTRUST_CONDITION, (e.verdict as Verdict.Rejected).rule)
+            assertEquals(name, PolicyRule.DISTRUST_CONDITION, (e.verdict as Verdict.Rejected).rejectingRule)
             // The walk's own first path, at no host, is asked about too.
             val asked = listOf(chain.toList(), other) + listOf(first).filter { name == hostless.first }
             assertEquals(name, asked, delegate.calls.map { it.second })

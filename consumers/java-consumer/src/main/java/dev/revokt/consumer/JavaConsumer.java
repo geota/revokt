@@ -58,7 +58,7 @@ import javax.net.ssl.X509TrustManager;
  * rows). It sees the limits as static fields and the closed enums as plain enums; builds a policy with
  * {@code staleness} and {@code rejectStaleAfter(Dataset, Duration)} and an {@link Exemption} written as a lambda over
  * {@link ExemptionContext}; registers a {@link RevoktListener} that implements only {@code onVerdict}; reads
- * {@code verdict.getRule()}, non-null on {@code Rejected}; and drives the 0.3 facade: {@code startAsync},
+ * {@code verdict.getRejectingRule()}, non-null on {@code Rejected}; and drives the 0.3 facade: {@code startAsync},
  * {@code trustManager}, {@code trustManager(d)}, {@code sslContext}, {@code readyFuture}, {@code syncBlocking},
  * {@code addListener} and {@code status()}. Every preset passes {@code validate(ENFORCE)} with no {@code ERROR} on the live builder, and the
  * {@code @JvmSynthetic} members stay out of Java's reach.
@@ -177,12 +177,12 @@ public final class JavaConsumer {
             if (!(rejected instanceof Verdict.Rejected)) {
                 throw new IllegalStateException("STRICT accepted a chain with no path: " + rejected);
             }
-            Rule rule = rejected.getRule();
+            Rule rule = rejected.getRejectingRule();
             if (rule != Rule.NO_ISSUER) {
-                throw new IllegalStateException("Rejected.getRule() is not NO_ISSUER from Java: " + rule);
+                throw new IllegalStateException("Rejected.getRejectingRule() is not NO_ISSUER from Java: " + rule);
             }
             Verdict exempted = revokt.evaluate(chain, EXEMPT_HOST, delegate);
-            if (!(exempted instanceof Verdict.Accepted) || exempted.getRule() != null) {
+            if (!(exempted instanceof Verdict.Accepted) || exempted.getRejectingRule() != null) {
                 throw new IllegalStateException("the lambda exemption did not apply: " + exempted);
             }
             boolean sawExempted = false;

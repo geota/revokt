@@ -59,10 +59,14 @@ class ShadowConditionTest {
                     val before = evaluated.verdict.toString()
                     val v = assertNotNull(evaluated.shadow(none.distrusting(shadow).form))
                     val at = "$enforced, $shadow"
-                    assertEquals(alone.rules, v.rules, at)
+                    assertEquals(alone.firedRules, v.firedRules, at)
                     assertEquals(alone.path, v.path, at)
                     assertEquals(alone.findings, v.findings, at)
-                    assertEquals((alone as? Verdict.Rejected)?.rule, (v as? Verdict.Rejected)?.rule, at)
+                    assertEquals(
+                        (alone as? Verdict.Rejected)?.rejectingRule,
+                        (v as? Verdict.Rejected)?.rejectingRule,
+                        at,
+                    )
                     assertEquals(before, evaluated.verdict.toString(), "the enforced verdict is untouched")
                 }
             }
@@ -87,7 +91,7 @@ class ShadowConditionTest {
         val evaluated = run(none, engine = engine).evaluate(keepAnswers = true)
         assertIs<Verdict.Accepted>(evaluated.verdict)
         val shadow = evaluated.shadow(none.distrusting(P256_ISSUERS).form)
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(shadow).rule)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(shadow).rejectingRule)
         assertEquals(listOf(i.keyHash, iB.keyHash), engine.queries.map { it.issuerSpkiHash.toByteString() })
         // The other way round: the enforced policy's key does not reach a shadow that never found it.
         val reverse = run(none.distrusting(P256_ISSUERS), engine = engine).evaluate(keepAnswers = true)

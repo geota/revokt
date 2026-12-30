@@ -183,7 +183,7 @@ Promised, and each a property to test on the generated chains of §9.1:
 
 ## 8. Order and first outcomes
 
-New rules are appended to their class group in this order. `Verdict.rule` names the first that rejects.
+New rules are appended to their class group in this order. `Verdict.rejectingRule` names the first that rejects.
 
 | Rule | Class | Ships | First outcome |
 |---|---|---|---|

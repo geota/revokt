@@ -86,7 +86,7 @@ class ConditionAttackRouteTest {
                 manager.checkServerTrusted(chain.toTypedArray(), "UNKNOWN", HOST)
                 emptySet()
             } catch (e: RevoktCertificateException) {
-                checkNotNull(e.verdict).rules
+                checkNotNull(e.verdict).firedRules
             } catch (_: CertificateException) {
                 null
             }

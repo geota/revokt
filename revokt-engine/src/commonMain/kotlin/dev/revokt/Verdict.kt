@@ -16,10 +16,10 @@ public sealed interface Verdict {
      * Every rule that fired, whatever its outcome, exempted rules included. Iterates in `Rule.PRECEDENCE` order
      * whatever order the rules were given in; a read-only view.
      */
-    public val rules: Set<Rule>
+    public val firedRules: Set<Rule>
 
     /** On [Rejected], the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE`. On [Accepted], null. */
-    public val rule: Rule?
+    public val rejectingRule: Rule?
 
     public val findings: List<Finding>
 
@@ -46,9 +46,9 @@ public sealed interface Verdict {
     public class Accepted private constructor(
         builder: Builder,
     ) : Verdict {
-        override val rules: Set<Rule> = builder.rules
+        override val firedRules: Set<Rule> = builder.firedRules
 
-        override val rule: Rule? get() = null
+        override val rejectingRule: Rule? get() = null
 
         override val findings: List<Finding> = builder.findings
 
@@ -70,7 +70,7 @@ public sealed interface Verdict {
         /** A builder holding this verdict's values, [elapsedNanos] included. */
         internal fun newBuilder(): Builder =
             Builder()
-                .rules(rules)
+                .firedRules(firedRules)
                 .findings(findings)
                 .elapsedNanos(elapsedNanos)
                 .path(path)
@@ -90,7 +90,7 @@ public sealed interface Verdict {
         /** Builds a [Verdict.Accepted] for tests and fakes. */
         @RevoktInternalApi
         public class Builder {
-            internal var rules: Set<Rule> = emptySet()
+            internal var firedRules: Set<Rule> = emptySet()
                 private set
             internal var findings: List<Finding> = emptyList()
                 private set
@@ -108,7 +108,7 @@ public sealed interface Verdict {
                 private set
 
             /** Replaces the fired rules with a read-only copy of [rules], in `Rule.PRECEDENCE` order. */
-            public fun rules(rules: Set<Rule>): Builder = apply { this.rules = inPrecedence(rules) }
+            public fun firedRules(rules: Set<Rule>): Builder = apply { firedRules = inPrecedence(rules) }
 
             /** Replaces the findings with a read-only copy of [findings]. */
             public fun findings(findings: List<Finding>): Builder =
@@ -135,17 +135,17 @@ public sealed interface Verdict {
     }
 
     /**
-     * The policy rejects the chain: [rule] is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE`, never
-     * null (Java's `getRule()` is `@NotNull` here). The builder checks that [rule] is one of [rules] and that no
-     * `Finding.Exempted` in [findings] names it.
+     * The policy rejects the chain: [rejectingRule] is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE`,
+     * never null (Java's `getRejectingRule()` is `@NotNull` here). The builder checks that [rejectingRule] is one of
+     * [firedRules] and that no `Finding.Exempted` in [findings] names it.
      */
     @OptIn(RevoktInternalApi::class)
     public class Rejected private constructor(
         builder: Builder,
     ) : Verdict {
-        override val rules: Set<Rule> = builder.rules
+        override val firedRules: Set<Rule> = builder.firedRules
 
-        override val rule: Rule = requireNotNull(builder.rule) { "rule is not set" }
+        override val rejectingRule: Rule = requireNotNull(builder.rejectingRule) { "rejectingRule is not set" }
 
         override val findings: List<Finding> = builder.findings
 
@@ -165,17 +165,19 @@ public sealed interface Verdict {
         public val generationEpoch: Long = builder.generationEpoch
 
         init {
-            require(rule in rules) { "rule is one of the fired rules (spec §4): got rule=$rule, rules=$rules" }
-            require(findings.none { it is Finding.Exempted && it.rule == rule }) {
-                "rule is not an exempted rule (spec §4): got rule=$rule, which a Finding.Exempted names"
+            require(rejectingRule in firedRules) {
+                "rejectingRule is one of firedRules (spec §4): got rejectingRule=$rejectingRule, firedRules=$firedRules"
+            }
+            require(findings.none { it is Finding.Exempted && it.rule == rejectingRule }) {
+                "rejectingRule is not an exempted rule (spec §4): got $rejectingRule, which a Finding.Exempted names"
             }
         }
 
         /** A builder holding this verdict's values, [elapsedNanos] included. */
         internal fun newBuilder(): Builder =
             Builder()
-                .rules(rules)
-                .rule(rule)
+                .firedRules(firedRules)
+                .rejectingRule(rejectingRule)
                 .findings(findings)
                 .elapsedNanos(elapsedNanos)
                 .path(path)
@@ -195,9 +197,9 @@ public sealed interface Verdict {
         /** Builds a [Verdict.Rejected] for tests and fakes; [build] checks the invariant the constructor does. */
         @RevoktInternalApi
         public class Builder {
-            internal var rules: Set<Rule> = emptySet()
+            internal var firedRules: Set<Rule> = emptySet()
                 private set
-            internal var rule: Rule? = null
+            internal var rejectingRule: Rule? = null
                 private set
             internal var findings: List<Finding> = emptyList()
                 private set
@@ -215,9 +217,9 @@ public sealed interface Verdict {
                 private set
 
             /** Replaces the fired rules with a read-only copy of [rules], in `Rule.PRECEDENCE` order. */
-            public fun rules(rules: Set<Rule>): Builder = apply { this.rules = inPrecedence(rules) }
+            public fun firedRules(rules: Set<Rule>): Builder = apply { firedRules = inPrecedence(rules) }
 
-            public fun rule(rule: Rule): Builder = apply { this.rule = rule }
+            public fun rejectingRule(rule: Rule): Builder = apply { rejectingRule = rule }
 
             /** Replaces the findings with a read-only copy of [findings]. */
             public fun findings(findings: List<Finding>): Builder =
@@ -254,8 +256,8 @@ private fun inPrecedence(rules: Set<Rule>): Set<Rule> = buildSet { Rule.PRECEDEN
  */
 private fun fieldsOf(verdict: Verdict): List<Pair<String, Any?>> =
     listOf(
-        "rules" to verdict.rules,
-        "rule" to verdict.rule,
+        "firedRules" to verdict.firedRules,
+        "rejectingRule" to verdict.rejectingRule,
         "findings" to verdict.findings,
         "path" to verdict.path,
         "crlite" to verdict.crlite,

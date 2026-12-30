@@ -128,7 +128,7 @@ class RevoktEvaluateTest {
         val manager = revokt.trustManager(delegate)
         val verdict = revokt.evaluate(chain, "Example.COM.", delegate)
         assertIs<Verdict.Rejected>(verdict, "under ENFORCE the reject is returned, not thrown")
-        assertEquals(Rule.NO_ISSUER, verdict.rule)
+        assertEquals(Rule.NO_ISSUER, verdict.rejectingRule)
         assertEquals(listOf<String?>("UNKNOWN"), delegate.authTypes)
         val status = revokt.status()
         assertEquals(1, status.evaluations)

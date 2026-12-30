@@ -123,7 +123,7 @@ class InterruptFlagTest {
         val alone =
             keepsInterrupt { EvaluatorRig(leafOnly, strict(throwing), snapshot()).presented(leafOnly.presented) }
         assertIs<Verdict.Rejected>(alone)
-        assertTrue(Rule.ENGINE_ERROR in alone.rules)
+        assertTrue(Rule.ENGINE_ERROR in alone.firedRules)
         // `or` absorbs the throw where the other side decides: exempt, and the interrupt is still kept.
         val either = strict(throwing or Exemption { true })
         val v = keepsInterrupt { EvaluatorRig(leafOnly, either, snapshot()).presented(leafOnly.presented) }
@@ -138,6 +138,6 @@ class InterruptFlagTest {
     @Test
     fun `an InterruptedException at the boundary is ENGINE_ERROR and keeps the interrupt`() {
         val v = keepsInterrupt { EvaluatorRig(honest, clock = { interrupts() }).presented(honest.presented) }
-        assertTrue(Rule.ENGINE_ERROR in v.rules)
+        assertTrue(Rule.ENGINE_ERROR in v.firedRules)
     }
 }

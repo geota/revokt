@@ -115,7 +115,7 @@ class RewalkRobustnessTest {
         assertEquals(listOf(c.h.intermediate.keyHash), keys(v))
         assertEquals(keys(v), engine.queries.map { ByteString.of(*it.issuerSpkiHash) }, "step 7 queries the final keys")
         assertEquals(1, v.findings.filterIsInstance<Finding.Crlite>().size)
-        assertTrue(Rule.ENGINE_ERROR in v.rules, "the keyless first path's error stands")
+        assertTrue(Rule.ENGINE_ERROR in v.firedRules, "the keyless first path's error stands")
         assertEquals(c.b.bytesHash, ByteString.of(*assertNotNull(v.path.anchorSha256)))
     }
 
@@ -147,7 +147,7 @@ class RewalkRobustnessTest {
             Run(presented, policy, onecrl(c.h.intermediate), decide = stepFour(f, presented, c.h.path.map { it.der }))
                 .evaluate()
                 .verdict
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(listOf(true, true), seen, "the issuers the re-walk read are parsed for the exemption")
         assertEquals(listOf(2), v.findings.filterIsInstance<Finding.AlgorithmIdMismatch>().map { it.certIndex })
     }
@@ -221,8 +221,8 @@ class RewalkRobustnessTest {
             ).evaluate()
         val v = evaluated.verdict
         assertIs<Verdict.Rejected>(v)
-        assertTrue(Rule.DENYLIST in v.rules, "the confirmed hit still fires")
-        assertTrue(Rule.ENGINE_ERROR in v.rules)
+        assertTrue(Rule.DENYLIST in v.firedRules, "the confirmed hit still fires")
+        assertTrue(Rule.ENGINE_ERROR in v.firedRules)
         assertEquals(
             listOf(Rule.DENYLIST to c.h.intermediate.bytesHash),
             hits(v).map { it.rule to ByteString.of(*it.certSha256) },
@@ -284,7 +284,7 @@ class RewalkRobustnessTest {
         val evaluated =
             Run(f.presented, snapshot = onecrl(h.root, b), engine = engine, decide = decideThrowing).evaluate()
         val v = evaluated.verdict
-        assertEquals(setOf(Rule.ONECRL, Rule.ENGINE_ERROR), v.rules)
+        assertEquals(setOf(Rule.ONECRL, Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(2, evaluated.detail().pathsFound, "the completed second path is kept")
         assertEquals(listOf(h.intermediate.keyHash, iB.keyHash), keys(v))
         assertEquals(keys(v), engine.queries.map { ByteString.of(*it.issuerSpkiHash) })
@@ -315,7 +315,7 @@ class RewalkRobustnessTest {
             }
         val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
         val evaluated = Run.of(f, snapshot = layers(Dataset.CRLSET to parentKeyed), engine = engine).evaluate()
-        assertEquals(Rule.CRLSET, assertIs<Verdict.Rejected>(evaluated.verdict).rule)
+        assertEquals(Rule.CRLSET, assertIs<Verdict.Rejected>(evaluated.verdict).rejectingRule)
         assertNull(evaluated.detail().rewalkEnd)
         assertEquals(1, evaluated.detail().pathsFound)
         assertEquals(hashes(h.leaf, h.intermediate, h.root).toSet(), tested, "only the first path is tested")
@@ -332,7 +332,7 @@ class RewalkRobustnessTest {
                 emptyList()
             }
         val evaluated = Run.of(c.fixture(), snapshot = layers(Dataset.ONECRL to throwsOnI)).evaluate()
-        assertTrue(Rule.ENGINE_ERROR in evaluated.verdict.rules)
+        assertTrue(Rule.ENGINE_ERROR in evaluated.verdict.firedRules)
         assertNull(evaluated.detail().rewalkEnd)
         assertEquals(1, evaluated.detail().pathsFound)
         assertEquals(c.h.root.bytesHash, ByteString.of(*assertNotNull(evaluated.verdict.path.anchorSha256)))
@@ -404,9 +404,9 @@ class RewalkRobustnessTest {
             ) { c.h.w.cert("J$it", c.h.intermediate.subject, c.h.w.name("Junk $it"), extensions = listOf(subtrees)) }
         val evaluated = Run.of(c.fixture(*j.toTypedArray()), snapshot = onecrl(c.h.intermediate)).evaluate()
         val v = evaluated.verdict
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(PathStatus.FOUND, v.path.status)
-        assertTrue(Rule.PATH_BUDGET_EXCEEDED !in v.rules)
+        assertTrue(Rule.PATH_BUDGET_EXCEEDED !in v.firedRules)
         assertEquals(RewalkEnd.BUDGET, evaluated.detail().rewalkEnd)
         assertEquals(1, evaluated.detail().pathsFound)
         assertEquals(2, evaluated.detail().walkStats.candidatesExplored, "the first walk's counters")

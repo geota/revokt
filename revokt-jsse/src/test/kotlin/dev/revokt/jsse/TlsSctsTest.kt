@@ -197,7 +197,7 @@ class TlsSctsTest : CtFixtures() {
                 assertContentEquals(scts ?: ByteArray(0), seen.scts, name)
                 for (request in seen.asked()) {
                     val v = assertIs<Verdict.Rejected>(revokt.evaluator.evaluate(request), name)
-                    assertEquals(CtStatus.NOT_MET to Rule.CT_NOT_MET, ctStatus(v) to v.rule, name)
+                    assertEquals(CtStatus.NOT_MET to Rule.CT_NOT_MET, ctStatus(v) to v.rejectingRule, name)
                 }
             }
         }
@@ -215,7 +215,7 @@ class TlsSctsTest : CtFixtures() {
                     )
                 }
             val v = assertIs<Verdict.Rejected>(verdictOf(refused))
-            assertEquals(CtStatus.TLS_SCTS_NOT_OBSERVED to Rule.CT_UNVERIFIED, ctStatus(v) to v.rule)
+            assertEquals(CtStatus.TLS_SCTS_NOT_OBSERVED to Rule.CT_UNVERIFIED, ctStatus(v) to v.rejectingRule)
             val exempt = strict.newBuilder().exempt(Rule.CT_UNVERIFIED, Exemption.hostIn(listOf("localhost"))).build()
             val seen = handshake(port, under(running(platform, policy = exempt).trustManager))
             assertContentEquals(good, seen.scts, "the client asked and got them; the trust manager did not")
@@ -233,6 +233,6 @@ class TlsSctsTest : CtFixtures() {
                 .build()
         val v = assertIs<Verdict.Rejected>(running(platform, policy = RevoktPolicy.STRICT).evaluator.evaluate(request))
         assertEquals(CtStatus.MET, ctStatus(v))
-        assertTrue(Rule.NO_SCTS in v.rules, "${v.rules}")
+        assertTrue(Rule.NO_SCTS in v.firedRules, "${v.firedRules}")
     }
 }

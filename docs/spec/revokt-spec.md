@@ -431,14 +431,14 @@ class RevoktPolicy private constructor(…) {           // newBuilder() on any p
         fun build(): RevoktPolicy }                       // Kotlin: kotlin.time.Duration overloads as @JvmSynthetic extensions
 }
 sealed interface Verdict {
-    val rules: Set<Rule>                                 // every rule that fired, whatever its outcome; iterates in Rule.PRECEDENCE order (an ordered set sorted by Rule.PRECEDENCE; a LinkedHashSet in commonMain)
-    val rule: Rule?                                      // Rejected: first fired, non-exempted REJECT rule in Rule.PRECEDENCE. Accepted: null
+    val firedRules: Set<Rule>                            // every rule that fired, whatever its outcome; iterates in Rule.PRECEDENCE order (an ordered set sorted by Rule.PRECEDENCE; a LinkedHashSet in commonMain)
+    val rejectingRule: Rule?                             // Rejected: first fired, non-exempted REJECT rule in Rule.PRECEDENCE. Accepted: null
     val findings: List<Finding>; val elapsedNanos: Long   // generationEpoch is a Long incremented at every generation publish, @RevoktInternalApi (evaluation diagnostic; not stable across processes) and, like elapsedNanos, not part of equality, hashing or toString
     val path: Finding.Path                               // non-null; status NOT_WALKED when the engine did not reach the walk (catch boundary)
     val crlite: Finding.Crlite?                          // the first Finding.Crlite with result REVOKED in issuerSpkiSha256s order; else the finding for issuerSpkiSha256s[0]; else null
     val dataStates: Map<Dataset, Finding.DataState>      // an entry for every required dataset and every dataset consulted; generationId == null ⇔ no generation; Rule.NO_DATA fires only when the dataset is required and not pending. Computed before the catch boundary: present on every verdict, ENGINE_ERROR included
     class Accepted private constructor(…) : Verdict { class Builder { … } }
-    class Rejected private constructor(…) : Verdict { override val rule: Rule; class Builder { … } }   // non-null narrowing; Java getRule() is @NotNull on Rejected
+    class Rejected private constructor(…) : Verdict { override val rejectingRule: Rule; class Builder { … } }   // non-null narrowing; Java getRejectingRule() is @NotNull on Rejected
 }
 abstract class Finding private constructor() {   // not sealed, since a subtype may be added in a minor: a `when` expression needs `else`, and a `when` statement without one passes over the subtypes it does not name; the private constructor keeps every other subtype out
     class Path : Finding() { val status: PathStatus; val source: ChainSource
@@ -462,7 +462,7 @@ abstract class Finding private constructor() {   // not sealed, since a subtype 
         val pending: Boolean                             // true until the loader's start task installs a generation for this dataset or ends (the seed step, then the first sync when a fetching source is configured, §5.1; in-process; the §8 STALE gate is the persisted one); false at the end of the start task whatever it found, a fetching source configured or not (`CrliteRuntimePollTest` "with no seed pending holds through the first sync"); Rule.NO_DATA never fires while pending (§5.1 overload table)
         val seedFormat: Int?                             // when fromSeed
         val stale: Boolean                               // loud flag: ageMillis > staleAfter
-        val rules: Set<Rule>                             // the data rules that fired for this dataset: NO_DATA, STALE }
+        val firedRules: Set<Rule>                        // the data rules that fired for this dataset: NO_DATA, STALE }
     /* M2: class PathHit : Finding() { val rule: Rule; val dataset: Dataset; val certSha256: ByteArray; val onReportedPath: Boolean; val recordId: String? }  // one per (rule, certificate, record), onecrl.md §4; M4: certSha256 == anchorSha256 */
     class DistrustedCertificate : Finding() { val certSha256: ByteArray; val key: KeyAlgorithm?; val isIssuer: Boolean; val onReportedPath: Boolean; val restedOnUnknown: Boolean }   // §4.1 "On a path"
     /* M3: class Ct : Finding() { val status: CtStatus; val unjudged: Set<CtUnjudged> }  // §5.7 "The decision"; absent when CT has no say; unjudged: why SCTs that could count were not judged, whatever the status. enum class CtStatus { MET, NOT_MET, LIST_UNUSABLE, SCT_NOT_JUDGED, TLS_SCTS_NOT_OBSERVED }, enum class CtUnjudged { LOG_KEY, ISSUER, BUDGET, VERIFIER }, both growable */
@@ -495,7 +495,7 @@ class RevoktStatus private constructor(…) {            // snapshot; counters m
     val readinessWaits: Long; val readinessTimeouts: Long; val readinessWaitNanosTotal: Long   // flow step 0: a wait counts only when it blocked (the data not ready and dataDeadline ahead), and an interrupted wait counts as a wait, not a timeout (`ReadinessTest` "a handshake after dataDeadline does not wait", "an interrupted handshake thread gets CertificateException(interrupted) with no verdict")
     val pendingEvaluations: Map<Dataset, Long> }               // verdicts whose dataStates[d].pending was true, accepted or rejected; one verdict can count for several datasets; handshakes and Revokt.evaluate count, Evaluator.evaluate and shadow verdicts do not (`StatusCountersTest`, `ReadinessTest` "the SSLEngine and 2-arg overloads never wait, and pendingEvaluations counts their verdicts")
 enum class UnevaluatedReason { NOT_STARTED, CLOSED, OFF }   // growable
-// Each eligible trust-manager or Revokt.evaluate evaluation counts and emits (§5.1 steps 3a and 3b); Evaluator.evaluate does neither. ByteArray getters return copies; Verdict.rules is an unmodifiable view.
+// Each eligible trust-manager or Revokt.evaluate evaluation counts and emits (§5.1 steps 3a and 3b); Evaluator.evaluate does neither. ByteArray getters return copies; Verdict.firedRules is an unmodifiable view.
 class TrustManagerStatus private constructor(…) { val anchorCount: Int; val anchorSnapshotId: Long?; val anchorSnapshotAgeMillis: Long?; val anchorRefreshFailures: Long; val lastAnchorRefreshFailedAtMillis: Long? /* a failed refreshAnchors() rebuild is a status, not only a WARN log line */ }   // null only while the owning Revokt is CREATED or CLOSED (flow step 1 only); non-null for every instance that can go past flow step 1
 class RevoktState private constructor(…) { val lifecycle: RevoktLifecycle /* top-level enum in commonMain (RevoktState is an engine output type; Revokt lives in revokt-jsse): CREATED, STARTED, CLOSED; named to avoid androidx.lifecycle.Lifecycle */; val storageFallback: Boolean /* running on inMemory() for the life of the process instead of the configured storage (the lock held by another process, ownership, direct boot, STORE_NEWER_LAYOUT under IN_MEMORY); never retried, §3 */; val ready: Boolean /* lifecycle == STARTED && every required dataset has a generation (true at once when requiredDatasets is empty); anchor snapshots exist before any handshake can go past flow step 1 (§5.1 "Anchor snapshot") and play no part */; val enforcement: Enforcement
     val dataStates: Map<Dataset, Finding.DataState>      // an entry for every configured or required dataset; fromSeed and freshness say where the generation came from
@@ -1282,7 +1282,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
 8. Rules fire from the path status, [M5] an MTC path (step 3), the CRLite results, the policy's distrust condition (§4.1 "On a path"), the distrust dates (§4.2), the CT answer for the reported path [M3] (§5.7, asked after step 7), the L1/L2 path evidence [M2] (onecrl.md §4; on `NO_ISSUER` or
    `PARSE_FAILED` with no path, over the presented certificates and the anchors that issued one, the status unchanged), the `DataState`s
    and an exemption that throws; outcomes from the policy; exemptions for fired exemptable `REJECT` rules;
-   `Verdict.rule` is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE`; `rejects`/`wouldRejects`
+   `Verdict.rejectingRule` is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE`; `rejects`/`wouldRejects`
    increment once on it;
    `fired` and `exempted` increment per rule.
    **Steps 7 and 8, in detail**:

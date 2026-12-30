@@ -93,8 +93,8 @@ class MtcPlatformDeviceTest {
             val verdict = events.next().verdict
             assertEquals(PathStatus.FOUND, verdict.path.status)
             assertEquals(ChainSource.PLATFORM, verdict.path.source)
-            assertTrue("${verdict.rules}", PolicyRule.MTC_UNCHECKED in verdict.rules)
-            assertTrue("${verdict.rules}", PolicyRule.PARSE_FAILED !in verdict.rules)
+            assertTrue("${verdict.firedRules}", PolicyRule.MTC_UNCHECKED in verdict.firedRules)
+            assertTrue("${verdict.firedRules}", PolicyRule.PARSE_FAILED !in verdict.firedRules)
         } else {
             assertThrows(CertificateException::class.java) { manager.checkServerTrusted(chain, "UNKNOWN", engine) }
             assertEquals("nothing was evaluated", 0L, revokt.status().evaluations)

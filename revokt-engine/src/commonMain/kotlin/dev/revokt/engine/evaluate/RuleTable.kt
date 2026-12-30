@@ -21,7 +21,7 @@ import okio.ByteString
  * - [pathStatus], `NOT_WALKED` when the evaluation did not reach the walk;
  * - [crliteResults], one per evaluated leaf-issuer key in `issuerSpkiSha256s` order, and [crlitePublished], whether
  *   the snapshot held a CRLite generation (an engine's `NO_DATA` is then its error, §4);
- * - [dataStates], whose `rules` the data-rule rows have already filled;
+ * - [dataStates], whose `firedRules` the data-rule rows have already filled;
  * - [boundaryError] and [exemptionError], whether the catch boundary caught a throw and whether an exemption threw;
  * - [pathRules], the path-level evidence rules (L1/L2, `DISTRUST_CONDITION`) with a hit on a presented certificate, or on an
  *   anchor that issued one, when no path was found
@@ -85,7 +85,7 @@ internal data class RuleFacts(
         }
 
     /** Whether [rule] fired for any dataset. */
-    fun dataRule(rule: Rule): Boolean = dataStates.values.any { rule in it.rules }
+    fun dataRule(rule: Rule): Boolean = dataStates.values.any { rule in it.firedRules }
 }
 
 /**
@@ -158,10 +158,10 @@ internal fun fire(
 ): List<FiredRule> = RULE_TABLE.filter { it.fires(facts) }.map { FiredRule(it.rule, policy.outcome(it.rule)) }
 
 /**
- * `Verdict.rule` (spec §4, §5.1 decision step 8): the first of [fired] whose outcome is `REJECT` and that is not in
+ * `Verdict.rejectingRule` (spec §4, §5.1 decision step 8): the first of [fired] whose outcome is `REJECT` and that is not in
  * [exempted], in `Rule.PRECEDENCE` order whatever order [fired] is in; null when there is none, an `Accepted` verdict.
  */
-internal fun verdictRule(
+internal fun rejectingRule(
     fired: List<FiredRule>,
     exempted: Set<Rule>,
 ): Rule? {

@@ -57,14 +57,14 @@ class MtcPathTest {
 
     private fun assertMtc(path: List<ByteArray>) =
         onEachRoute(path) { v, queries ->
-            assertEquals(setOf(Rule.MTC_UNCHECKED), v.rules)
+            assertEquals(setOf(Rule.MTC_UNCHECKED), v.firedRules)
             assertEquals(PathStatus.FOUND, v.path.status)
             assertEquals(0, queries, "CRLite is not asked")
         }
 
     private fun assertUnkeyable(path: List<ByteArray>) =
         onEachRoute(path) { v, queries ->
-            assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
+            assertEquals(setOf(Rule.PARSE_FAILED), v.firedRules)
             assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
             assertEquals(emptyList(), keys(v))
             assertEquals(0, queries)
@@ -73,7 +73,7 @@ class MtcPathTest {
     /** Decided as an ordinary leaf: CRLite is asked, and its answer is the verdict's. */
     private fun assertQueried(path: List<ByteArray>) =
         onEachRoute(path) { v, queries ->
-            assertEquals(emptySet(), v.rules)
+            assertEquals(emptySet(), v.firedRules)
             assertEquals(1, queries)
         }
 
@@ -84,7 +84,7 @@ class MtcPathTest {
             val rig = mtcRig(listOf(BoringMtc.ca), engine = engine)
             val v = assertIs<Verdict.Accepted>(route.evaluate(rig, BoringMtc.path), "$route")
             val ca = WalkerCerts.cert(BoringMtc.ca)
-            assertEquals(setOf(Rule.MTC_UNCHECKED), v.rules)
+            assertEquals(setOf(Rule.MTC_UNCHECKED), v.firedRules)
             assertEquals(PathStatus.FOUND, v.path.status)
             assertNull(v.path.reason)
             assertEquals(ChainSource.PLATFORM, v.path.source)
@@ -95,8 +95,8 @@ class MtcPathTest {
 
             rig.policy = RevoktPolicy.STRICT
             val strict = assertIs<Verdict.Rejected>(route.evaluate(rig, BoringMtc.path), "$route")
-            assertEquals(Rule.MTC_UNCHECKED, strict.rule)
-            assertEquals(setOf(Rule.MTC_UNCHECKED), strict.rules)
+            assertEquals(Rule.MTC_UNCHECKED, strict.rejectingRule)
+            assertEquals(setOf(Rule.MTC_UNCHECKED), strict.firedRules)
         }
     }
 
@@ -127,7 +127,7 @@ class MtcPathTest {
         val path = MtcWorld(keyable = true, caExtensions = emptyList()).path
         for (route in PlatformRoute.entries) {
             val rig = mtcRig(listOf(path.last()), engine = StubEngine.always(CrliteQueryResult.REVOKED))
-            assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(route.evaluate(rig, path), "$route").rule)
+            assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(route.evaluate(rig, path), "$route").rejectingRule)
         }
     }
 
@@ -146,7 +146,7 @@ class MtcPathTest {
         assertQueried(MtcWorld(keyable = true, caExtensions = listOf(MTC_CA, notCritical)).path)
         // An explicit FALSE is not DER, so no route uses such a path.
         val path = MtcWorld(keyable = true, caExtensions = listOf(writtenFalse)).path
-        onEachRoute(path) { v, _ -> assertTrue(Rule.MTC_UNCHECKED !in v.rules, "${v.rules}") }
+        onEachRoute(path) { v, _ -> assertTrue(Rule.MTC_UNCHECKED !in v.firedRules, "${v.firedRules}") }
     }
 
     @Test
@@ -169,7 +169,7 @@ class MtcPathTest {
             withNull to withNull,
         )) {
             onEachRoute(listOf(leaf(tbs, outer), m.ca.der)) { v, _ ->
-                assertTrue(Rule.MTC_UNCHECKED !in v.rules, "${v.rules}")
+                assertTrue(Rule.MTC_UNCHECKED !in v.firedRules, "${v.firedRules}")
             }
         }
     }
@@ -193,7 +193,7 @@ class MtcPathTest {
             for ((i, world) in near.withIndex()) {
                 val v = route.evaluate(mtcRig(listOf(world.ca.der), generation = logs), world.path)
                 assertEquals(CtStatus.TLS_SCTS_NOT_OBSERVED, CtFixtures.ct(v)?.status, "$route, $i")
-                assertTrue(Rule.CT_UNVERIFIED in v.rules, "$route, $i")
+                assertTrue(Rule.CT_UNVERIFIED in v.firedRules, "$route, $i")
             }
         }
     }
@@ -205,7 +205,7 @@ class MtcPathTest {
         assertQueried(listOf(m.leaf.der, below.der, m.ca.der))
         // Its own anchor, both an MTC and an MTC CA.
         val both = m.w.cert("both", m.caName, m.caName, sigOid = MTC_PROOF, extensions = listOf(MTC_CA))
-        onEachRoute(listOf(both.der)) { v, _ -> assertTrue(Rule.MTC_UNCHECKED !in v.rules, "${v.rules}") }
+        onEachRoute(listOf(both.der)) { v, _ -> assertTrue(Rule.MTC_UNCHECKED !in v.firedRules, "${v.firedRules}") }
     }
 
     @Test
@@ -240,7 +240,7 @@ class MtcPathTest {
             // The control: under an ordinary anchor the same leaf is asked about, with its SCT, and is revoked.
             val ordinary = MtcWorld(keyable = true, caExtensions = emptyList(), leafExtensions = scts)
             val (asked, control) = rig(ordinary)
-            assertEquals(setOf(Rule.REVOKED), route.evaluate(asked, ordinary.path).rules, "$route")
+            assertEquals(setOf(Rule.REVOKED), route.evaluate(asked, ordinary.path).firedRules, "$route")
             assertEquals(
                 1,
                 control.queries
@@ -250,7 +250,7 @@ class MtcPathTest {
             for (keyable in listOf(true, false)) {
                 val m = MtcWorld(keyable, leafExtensions = scts)
                 val (rig, engine) = rig(m)
-                assertEquals(setOf(Rule.MTC_UNCHECKED), route.evaluate(rig, m.path).rules, "$route $keyable")
+                assertEquals(setOf(Rule.MTC_UNCHECKED), route.evaluate(rig, m.path).firedRules, "$route $keyable")
                 assertEquals(emptyList(), engine.queries)
             }
         }
@@ -265,15 +265,15 @@ class MtcPathTest {
     @Test
     fun `an MTC leaf that is not strict DER is NOT_DER and an oversize or unreadable one PARSE_FAILED`() {
         val trailing = BoringMtc.leaf + byteArrayOf(0)
-        onEachRoute(listOf(trailing, BoringMtc.ca)) { v, _ -> assertEquals(setOf(Rule.NOT_DER), v.rules) }
+        onEachRoute(listOf(trailing, BoringMtc.ca)) { v, _ -> assertEquals(setOf(Rule.NOT_DER), v.firedRules) }
         val padding = TestDer.extension("2.999.1", ByteArray(RevoktLimits.MAX_CERT_BYTES))
         val oversize = MtcWorld(leafExtensions = listOf(padding)).path
         onEachRoute(oversize) { v, _ ->
-            assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
+            assertEquals(setOf(Rule.PARSE_FAILED), v.firedRules)
             assertEquals(PathReason.OVERSIZE, v.path.reason)
         }
         onEachRoute(listOf(TestDer.seq(TestDer.tlv(0x05)), BoringMtc.ca)) { v, _ ->
-            assertEquals(setOf(Rule.PARSE_FAILED), v.rules)
+            assertEquals(setOf(Rule.PARSE_FAILED), v.firedRules)
             assertEquals(PathReason.STRUCTURE, v.path.reason)
         }
     }
@@ -283,12 +283,12 @@ class MtcPathTest {
         for (route in PlatformRoute.entries) {
             val absent = mtcRig(listOf(BoringMtc.ca), generation = snapshot(noGeneration()))
             val v = assertIs<Verdict.Rejected>(route.evaluate(absent, BoringMtc.path), "$route")
-            assertEquals(setOf(Rule.NO_DATA, Rule.MTC_UNCHECKED), v.rules)
-            assertEquals(Rule.NO_DATA, v.rule)
+            assertEquals(setOf(Rule.NO_DATA, Rule.MTC_UNCHECKED), v.firedRules)
+            assertEquals(Rule.NO_DATA, v.rejectingRule)
             val pending = mtcRig(listOf(BoringMtc.ca), generation = snapshot(noGeneration(pending = true)))
-            assertEquals(setOf(Rule.MTC_UNCHECKED), route.evaluate(pending, BoringMtc.path).rules)
+            assertEquals(setOf(Rule.MTC_UNCHECKED), route.evaluate(pending, BoringMtc.path).firedRules)
             val stale = mtcRig(listOf(BoringMtc.ca), RevoktPolicy.STRICT, snapshot(generation(31 * DAY)))
-            assertEquals(setOf(Rule.MTC_UNCHECKED, Rule.STALE), route.evaluate(stale, BoringMtc.path).rules)
+            assertEquals(setOf(Rule.MTC_UNCHECKED, Rule.STALE), route.evaluate(stale, BoringMtc.path).firedRules)
         }
     }
 
@@ -305,7 +305,7 @@ class MtcPathTest {
                 val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
                 val v = Run.of(f, engine = engine, fallback = fallback).evaluate().verdict
                 assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString(), "$keyable $walked")
-                assertEquals(if (keyable) emptySet() else setOf(Rule.PARSE_FAILED), v.rules, "$keyable $walked")
+                assertEquals(if (keyable) emptySet() else setOf(Rule.PARSE_FAILED), v.firedRules, "$keyable $walked")
                 assertEquals(if (keyable) 1 else 0, engine.queries.size, "$keyable $walked")
             }
         }
@@ -327,7 +327,7 @@ class MtcPathTest {
         val v = Run.of(f, engine = engine, fallback = FakeFallback.finds(m.leaf, m.ca)).evaluate().verdict
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, v.path.status)
         assertEquals(PathReason.EXPLORATION_BUDGET, v.path.reason)
-        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), v.rules)
+        assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), v.firedRules)
         assertEquals(emptyList(), keys(v))
         assertEquals(emptyList(), engine.queries)
         assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString())

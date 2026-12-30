@@ -50,9 +50,9 @@ class ConditionUncheckedTest {
         run: (RevoktPolicy) -> Run,
     ) {
         val without = run(RevoktPolicy.DEFAULT).evaluate().verdict
-        assertEquals(before, without.rules, name)
+        assertEquals(before, without.firedRules, name)
         val v = run(RevoktPolicy.DEFAULT.distrusting(condition)).evaluate().verdict
-        assertEquals(before + Rule.DISTRUST_CONDITION_UNCHECKED, assertIs<Verdict.Rejected>(v, name).rules, name)
+        assertEquals(before + Rule.DISTRUST_CONDITION_UNCHECKED, assertIs<Verdict.Rejected>(v, name).firedRules, name)
         assertEquals(without.path, v.path, name)
         assertEquals(emptyList(), distrusted(v), name)
         val allowing =
@@ -103,11 +103,11 @@ class ConditionUncheckedTest {
         val engine = StubEngine { throw IllegalStateException("query") }
         val policy = RevoktPolicy.DEFAULT.distrusting(P256_ISSUERS)
         val e = cw.run(listOf(leaf, i), listOf(root), policy, engine = engine).evaluate()
-        assertEquals(setOf(Rule.ENGINE_ERROR), assertIs<Verdict.Accepted>(e.verdict).rules)
+        assertEquals(setOf(Rule.ENGINE_ERROR), assertIs<Verdict.Accepted>(e.verdict).firedRules)
         // A hit stands beside the throw.
         val p = cw.ca("P", root, cw.p256())
         val hit = cw.run(listOf(cw.leaf(p), p), listOf(root), policy, engine = engine).evaluate().verdict
-        assertEquals(setOf(Rule.DISTRUST_CONDITION, Rule.ENGINE_ERROR), assertIs<Verdict.Rejected>(hit).rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION, Rule.ENGINE_ERROR), assertIs<Verdict.Rejected>(hit).firedRules)
     }
 
     @Test
@@ -152,7 +152,7 @@ class ConditionUncheckedTest {
                         RevoktPolicy.DEFAULT.distrusting(P256_ISSUERS),
                         snapshot = snapshot,
                     ).evaluate()
-            assertEquals(emptySet(), assertIs<Verdict.Accepted>(clean.verdict).rules)
+            assertEquals(emptySet(), assertIs<Verdict.Accepted>(clean.verdict).firedRules)
         }
     }
 
@@ -165,7 +165,7 @@ class ConditionUncheckedTest {
         }
         val leafOnly = RevoktPolicy.DEFAULT.distrusting(P256_LEAF)
         val e = cw.run(listOf(leaf), gone, leafOnly, preload = preloaded).evaluate()
-        assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict).rules)
+        assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict).firedRules)
         assertEquals(TerminalKind.PRELOAD, e.detail().terminalKind)
         // A hit on what can be read stands beside what cannot.
         val p = cw.ca("P", root, cw.p256())
@@ -176,7 +176,7 @@ class ConditionUncheckedTest {
                 .evaluate()
         assertEquals(
             setOf(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED),
-            assertIs<Verdict.Rejected>(both.verdict).rules,
+            assertIs<Verdict.Rejected>(both.verdict).firedRules,
         )
         assertEquals(listOf(distrusted(p, isIssuer = true, restedOnUnknown = true)), distrusted(both.verdict))
     }
@@ -195,7 +195,7 @@ class ConditionUncheckedTest {
             cw.run(listOf(under, oldP), listOf(root), RevoktPolicy.DEFAULT.distrusting(P256_ISSUERS)).evaluate().verdict
         assertEquals(
             setOf(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED),
-            assertIs<Verdict.Rejected>(v).rules,
+            assertIs<Verdict.Rejected>(v).firedRules,
         )
     }
 
@@ -217,7 +217,10 @@ class ConditionUncheckedTest {
                 .evaluate(keepAnswers = true)
         assertEquals(TerminalKind.PRELOAD, e.detail().terminalKind)
         for (v in listOf(e.verdict, assertNotNull(e.shadow(policy.form)))) {
-            assertEquals(setOf(Rule.ONECRL, Rule.DISTRUST_CONDITION_UNCHECKED), assertIs<Verdict.Rejected>(v).rules)
+            assertEquals(
+                setOf(Rule.ONECRL, Rule.DISTRUST_CONDITION_UNCHECKED),
+                assertIs<Verdict.Rejected>(v).firedRules,
+            )
         }
     }
 
@@ -280,18 +283,21 @@ class ConditionUncheckedTest {
                 .verdict
         val before = assertIs<Verdict.Rejected>(evaluated())
         assertEquals(PathStatus.FOUND, before.path.status)
-        assertEquals(setOf(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED), before.rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED), before.firedRules)
         assertEquals(listOf(distrusted(p, isIssuer = true, restedOnUnknown = true)), distrusted(before))
         val v = assertIs<Verdict.Rejected>(evaluated(q))
         assertEquals(PathStatus.NOT_DER, v.path.status)
-        assertEquals(setOf(Rule.NOT_DER, Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED), v.rules)
+        assertEquals(setOf(Rule.NOT_DER, Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED), v.firedRules)
         assertEquals(
             listOf(distrusted(p, isIssuer = true, onReportedPath = false, restedOnUnknown = true)),
             distrusted(v),
         )
         // A condition whose test of the first path was complete is unchecked too once that path is gone.
-        assertEquals(emptySet(), evaluated(condition = P256_LEAF).rules)
-        assertEquals(setOf(Rule.NOT_DER, Rule.DISTRUST_CONDITION_UNCHECKED), evaluated(q, condition = P256_LEAF).rules)
+        assertEquals(emptySet(), evaluated(condition = P256_LEAF).firedRules)
+        assertEquals(
+            setOf(Rule.NOT_DER, Rule.DISTRUST_CONDITION_UNCHECKED),
+            evaluated(q, condition = P256_LEAF).firedRules,
+        )
     }
 
     @Test
@@ -300,8 +306,8 @@ class ConditionUncheckedTest {
         val p = cw.ca("P-256 CA", root, cw.p256())
         val policy = RevoktPolicy.DEFAULT.distrusting(P256_ISSUERS)
         val v = cw.run(listOf(cw.leaf(p), p), listOf(root), policy, engine = engine).evaluate().verdict
-        assertEquals(setOf(Rule.REVOKED, Rule.DISTRUST_CONDITION), v.rules)
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rule, "precedence")
+        assertEquals(setOf(Rule.REVOKED, Rule.DISTRUST_CONDITION), v.firedRules)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v).rejectingRule, "precedence")
         assertEquals(listOf(distrusted(p, isIssuer = true)), distrusted(v))
     }
 

@@ -207,7 +207,7 @@ class RevoktKtorOkHttpTest {
     private fun rejection(t: Throwable): Pair<Rule?, Set<Boolean>> {
         val verdict = assertNotNull(assertNotNull(revoktCause(t), "$t").verdict)
         val found = verdict.findings.filterIsInstance<Finding.DistrustedCertificate>()
-        return verdict.rule to found.map { it.restedOnUnknown }.toSet()
+        return verdict.rejectingRule to found.map { it.restedOnUnknown }.toSet()
     }
 
     @Test
@@ -235,7 +235,7 @@ class RevoktKtorOkHttpTest {
         val client = track(HttpClient(OkHttp) { revokt(revokt, TestPki.recordingTrustManager()) })
         val thrown = assertFailsWith<IOException> { client.fetch(server.at("/")) }
         val e = assertNotNull(revoktCause(thrown), "$thrown")
-        assertEquals(Rule.NO_ISSUER, e.verdict?.rule)
+        assertEquals(Rule.NO_ISSUER, e.verdict?.rejectingRule)
         assertEquals(PathReason.PLATFORM_ONLY, e.verdict?.path?.reason)
         assertEquals(0, server.requestCount, "nothing is sent over a rejected handshake")
     }

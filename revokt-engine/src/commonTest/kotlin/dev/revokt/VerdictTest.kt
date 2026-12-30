@@ -33,7 +33,7 @@ class VerdictTest {
         Finding.DataState
             .Builder()
             .dataset(Dataset.CRLITE)
-            .rules(setOf(Rule.NO_DATA))
+            .firedRules(setOf(Rule.NO_DATA))
             .build()
 
     private val exempted =
@@ -45,7 +45,7 @@ class VerdictTest {
     private fun accepted() =
         Verdict.Accepted
             .Builder()
-            .rules(setOf(Rule.NOT_ENROLLED))
+            .firedRules(setOf(Rule.NOT_ENROLLED))
             .findings(listOf(path(), crlite, exempted))
             .elapsedNanos(1_000)
             .path(path())
@@ -57,8 +57,8 @@ class VerdictTest {
     private fun rejected() =
         Verdict.Rejected
             .Builder()
-            .rules(setOf(Rule.NO_DATA, Rule.NOT_ENROLLED))
-            .rule(Rule.NO_DATA)
+            .firedRules(setOf(Rule.NO_DATA, Rule.NOT_ENROLLED))
+            .rejectingRule(Rule.NO_DATA)
             .findings(listOf(path(), crlite))
             .elapsedNanos(1_000)
             .path(path())
@@ -71,23 +71,23 @@ class VerdictTest {
     fun `rules iterate in precedence order whatever the insertion order`() {
         val given = linkedSetOf(Rule.STALE, Rule.NOT_ENROLLED, Rule.REVOKED, Rule.NO_DATA)
         val expected = listOf(Rule.REVOKED, Rule.NO_DATA, Rule.NOT_ENROLLED, Rule.STALE)
-        val accepted = accepted().newBuilder().rules(given).build()
+        val accepted = accepted().newBuilder().firedRules(given).build()
         val rejected =
             rejected()
                 .newBuilder()
-                .rules(given)
-                .rule(Rule.REVOKED)
+                .firedRules(given)
+                .rejectingRule(Rule.REVOKED)
                 .build()
         for (verdict in listOf(accepted, rejected, accepted.newBuilder().build(), rejected.newBuilder().build())) {
-            assertEquals(expected, verdict.rules.toList())
+            assertEquals(expected, verdict.firedRules.toList())
         }
         assertEquals(
             Rule.PRECEDENCE,
             accepted
                 .newBuilder()
-                .rules(Rule.entries.reversed().toSet())
+                .firedRules(Rule.entries.reversed().toSet())
                 .build()
-                .rules
+                .firedRules
                 .toList(),
         )
     }
@@ -100,19 +100,23 @@ class VerdictTest {
         val verdict =
             accepted()
                 .newBuilder()
-                .rules(rules)
+                .firedRules(rules)
                 .findings(findings)
                 .dataStates(dataStates)
                 .build()
         rules.clear()
         findings.clear()
         dataStates.clear()
-        assertEquals(setOf(Rule.NOT_ENROLLED), verdict.rules)
+        assertEquals(setOf(Rule.NOT_ENROLLED), verdict.firedRules)
         assertEquals(listOf<Finding>(crlite), verdict.findings)
         assertEquals(mapOf(Dataset.CRLITE to dataState), verdict.dataStates)
         @Suppress("UNCHECKED_CAST") // The check is that each read-only view cannot be cast back and changed.
         run {
-            assertFailsWith<UnsupportedOperationException> { (verdict.rules as MutableSet<Rule>).add(Rule.REVOKED) }
+            assertFailsWith<UnsupportedOperationException> {
+                (verdict.firedRules as MutableSet<Rule>).add(
+                    Rule.REVOKED,
+                )
+            }
             assertFailsWith<UnsupportedOperationException> { (verdict.findings as MutableList<Finding>).clear() }
             assertFailsWith<UnsupportedOperationException> {
                 (verdict.dataStates as MutableMap<Dataset, Finding.DataState>).clear()
@@ -136,7 +140,7 @@ class VerdictTest {
                 assertEquals(original.elapsedNanos, same.elapsedNanos)
             }
             val text = original.toString()
-            for (field in listOf("rules", "rule", "findings", "path", "crlite", "dataStates")) {
+            for (field in listOf("firedRules", "rejectingRule", "findings", "path", "crlite", "dataStates")) {
                 assertTrue("$field=" in text, "$field missing from $text")
             }
         }
@@ -190,7 +194,7 @@ class VerdictTest {
         val accepted = accepted()
         val acceptedChanges =
             mapOf<String, Verdict.Accepted.Builder.() -> Verdict.Accepted.Builder>(
-                "rules" to { rules(setOf(Rule.NO_SCTS)) },
+                "firedRules" to { firedRules(setOf(Rule.NO_SCTS)) },
                 "findings" to { findings(emptyList()) },
                 "path" to { path(path(PathStatus.NO_ISSUER)) },
                 "crlite" to { crlite(null) },
@@ -202,8 +206,8 @@ class VerdictTest {
         val rejected = rejected()
         val rejectedChanges =
             mapOf<String, Verdict.Rejected.Builder.() -> Verdict.Rejected.Builder>(
-                "rules" to { rules(setOf(Rule.NO_DATA)) },
-                "rule" to { rule(Rule.NOT_ENROLLED) },
+                "firedRules" to { firedRules(setOf(Rule.NO_DATA)) },
+                "rejectingRule" to { rejectingRule(Rule.NOT_ENROLLED) },
                 "findings" to { findings(emptyList()) },
                 "path" to { path(path(PathStatus.NO_ISSUER)) },
                 "crlite" to { crlite(null) },
@@ -217,21 +221,21 @@ class VerdictTest {
     @Test
     fun `an Accepted and a Rejected verdict are never equal`() {
         val both = setOf(Rule.NO_DATA)
-        val accepted = accepted().newBuilder().rules(both).build()
-        val rejected = rejected().newBuilder().rules(both).build()
+        val accepted = accepted().newBuilder().firedRules(both).build()
+        val rejected = rejected().newBuilder().firedRules(both).build()
         assertNotEquals<Verdict>(accepted, rejected)
         assertNotEquals<Verdict>(rejected, accepted)
     }
 
     @Test
     fun `Accepted has no rule, Rejected names one of its fired rules`() {
-        assertNull(accepted().rule)
-        assertEquals(Rule.NO_DATA, rejected().rule)
-        val rule: Rule = rejected().rule // Non-null on Rejected, so this compiles without a cast.
-        assertTrue(rule in rejected().rules)
-        val notFired = message { rejected().newBuilder().rule(Rule.REVOKED).build() }
+        assertNull(accepted().rejectingRule)
+        assertEquals(Rule.NO_DATA, rejected().rejectingRule)
+        val rule: Rule = rejected().rejectingRule // Non-null on Rejected, so this compiles without a cast.
+        assertTrue(rule in rejected().firedRules)
+        val notFired = message { rejected().newBuilder().rejectingRule(Rule.REVOKED).build() }
         assertEquals(
-            "rule is one of the fired rules (spec §4): got rule=REVOKED, rules=[NO_DATA, NOT_ENROLLED]",
+            "rejectingRule is one of firedRules (spec §4): got rejectingRule=REVOKED, firedRules=[NO_DATA, NOT_ENROLLED]",
             notFired,
         )
     }
@@ -244,10 +248,13 @@ class VerdictTest {
                 .rule(Rule.NO_DATA)
                 .build()
         val broken = message { rejected().newBuilder().findings(listOf(path(), exemptedNoData)).build() }
-        assertEquals("rule is not an exempted rule (spec §4): got rule=NO_DATA, which a Finding.Exempted names", broken)
+        assertEquals(
+            "rejectingRule is not an exempted rule (spec §4): got NO_DATA, which a Finding.Exempted names",
+            broken,
+        )
         // NOT_ENROLLED was exempted, NO_DATA was not: the verdict names NO_DATA.
         val fine = rejected().newBuilder().findings(listOf(path(), exempted)).build()
-        assertEquals(Rule.NO_DATA, fine.rule)
+        assertEquals(Rule.NO_DATA, fine.rejectingRule)
     }
 
     @Test
@@ -257,26 +264,26 @@ class VerdictTest {
                 .Builder()
                 .path(path())
                 .build()
-        assertEquals(emptySet(), accepted.rules)
+        assertEquals(emptySet(), accepted.firedRules)
         assertEquals(emptyList(), accepted.findings)
         assertEquals(0, accepted.elapsedNanos)
         assertNull(accepted.crlite)
         assertEquals(emptyMap(), accepted.dataStates)
         assertEquals(0, accepted.generationEpoch)
         assertEquals("path is not set", message { Verdict.Accepted.Builder().build() })
-        val fired = Verdict.Rejected.Builder().rules(setOf(Rule.STALE))
-        assertEquals("rule is not set", message { fired.path(path()).build() })
+        val fired = Verdict.Rejected.Builder().firedRules(setOf(Rule.STALE))
+        assertEquals("rejectingRule is not set", message { fired.path(path()).build() })
         assertEquals(
             "path is not set",
             message {
                 Verdict.Rejected
                     .Builder()
-                    .rules(setOf(Rule.STALE))
-                    .rule(Rule.STALE)
+                    .firedRules(setOf(Rule.STALE))
+                    .rejectingRule(Rule.STALE)
                     .build()
             },
         )
-        val rejected = fired.rule(Rule.STALE).path(path(PathStatus.NOT_WALKED)).build()
+        val rejected = fired.rejectingRule(Rule.STALE).path(path(PathStatus.NOT_WALKED)).build()
         assertEquals(PathStatus.NOT_WALKED, rejected.path.status)
         assertEquals(emptyList(), rejected.findings)
         assertEquals(0, rejected.generationEpoch)

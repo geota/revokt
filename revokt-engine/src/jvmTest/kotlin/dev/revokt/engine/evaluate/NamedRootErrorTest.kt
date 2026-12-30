@@ -112,12 +112,12 @@ class NamedRootErrorTest : NoPathFixtures() {
             val (who, policy, snapshot) = asks
             val working = run(null, policy, snapshot).verdict
             assertEquals(1, asked, who)
-            assertEquals(emptySet(), working.rules - Rule.NO_SCTS, who)
+            assertEquals(emptySet(), working.firedRules - Rule.NO_SCTS, who)
             assertEquals(emptyList(), errors(working), who)
             val lifted = working.findings.filterIsInstance<Finding.Exempted>().map { it.rule }
             assertEquals(listOf(Rule.NO_SCTS).filter { "exemption" in who || "all" in who }, lifted, who)
             val v = run(own, policy, snapshot).verdict
-            assertEquals(unchecked, v.rules - Rule.NO_SCTS, who)
+            assertEquals(unchecked, v.firedRules - Rule.NO_SCTS, who)
             assertEquals(emptyList(), v.findings.filterIsInstance<Finding.Exempted>(), who)
             assertEquals(listOf(error), errors(v), who)
             assertEquals(1, asked, who)
@@ -158,7 +158,7 @@ class NamedRootErrorTest : NoPathFixtures() {
         val loose = cw.w.withOuterAlgorithm(under, DistrustPlatformTest.LOOSE)
         val beside = cw.cross(under, a)
         val aside = run(own, RevoktPolicy.DEFAULT, dates, listOf(end, loose, own), listOf(end, beside))
-        assertEquals(setOf(Rule.DISTRUST_AFTER_UNCHECKED), aside.verdict.rules - Rule.NO_SCTS)
+        assertEquals(setOf(Rule.DISTRUST_AFTER_UNCHECKED), aside.verdict.firedRules - Rule.NO_SCTS)
         assertEquals(listOf(error), errors(aside.verdict))
         // After that the reported path, out of date, gives way to none: a dated root hides above another loose certificate.
         val b = cw.root("B")

@@ -171,9 +171,12 @@ class ConditionPropertyTest {
                 if (accepted) {
                     assertAcceptedPath(world, condition, e, at)
                 } else {
-                    assertTrue(good.all { world.distrusts(condition, it) }, "$at: rejected with ${e.verdict.rules}")
+                    assertTrue(
+                        good.all { world.distrusts(condition, it) },
+                        "$at: rejected with ${e.verdict.firedRules}",
+                    )
                 }
-                seen.merge(if (accepted) "accepted" else "${e.verdict.rules.sorted()}", 1, Int::plus)
+                seen.merge(if (accepted) "accepted" else "${e.verdict.firedRules.sorted()}", 1, Int::plus)
                 val moved = distrusted(e.verdict).any { !it.onReportedPath }
                 if (accepted && moved) seen.merge("moved", 1, Int::plus)
             }
@@ -204,7 +207,10 @@ class ConditionPropertyTest {
         val leafOnly = condition == P256_LEAF || condition == P256_LEAF_SYSTEM
         assertTrue(leafOnly || e.detail().terminalKind == TerminalKind.ANCHOR, at)
         assertTrue(distrusted(e.verdict).none { it.onReportedPath }, at)
-        assertTrue(setOf(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED).none { it in e.verdict.rules }, at)
+        assertTrue(
+            setOf(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED).none { it in e.verdict.firedRules },
+            at,
+        )
     }
 
     @Test
@@ -229,10 +235,10 @@ class ConditionPropertyTest {
             for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
                 val v = world.evaluate(policy).verdict
                 val none = world.evaluate(policy, AnchorOrigins.NONE).verdict
-                assertEquals(none.rules, v.rules, "seed $seed")
+                assertEquals(none.firedRules, v.firedRules, "seed $seed")
                 assertEquals(none.findings, v.findings, "seed $seed")
                 assertTrue(
-                    Rule.DISTRUST_CONDITION !in v.rules && Rule.DISTRUST_CONDITION_UNCHECKED !in v.rules,
+                    Rule.DISTRUST_CONDITION !in v.firedRules && Rule.DISTRUST_CONDITION_UNCHECKED !in v.firedRules,
                     "seed $seed",
                 )
                 assertEquals(emptyList(), distrusted(v), "seed $seed")
@@ -266,7 +272,7 @@ class ConditionPropertyTest {
                     val alone = world.evaluate(RevoktPolicy.DEFAULT.distrusting(shadow)).verdict
                     val v = assertNotNull(e.shadow(RevoktPolicy.DEFAULT.distrusting(shadow).form))
                     assertEquals(alone.findings, v.findings, "seed $seed, $enforced, $shadow")
-                    assertEquals(alone.rules, v.rules, "seed $seed, $enforced, $shadow")
+                    assertEquals(alone.firedRules, v.firedRules, "seed $seed, $enforced, $shadow")
                 }
                 assertEquals(before, e.verdict.toString(), "seed $seed")
             }

@@ -150,7 +150,7 @@ class EvaluatorTest {
     fun `the index, the generation snapshot and the policy are read once per evaluation, never a stale one`() {
         val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.REVOKED))
         val first = rig.presented(chain)
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(first).rule)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(first).rejectingRule)
         assertEquals(1, rig.lifecycleReads)
         assertEquals(1, rig.anchorReads)
         assertEquals(1, rig.generationReads)
@@ -199,7 +199,7 @@ class EvaluatorTest {
                 )
             rig.indexed = entry
             val v = rig.presented(served.map { it.der })
-            assertEquals(if (entry === shipped) setOf(Rule.DISTRUST_CONDITION) else emptySet(), v.rules)
+            assertEquals(if (entry === shipped) setOf(Rule.DISTRUST_CONDITION) else emptySet(), v.firedRules)
             assertEquals(entry.snapshot.id, rig.detail(v).anchorSnapshotId)
         }
     }
@@ -231,7 +231,7 @@ class EvaluatorTest {
     fun `with a source of the CT log list a verified path consults the snapshot, for its root's origin`() {
         val rig = EvaluatorRig(honest, generation = CtFixtures.withLogs(CtFixtures.logs(null)))
         val v = rig.evaluate(request(verified = h.path))
-        assertEquals(setOf(Rule.CT_LIST_UNUSABLE), v.rules)
+        assertEquals(setOf(Rule.CT_LIST_UNUSABLE), v.firedRules)
         assertEquals(WalkerHarness.SNAPSHOT_ID, rig.detail(v).anchorSnapshotId)
     }
 
@@ -280,7 +280,7 @@ class EvaluatorTest {
                     )
                 val at = "${v.path.source}, case $i"
                 assertEquals(status, CtFixtures.ct(v)?.status, at)
-                assertEquals(setOfNotNull(rule), v.rules intersect setOf(Rule.CT_NOT_MET, Rule.CT_UNVERIFIED), at)
+                assertEquals(setOfNotNull(rule), v.firedRules intersect setOf(Rule.CT_NOT_MET, Rule.CT_UNVERIFIED), at)
             }
         }
     }
@@ -370,7 +370,7 @@ class EvaluatorTest {
                         .build(),
                 )
             assertEquals(PathStatus.NOT_DER, trailing.path.status, "$policy")
-            assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(trailing, "$policy").rule)
+            assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(trailing, "$policy").rejectingRule)
         }
         assertEquals(emptyList(), engine.queries, "never queried")
     }
@@ -389,7 +389,7 @@ class EvaluatorTest {
                         .build(),
                 )
             assertEquals(PathStatus.NOT_DER, v.path.status, "$policy")
-            assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v, "$policy").rule)
+            assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v, "$policy").rejectingRule)
         }
         assertEquals(emptyList(), engine.queries, "never queried")
     }
@@ -403,13 +403,13 @@ class EvaluatorTest {
                 .verifiedPath(listOf(h.leaf.der, nestedInSequence(h.intermediate.der), h.root.der))
                 .build()
         val v = EvaluatorRig(honest, engine = engine).evaluate(request)
-        assertEquals(setOf(Rule.ENGINE_ERROR), v.rules)
+        assertEquals(setOf(Rule.ENGINE_ERROR), v.firedRules)
         assertEquals(emptyList(), keys(v))
         assertEquals(emptyList(), engine.queries)
         assertEquals(listOf(EngineErrorProducer.BOUNDARY), engineErrors(v).map { it.producer })
         assertEquals(ChainSource.PLATFORM, v.path.source)
         val strict = EvaluatorRig(honest, RevoktPolicy.STRICT, engine = engine).evaluate(request)
-        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(strict).rule)
+        assertEquals(Rule.ENGINE_ERROR, assertIs<Verdict.Rejected>(strict).rejectingRule)
     }
 
     @Test
@@ -425,7 +425,7 @@ class EvaluatorTest {
                 val request = EvaluationRequest.Builder().verifiedPath(path).build()
                 val v = EvaluatorRig(honest, policy, engine = engine).evaluate(request)
                 assertEquals(PathStatus.NOT_DER, v.path.status, what)
-                assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v).rule, what)
+                assertEquals(Rule.NOT_DER, assertIs<Verdict.Rejected>(v).rejectingRule, what)
             }
         }
         assertEquals(emptyList(), engine.queries, "never queried")
@@ -457,7 +457,7 @@ class EvaluatorTest {
         val rig = EvaluatorRig(honest, policy = policy, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
         val decoy = h.w.cert("X", h.w.name("Decoy"), h.w.name("Nobody"))
         val v = rig.evaluate(request(presented = listOf(h.leaf, decoy), verified = h.path, host = "Leaf.Example."))
-        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(v).rule)
+        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(ChainSource.PLATFORM, v.path.source)
         assertEquals(0, rig.detail(v).anchorSnapshotId)
         assertEquals(0, rig.verifications, "no walk")
@@ -514,7 +514,7 @@ class EvaluatorTest {
             listOf(FallbackReason.DISABLED),
             disabled.findings.filterIsInstance<Finding.FallbackNotUsed>().map { it.reason },
         )
-        assertEquals(Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(disabled).rule)
+        assertEquals(Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(disabled).rejectingRule)
         // Enabled, the chain is over FALLBACK_MAX_PRESENTED: SKIPPED, and the fallback is never called.
         val fallback = FakeFallback.fails()
         val skipped = EvaluatorRig(f, fallback = fallback).presented(f.presented)
@@ -535,7 +535,7 @@ class EvaluatorTest {
             assertEquals(PathStatus.NO_ISSUER, v.path.status, "fallback $fallback")
             assertEquals(PathReason.UNANCHORED, v.path.reason)
             assertEquals(NoIssuerReason.UNANCHORED, rig.detail(v).walkerReason)
-            assertEquals(setOf(Rule.NO_ISSUER), v.rules)
+            assertEquals(setOf(Rule.NO_ISSUER), v.firedRules)
         }
     }
 
@@ -703,10 +703,10 @@ class EvaluatorTest {
     ): Boolean {
         if (v.path.status != PathStatus.FOUND) return false
         if (v.path.issuerSpkiSha256s.isEmpty()) {
-            assertTrue(Rule.ENGINE_ERROR in v.rules, case)
+            assertTrue(Rule.ENGINE_ERROR in v.firedRules, case)
             return false
         }
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v, case).rule, case)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(v, case).rejectingRule, case)
         return true
     }
 

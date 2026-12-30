@@ -262,14 +262,14 @@ class TestOutputsTest {
         assertEquals(emptyList(), path.issuerSpkiSha256s)
         assertNull(path.anchorSha256)
         val accepted = TestOutputs.accepted(path).build()
-        assertEquals(emptySet(), accepted.rules)
+        assertEquals(emptySet(), accepted.firedRules)
         assertEquals(emptyList(), accepted.findings)
         assertEquals(0, accepted.elapsedNanos)
         assertNull(accepted.crlite)
         assertEquals(emptyMap(), accepted.dataStates)
         val rejected = TestOutputs.rejected(Rule.REVOKED, path).build()
-        assertEquals(setOf(Rule.REVOKED), rejected.rules)
-        assertEquals(Rule.REVOKED, rejected.rule)
+        assertEquals(setOf(Rule.REVOKED), rejected.firedRules)
+        assertEquals(Rule.REVOKED, rejected.rejectingRule)
         val crlite = TestOutputs.crlite(CrliteQueryResult.REVOKED).build()
         assertNull(crlite.issuerSpkiSha256)
         assertNull(crlite.coverageEndMillis)
@@ -285,7 +285,7 @@ class TestOutputsTest {
                 state.pending,
                 state.seedFormat,
                 state.stale,
-                state.rules,
+                state.firedRules,
             ),
         )
         val context = TestOutputs.exemptionContext(Rule.NO_ISSUER, chainOf(), path, 5).build()
@@ -394,7 +394,7 @@ class TestOutputsTest {
                 .rejected(
                     Rule.REVOKED,
                     found,
-                ).rules(setOf(Rule.STALE))
+                ).firedRules(setOf(Rule.STALE))
                 .build()
         }
         assertFailsWith<IllegalArgumentException> {
@@ -444,7 +444,7 @@ class TestOutputsTest {
             .rejected(
                 Rule.STALE,
                 found,
-            ).rules(setOf(Rule.STALE, Rule.NO_SCTS))
+            ).firedRules(setOf(Rule.STALE, Rule.NO_SCTS))
             .findings(listOf(TestOutputs.exempted(Rule.NO_SCTS)))
             .build()
         for (status in listOf(PathStatus.NO_ISSUER, PathStatus.PARSE_FAILED, PathStatus.PATH_BUDGET_EXCEEDED)) {
@@ -502,7 +502,7 @@ class TestOutputsTest {
                 .build()
                 .stale,
         )
-        TestOutputs.accepted(found).rules(setOf(Rule.REVOKED)).build()
+        TestOutputs.accepted(found).firedRules(setOf(Rule.REVOKED)).build()
     }
 
     // ---- copies ----
@@ -618,14 +618,14 @@ class TestOutputsTest {
         val accepted =
             TestOutputs
                 .accepted(path)
-                .rules(rules)
+                .firedRules(rules)
                 .findings(findings)
                 .dataStates(states)
         rules.clear()
         findings.clear()
         states.clear()
         val verdict = accepted.build()
-        assertEquals(setOf(Rule.NO_SCTS), verdict.rules)
+        assertEquals(setOf(Rule.NO_SCTS), verdict.firedRules)
         assertEquals(1, verdict.findings.size)
         assertEquals(setOf(Dataset.CRLITE), verdict.dataStates.keys)
 
@@ -747,7 +747,7 @@ class TestOutputsTest {
                 is Verdict.Accepted -> {
                     TestOutputs
                         .accepted(rebuild(v.path))
-                        .rules(v.rules)
+                        .firedRules(v.firedRules)
                         .findings(v.findings.map(::rebuild))
                         .elapsedNanos(v.elapsedNanos)
                         .crlite(v.crlite?.let(::rebuild))
@@ -757,8 +757,8 @@ class TestOutputsTest {
 
                 is Verdict.Rejected -> {
                     TestOutputs
-                        .rejected(v.rule, rebuild(v.path))
-                        .rules(v.rules)
+                        .rejected(v.rejectingRule, rebuild(v.path))
+                        .firedRules(v.firedRules)
                         .findings(v.findings.map(::rebuild))
                         .elapsedNanos(v.elapsedNanos)
                         .crlite(v.crlite?.let(::rebuild))
@@ -793,7 +793,7 @@ class TestOutputsTest {
                 .pending(d.pending)
                 .seedFormat(d.seedFormat)
                 .stale(d.stale)
-                .rules(d.rules)
+                .firedRules(d.firedRules)
                 .build()
 
         fun rebuild(f: Finding): Finding =

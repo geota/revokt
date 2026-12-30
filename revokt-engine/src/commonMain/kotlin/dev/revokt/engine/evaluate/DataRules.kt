@@ -65,7 +65,7 @@ internal val DATA_RULES: List<DataRuleRow> =
  * which needs no time, still does.
  *
  * `ageMillis = now − sourceTimestampMillis`, clamped at 0 (a signed timestamp ahead of the local clock, §4);
- * `stale` is `ageMillis > staleAfter` for a dataset with a staleness entry, the loud flag that fires no rule; `rules` is
+ * `stale` is `ageMillis > staleAfter` for a dataset with a staleness entry, the loud flag that fires no rule; `firedRules` is
  * what [DATA_RULES] fire. A required dataset the snapshot does not hold has no generation and is not pending.
  * `INTERMEDIATES` is read from [intermediates], the generation of the set the decision's index holds, not from
  * [snapshot] (spec §7.4 "The preload set"; `EvaluationInput.intermediates`).
@@ -98,7 +98,7 @@ internal fun dataStates(
                     .pending(facts.pending)
                     .seedFormat(generation?.seedFormat)
                     .stale(staleness != null && age != null && age > staleness.staleAfterMillis)
-                    .rules(DATA_RULES.filter { it.fires(facts) }.mapTo(HashSet()) { it.rule })
+                    .firedRules(DATA_RULES.filter { it.fires(facts) }.mapTo(HashSet()) { it.rule })
                     .build(),
             )
         }

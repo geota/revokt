@@ -68,7 +68,7 @@ class ShadowHandshakeTest {
         assertIs<Verdict.Accepted>(verdict)
         val event = events.single()
         assertSame(verdict, event.verdict)
-        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(event.shadowVerdict).rule)
+        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(event.shadowVerdict).rejectingRule)
         assertTrue(!event.rejectedUnderEnforce)
         val s = counters.status(0)
         assertEquals(1, s.shadowWouldRejects.getValue(Rule.NO_SCTS))
@@ -84,8 +84,8 @@ class ShadowHandshakeTest {
         val rig = EvaluatorRig(honest, engine = StubEngine.always(CrliteQueryResult.REVOKED))
         val handshakes = rig.handshakes(counters, listeners, shadow = { RevoktPolicy.STRICT })
         val verdict = handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.OBSERVE)
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(verdict).rule)
-        assertEquals(Rule.REVOKED, events.single().shadowVerdict?.rule)
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(verdict).rejectingRule)
+        assertEquals(Rule.REVOKED, events.single().shadowVerdict?.rejectingRule)
         val s = counters.status(0)
         assertEquals(1, s.shadowWouldRejects.getValue(Rule.REVOKED))
         assertEquals(1, s.wouldRejects.getValue(Rule.REVOKED))
@@ -111,7 +111,7 @@ class ShadowHandshakeTest {
         // A setter publishes a new pair: the next handshake reads it once and evaluates under it.
         pair = PolicyPair(RevoktPolicy.STRICT, 7)
         val verdict = handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE)
-        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(verdict).rule, "STRICT rejects NO_SCTS")
+        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(verdict).rejectingRule, "STRICT rejects NO_SCTS")
         assertEquals(7, events.last().policyEpoch)
         assertEquals(2, reads, "one read per handshake")
         assertEquals(0, rig.policyReads, "the evaluator's own supplier is not read on this path")
@@ -166,7 +166,7 @@ class ShadowHandshakeTest {
         pair = RevoktPolicy.STRICT
         handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.ENFORCE)
         assertEquals(2, reads)
-        assertEquals(Rule.NO_SCTS, events.last().shadowVerdict?.rule)
+        assertEquals(Rule.NO_SCTS, events.last().shadowVerdict?.rejectingRule)
     }
 
     @Test

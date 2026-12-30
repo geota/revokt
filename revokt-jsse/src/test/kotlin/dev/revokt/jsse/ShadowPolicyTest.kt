@@ -154,16 +154,16 @@ class ShadowPolicyTest {
             val event = events.single()
             val enforced = assertIs<Verdict.Accepted>(event.verdict, "$enforcement: the enforced verdict is unchanged")
             assertTrue(enforced.findings.none { it is Finding.EngineError }, "$enforcement")
-            assertEquals(emptySet(), enforced.rules)
+            assertEquals(emptySet(), enforced.firedRules)
             val shadow = assertIs<Verdict.Rejected>(event.shadowVerdict, "$enforcement")
-            assertTrue(Rule.NO_DATA in shadow.rules && Rule.ENGINE_ERROR in shadow.rules, "$shadow")
+            assertTrue(Rule.NO_DATA in shadow.firedRules && Rule.ENGINE_ERROR in shadow.firedRules, "$shadow")
             assertTrue(shadow.findings.none { it is Finding.Exempted }, "not exempt")
             assertEquals(
                 listOf(EngineErrorProducer.EXEMPTION),
                 shadow.findings.filterIsInstance<Finding.EngineError>().map { it.producer },
             )
             val s = revokt.status()
-            assertEquals(1, s.shadowWouldRejects.getValue(shadow.rule), "$enforcement")
+            assertEquals(1, s.shadowWouldRejects.getValue(shadow.rejectingRule), "$enforcement")
             assertEquals(1, s.shadowWouldRejects.values.sum())
             assertEquals(0, s.rejects.values.sum() + s.wouldRejects.values.sum())
             assertEquals(0, s.fired.values.sum() + s.exempted.values.sum(), "the shadow touches no other counter")
@@ -220,7 +220,7 @@ class ShadowPolicyTest {
         }
         // It takes effect at the next handshake.
         revokt.check()
-        assertEquals(Rule.NO_DATA, events.last().shadowVerdict?.rule)
+        assertEquals(Rule.NO_DATA, events.last().shadowVerdict?.rejectingRule)
         assertEquals(1, revokt.status().shadowWouldRejects.getValue(Rule.NO_DATA))
     }
 

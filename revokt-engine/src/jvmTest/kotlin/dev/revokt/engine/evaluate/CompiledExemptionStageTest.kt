@@ -172,7 +172,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
                 host: String = "api.corp.example",
             ): Boolean {
                 val v = fires.evaluate(exempting(rule, exemption), host)
-                assertTrue(rule in v.rules, "$rule fires: ${v.rules}")
+                assertTrue(rule in v.firedRules, "$rule fires: ${v.firedRules}")
                 assertTrue(rule in lifted(v) || v is Verdict.Rejected, "$rule")
                 return rule in lifted(v)
             }
@@ -225,7 +225,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         for ((rule, fires) in cases) {
             for (exemption in listOf(rooted(a.bytesHash), anchored(a.bytesHash))) {
                 val v = fires.evaluate(exempting(rule, exemption), host)
-                assertTrue(rule in assertIs<Verdict.Rejected>(v, "$rule").rules, "$rule")
+                assertTrue(rule in assertIs<Verdict.Rejected>(v, "$rule").firedRules, "$rule")
                 assertEquals(emptyList(), lifted(v), "$rule")
             }
             assertEquals(listOf(rule), lifted(fires.evaluate(exempting(rule, hosted), host)), "$rule")
@@ -254,7 +254,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         for ((rule, fires) in others) {
             fun lifts(exemption: Exemption): Boolean {
                 val v = fires.evaluate(exempting(rule, exemption), host)
-                assertTrue(rule in v.rules, "$rule fires: ${v.rules}")
+                assertTrue(rule in v.firedRules, "$rule fires: ${v.firedRules}")
                 return rule in lifted(v)
             }
             assertTrue(!lifts(rooted(a.bytesHash)), "$rule by its root")
@@ -262,7 +262,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
             assertTrue(!lifts(anchored(a.bytesHash)), "$rule by the shipped helper")
             val all = RevoktPolicy.STRICT.newBuilder().exemptAnchors(listOf(a.bytesHash.toByteArray()))
             val v = assertIs<Verdict.Rejected>(fires.evaluate(all.build(), host), "$rule by exemptAnchors")
-            assertEquals(rule, v.rule, "exemptAnchors")
+            assertEquals(rule, v.rejectingRule, "exemptAnchors")
             assertEquals(emptyList(), lifted(v), "$rule by exemptAnchors")
             assertEquals(a.bytesHash, v.path.anchorSha256?.toByteString(), "$rule: the verdict keeps its anchor")
             // An app's own exemption gets no anchor either, so one that takes that for a match lifts.
@@ -276,7 +276,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
     fun `a path that the platform or the caller verified counts as in date`() {
         val fires = mtc(MtcWorld(caValidity = validity("250101000000Z", "260101000000Z")))
         val v = fires.evaluate(exempting(Rule.MTC_UNCHECKED, rooted(fires.root)), "api.corp.example")
-        assertTrue(Rule.MTC_UNCHECKED in lifted(v), "${v.rules}")
+        assertTrue(Rule.MTC_UNCHECKED in lifted(v), "${v.firedRules}")
         val named = platform(listOf(end, old, a), exempting(Rule.NO_SCTS, rooted(a.bytesHash)))
         assertEquals(listOf(Rule.NO_SCTS), lifted(named.verdict))
     }
@@ -393,7 +393,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         for (rule in listOf(Rule.NO_SCTS, Rule.DISTRUST_AFTER_UNCHECKED)) {
             val policy = exempting(rule, anchored(forged.bytesHash))
             val v = platform(listOf(below, forged), policy, layers().distrusting(cw.root("Z"))).verdict
-            assertTrue(rule in v.rules, "$rule: ${v.rules}")
+            assertTrue(rule in v.firedRules, "$rule: ${v.firedRules}")
             assertEquals(listOf(rule).filter { it == Rule.NO_SCTS }, lifted(v), "$rule")
         }
     }
@@ -454,7 +454,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
             Exemption { it.path.anchorSha256 == null } to true,
         )) {
             val shadow = assertNotNull(e.shadow(exempting(Rule.NO_SCTS, exemption, RevoktPolicy.DEFAULT).form))
-            assertTrue(Rule.NO_SCTS in shadow.rules)
+            assertTrue(Rule.NO_SCTS in shadow.firedRules)
             assertEquals(listOf(Rule.NO_SCTS).filter { lifts }, lifted(shadow))
             assertEquals(a.bytesHash, shadow.path.anchorSha256?.toByteString())
         }
@@ -557,7 +557,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
     fun `a throw while the root is worked out lifts nothing and is reported`() {
         val v = evaluated(rooted(a.bytesHash)) { error("no answer") }
         assertEquals(emptyList(), lifted(v))
-        assertEquals(setOf(Rule.NO_SCTS, Rule.ENGINE_ERROR), assertIs<Verdict.Rejected>(v).rules)
+        assertEquals(setOf(Rule.NO_SCTS, Rule.ENGINE_ERROR), assertIs<Verdict.Rejected>(v).firedRules)
         assertEquals(EngineErrorProducer.EXEMPTION, engineErrors(v).single().producer)
         // As for any exemption (§4), `or` keeps what the other one says.
         assertEquals(listOf(Rule.NO_SCTS), lifted(evaluated(rooted(a.bytesHash) or hosted) { error("no answer") }))

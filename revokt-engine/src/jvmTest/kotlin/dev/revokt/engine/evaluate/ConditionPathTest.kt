@@ -51,13 +51,13 @@ class ConditionPathTest {
         at: String = "",
     ): Verdict.Rejected {
         val v = assertIs<Verdict.Rejected>(verdict, at)
-        assertEquals(rules.toSet(), v.rules, at)
-        assertEquals(rules.first(), v.rule, at)
+        assertEquals(rules.toSet(), v.firedRules, at)
+        assertEquals(rules.first(), v.rejectingRule, at)
         return v
     }
 
     private fun Evaluated.accepted(vararg path: FixtureCert): Verdict {
-        assertEquals(emptySet(), assertIs<Verdict.Accepted>(verdict).rules)
+        assertEquals(emptySet(), assertIs<Verdict.Accepted>(verdict).firedRules)
         assertEquals(hashes(*path), detail().reportedPathSha256s)
         return verdict
     }
@@ -95,7 +95,7 @@ class ConditionPathTest {
                     val added = if (row.added) listOf(root) else emptyList()
                     val e = cw.run(listOf(leaf, i), listOf(root), policy, added).evaluate()
                     if (hit.isEmpty()) {
-                        assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict, at).rules, at)
+                        assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict, at).firedRules, at)
                     } else {
                         e.rejectedBy(Rule.DISTRUST_CONDITION, at = at)
                     }
@@ -117,7 +117,7 @@ class ConditionPathTest {
                 .rule(Rule.DISTRUST_CONDITION, Outcome.ALLOW)
                 .build()
         val v = cw.run(listOf(leaf, i), listOf(root), allowing).evaluate().verdict
-        assertEquals(setOf(Rule.DISTRUST_CONDITION), assertIs<Verdict.Accepted>(v).rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION), assertIs<Verdict.Accepted>(v).firedRules)
         assertEquals(listOf(distrusted(root, true)), distrusted(v))
         for (preset in presets) {
             assertNull(preset.distrustCondition)
@@ -349,7 +349,7 @@ class ConditionPathTest {
                 ) { c -> anchored.isExempt(c).also { seen += c.path.anchorSha256 != null } }
                 .build()
         val v = cw.run(listOf(leaf, i), listOf(a), policy).evaluate().verdict
-        assertEquals(setOf(Rule.DISTRUST_CONDITION), assertIs<Verdict.Accepted>(v).rules)
+        assertEquals(setOf(Rule.DISTRUST_CONDITION), assertIs<Verdict.Accepted>(v).firedRules)
         assertEquals(listOf(Rule.DISTRUST_CONDITION), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
         val old = cw.expired { cw.cross(i, a) }
         // Its own unchecked rule fires beside it; allowed here, so the exemption alone decides.

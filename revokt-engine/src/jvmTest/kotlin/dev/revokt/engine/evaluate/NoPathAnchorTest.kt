@@ -106,7 +106,7 @@ class NoPathAnchorTest : NoPathFixtures() {
         for ((oid, expected) in listOf(FixtureOids.SHA256_RSA to false, SHA1_RSA to true)) {
             for ((anchor, fires) in listOf(rsa to expected, ec to false)) {
                 val v = evaluated(listOf(signedBy(oid)), Dataset.ONECRL to listing(anchor), anchors = listOf(rsa, ec))
-                assertEquals(fires, Rule.ONECRL in v.verdict.rules, "$oid under ${anchor.label}")
+                assertEquals(fires, Rule.ONECRL in v.verdict.firedRules, "$oid under ${anchor.label}")
             }
         }
         // Undecided, it names no issuer that could be compared, so a listed anchor counts.
@@ -122,7 +122,7 @@ class NoPathAnchorTest : NoPathFixtures() {
                     ): VerifyResult = answer()
                 }
             val run = Run(f.presented, snapshot = layers(listed), decide = decideOver(f, verifier = asked))
-            assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), run.evaluate().verdict.rules)
+            assertEquals(setOf(Rule.ONECRL, Rule.PARSE_FAILED), run.evaluate().verdict.firedRules)
         }
     }
 
@@ -155,7 +155,7 @@ class NoPathAnchorTest : NoPathFixtures() {
                 override fun bytes(i: Int): ByteArray = if (i == 2) error("no bytes") else f.presented[i]
             }
         val thrown = Run(f.presented, snapshot = layers(listed), decide = decideOver(f, chain)).evaluate().verdict
-        assertEquals(setOf(Rule.ONECRL, Rule.NO_ISSUER), thrown.rules)
+        assertEquals(setOf(Rule.ONECRL, Rule.NO_ISSUER), thrown.firedRules)
         val clean = evaluated(listOf(unreadable, sub.der), Dataset.ONECRL to listing(stray), anchors = anchors)
         assertIs<Verdict.Accepted>(clean.verdict)
     }
@@ -183,7 +183,7 @@ class NoPathAnchorTest : NoPathFixtures() {
             for ((listed, expected) in listOf(rsa to undecided, pss to true, ec to false, elsewhere to false)) {
                 val decide = decideOver(f, verifier = Undecided(setOf(sub), answer))
                 val run = Run(f.presented, snapshot = layers(Dataset.DENYLIST to listing(listed)), decide = decide)
-                assertEquals(expected, Rule.DENYLIST in run.evaluate().verdict.rules, "$oid under ${listed.label}")
+                assertEquals(expected, Rule.DENYLIST in run.evaluate().verdict.firedRules, "$oid under ${listed.label}")
             }
         }
     }

@@ -288,9 +288,9 @@ class RevoktPolicyTest {
         val chain = listOf(h.leaf.der, h.intermediate.der)
         val exempt = rig.presented(chain, host = "app.intranet.test")
         assertIs<Verdict.Accepted>(exempt)
-        assertEquals(setOf(Rule.ONECRL), exempt.rules)
+        assertEquals(setOf(Rule.ONECRL), exempt.firedRules)
         assertEquals(listOf(Rule.ONECRL), exempt.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(rig.presented(chain, host = "other.test")).rule)
+        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(rig.presented(chain, host = "other.test")).rejectingRule)
     }
 
     @Test

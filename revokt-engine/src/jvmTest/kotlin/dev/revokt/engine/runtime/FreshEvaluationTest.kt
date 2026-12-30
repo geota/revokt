@@ -150,7 +150,7 @@ class FreshEvaluationTest {
         val r = Manager(engine)
         repeat(2) {
             // The trust manager's step 4 throws on each: the verdict is Rejected both times.
-            assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(r.handshake()).rule)
+            assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(r.handshake()).rejectingRule)
             time += 59.seconds / 2
         }
         val s = status()
@@ -169,7 +169,7 @@ class FreshEvaluationTest {
         answer = CrliteQueryResult.REVOKED
         r.rig.generation = snapshotOf(EPOCH + 1)
         val after = r.handshake()
-        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(after).rule, "the stale accept is not served")
+        assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(after).rejectingRule, "the stale accept is not served")
         assertEquals(EPOCH + 1, after.generationEpoch)
         assertEquals(2, r.decides)
         assertEquals(2, engine.queries.size)
@@ -198,7 +198,11 @@ class FreshEvaluationTest {
                 snapshot().datasets + (Dataset.ONECRL to generation().copy(pathEvidence = evidence)),
             )
         val after = r.handshake()
-        assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(after).rule, "the path is tested under the install")
+        assertEquals(
+            Rule.ONECRL,
+            assertIs<Verdict.Rejected>(after).rejectingRule,
+            "the path is tested under the install",
+        )
         assertEquals(2, r.decides)
         assertEquals(h.path.map { it.der.toByteString().sha256() }, seen)
     }
@@ -268,7 +272,7 @@ class FreshEvaluationTest {
         assertFalse(fresh.dataStates.getValue(Dataset.CRLITE).stale)
         now += threshold + 1
         val stale = r.handshake()
-        assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(stale).rule)
+        assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(stale).rejectingRule)
         assertTrue(stale.dataStates.getValue(Dataset.CRLITE).stale)
         assertEquals(threshold + 1, stale.dataStates.getValue(Dataset.CRLITE).ageMillis)
         assertEquals(fresh.generationEpoch, stale.generationEpoch)
@@ -302,7 +306,7 @@ class FreshEvaluationTest {
         assertEquals(2, status().pendingEvaluations.getValue(Dataset.CRLITE))
         // The start task ends with no generation: pending clears and generationEpoch advances (CrliteRuntime).
         r.rig.generation = GenerationSnapshot(EPOCH + 1, mapOf(Dataset.CRLITE to noGeneration(pending = false)))
-        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(r.handshake()).rule)
+        assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(r.handshake()).rejectingRule)
     }
 
     @Test
@@ -310,7 +314,7 @@ class FreshEvaluationTest {
         val r = Manager(StubEngine.always(CrliteQueryResult.NO_SCTS))
         assertIs<Verdict.Accepted>(r.handshake())
         r.policyPair = PolicyPair(RevoktPolicy.STRICT, 1)
-        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(r.handshake()).rule)
+        assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(r.handshake()).rejectingRule)
         // A setter call with the same policy still publishes a new event epoch.
         r.policyPair = PolicyPair(RevoktPolicy.STRICT, 2)
         r.handshake()
@@ -324,7 +328,7 @@ class FreshEvaluationTest {
         assertNull(events.last().shadowVerdict)
         r.shadowPair = RevoktPolicy.STRICT
         r.handshake()
-        assertEquals(Rule.NO_SCTS, events.last().shadowVerdict?.rule, "the new shadow policy applies")
+        assertEquals(Rule.NO_SCTS, events.last().shadowVerdict?.rejectingRule, "the new shadow policy applies")
         r.shadowPair = null
         r.handshake()
         assertNull(events.last().shadowVerdict)
@@ -538,11 +542,11 @@ class FreshEvaluationTest {
         var throwing = true
         val r = Manager(throwOnDecide = { throwing })
         val first = r.handshake()
-        assertTrue(Rule.ENGINE_ERROR in first.rules)
+        assertTrue(Rule.ENGINE_ERROR in first.firedRules)
         throwing = false
         val second = r.handshake()
         assertEquals(2, r.decides, "decided again")
-        assertTrue(Rule.ENGINE_ERROR !in second.rules)
+        assertTrue(Rule.ENGINE_ERROR !in second.firedRules)
         r.handshake()
     }
 
@@ -552,7 +556,7 @@ class FreshEvaluationTest {
         val r = Manager(engine)
         val first = r.handshake()
         assertIs<Verdict.Accepted>(first, "DEFAULT allows ENGINE_ERROR")
-        assertTrue(Rule.ENGINE_ERROR in first.rules)
+        assertTrue(Rule.ENGINE_ERROR in first.firedRules)
         r.handshake()
         assertEquals(2, engine.queries.size)
         assertEquals(2, events.size)
@@ -570,7 +574,7 @@ class FreshEvaluationTest {
         val first = r.handshake()
         assertIs<Verdict.Accepted>(first)
         val shadowVerdict = checkNotNull(events.single().shadowVerdict)
-        assertTrue(Rule.ENGINE_ERROR in shadowVerdict.rules)
+        assertTrue(Rule.ENGINE_ERROR in shadowVerdict.firedRules)
         val counted = status().shadowWouldRejects.values.sum()
         assertEquals(1, counted)
         assertNotSame(first, r.handshake())
@@ -653,7 +657,7 @@ class FreshEvaluationTest {
         assertEquals(PathReason.PLATFORM_ONLY, first.path.reason)
         assertTrue("walkerReason=UNANCHORED" in r.lastDebug(), r.lastDebug())
         assertEquals(1, launches.futures.size, "one rebuild scheduled")
-        assertEquals(untriggered.rules, first.rules, "the triggering verdict stands")
+        assertEquals(untriggered.firedRules, first.firedRules, "the triggering verdict stands")
         assertEquals(untriggered.path.status, first.path.status)
         assertIs<Verdict.Accepted>(first)
         refresh.finish(launches.futures.single(), null, null)

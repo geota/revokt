@@ -91,7 +91,7 @@ class CertificateTransparencyTest {
     fun `a trust manager rejects a certificate without SCTs once the list is there, and says it saw no TLS SCTs`() {
         val revokt = revokt(Logs(), system = null).also { it.start() }
         val v = assertIs<Verdict.Rejected>(revokt.verdict())
-        assertEquals(CtStatus.TLS_SCTS_NOT_OBSERVED to Rule.CT_UNVERIFIED, v.ct() to v.rule)
+        assertEquals(CtStatus.TLS_SCTS_NOT_OBSERVED to Rule.CT_UNVERIFIED, v.ct() to v.rejectingRule)
         assertFailsWith<CertificateException> { revokt.trustManager.checkServerTrusted(testChain, "UNKNOWN") }
         assertEquals(1, revokt.status().rejects[Rule.CT_UNVERIFIED])
     }
@@ -104,7 +104,7 @@ class CertificateTransparencyTest {
                 revokt.policy = policy
                 val v = assertIs<Verdict.Accepted>(revokt.verdict())
                 assertNull(v.ct())
-                assertTrue(v.rules.none { it in CT_RULES }, "${v.rules}")
+                assertTrue(v.firedRules.none { it in CT_RULES }, "${v.firedRules}")
                 revokt.trustManager.checkServerTrusted(testChain, "UNKNOWN")
             }
         }
@@ -122,7 +122,7 @@ class CertificateTransparencyTest {
             logs.release.countDown()
             starter.join(10_000)
             val v = assertIs<Verdict.Rejected>(revokt.verdict())
-            assertEquals(if (fails) Rule.CT_LIST_UNUSABLE else Rule.CT_UNVERIFIED, v.rule)
+            assertEquals(if (fails) Rule.CT_LIST_UNUSABLE else Rule.CT_UNVERIFIED, v.rejectingRule)
         }
     }
 

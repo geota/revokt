@@ -70,7 +70,7 @@ class DistrustStartTest {
         assertEquals("2026.12.28", data.generationId)
         assertEquals(Freshness.ARTIFACT_DATE, data.freshness)
         assertEquals(1_798_416_000_000, data.sourceTimestampMillis)
-        assertEquals(emptySet(), data.rules, "the dates fire no data rule")
+        assertEquals(emptySet(), data.firedRules, "the dates fire no data rule")
         assertEquals("2026.12.07", revokt.id(Dataset.DENYLIST))
         assertEquals(emptyList(), revokt.unreadable())
         revokt.resetStateBlocking()

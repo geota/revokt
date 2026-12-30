@@ -93,7 +93,7 @@ class CtDeviceTest {
         assertTrue("${verdict.findings}", verdict.findings.none { it is Finding.EngineError })
         assertEquals(listOfNotNull(status), verdict.findings.filterIsInstance<Finding.Ct>().map { it.status })
         val expected = setOfNotNull(rule)
-        assertEquals(expected, verdict.rules.filter { it in CT_RULES || it == PolicyRule.ENGINE_ERROR }.toSet())
+        assertEquals(expected, verdict.firedRules.filter { it in CT_RULES || it == PolicyRule.ENGINE_ERROR }.toSet())
     }
 
     @Test

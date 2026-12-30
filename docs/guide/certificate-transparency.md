@@ -103,7 +103,7 @@ When the reports show only what you expect, set the policy itself, `policy = Rev
 `DEFAULT`, call `requiringCt()` on it: it keeps your exemptions, also one for `NO_ISSUER`.
 
 A refused connection usually fails with an `SSLException`, as for a bad certificate. Look for a `RevoktCertificateException` among its
-causes: its `verdict?.rule` names the rule. Tell your users that the server's certificate was refused, or it looks like a network
+causes: its `verdict?.rejectingRule` names the rule. Tell your users that the server's certificate was refused, or it looks like a network
 problem. Trying again helps only when revokt has newer data by then, after `CT_LIST_UNUSABLE` for example.
 
 ## Private CAs

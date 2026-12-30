@@ -39,7 +39,7 @@ class NewRefusals(
 ) : RevoktListener {
     override fun onVerdict(event: RevoktEvent) {
         val shadow = event.shadowVerdict
-        if (event.verdict is Verdict.Accepted && shadow is Verdict.Rejected) report(event.host, shadow.rules)
+        if (event.verdict is Verdict.Accepted && shadow is Verdict.Rejected) report(event.host, shadow.firedRules)
     }
 }
 // endregion listen
@@ -80,7 +80,10 @@ fun keyHash(caFile: File): String {
 fun refusedByCondition(failure: Throwable): Boolean =
     generateSequence(failure) { it.cause }
         .filterIsInstance<RevoktCertificateException>()
-        .any { it.verdict?.rule == Rule.DISTRUST_CONDITION || it.verdict?.rule == Rule.DISTRUST_CONDITION_UNCHECKED }
+        .any {
+            it.verdict?.rejectingRule == Rule.DISTRUST_CONDITION ||
+                it.verdict?.rejectingRule == Rule.DISTRUST_CONDITION_UNCHECKED
+        }
 // endregion explain
 
 // region check

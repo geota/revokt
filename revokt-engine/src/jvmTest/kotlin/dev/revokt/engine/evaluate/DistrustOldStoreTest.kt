@@ -66,14 +66,14 @@ class DistrustOldStoreTest {
     @Test
     fun `the preload's other certificate of the root lifts the hit`() {
         val v = assertIs<Verdict.Accepted>(evaluate(listOf(leaf, byEntrust), listOf(bySslCom)))
-        assertEquals(emptySet(), v.rules)
+        assertEquals(emptySet(), v.firedRules)
     }
 
     @Test
     fun `so does the server's own, and without either the dated root is all there is`() {
-        assertEquals(emptySet(), evaluate(listOf(leaf, byEntrust, bySslCom), emptyList()).rules)
+        assertEquals(emptySet(), evaluate(listOf(leaf, byEntrust, bySslCom), emptyList()).firedRules)
         val v = assertIs<Verdict.Rejected>(evaluate(listOf(leaf, byEntrust), emptyList()))
-        assertEquals(setOf(Rule.DISTRUST_AFTER), v.rules)
+        assertEquals(setOf(Rule.DISTRUST_AFTER), v.firedRules)
     }
 
     private fun der(name: String): ByteArray {

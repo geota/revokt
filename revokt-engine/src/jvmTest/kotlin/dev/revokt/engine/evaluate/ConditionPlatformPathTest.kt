@@ -103,7 +103,7 @@ class ConditionPlatformPathTest : NoPathFixtures() {
             } else {
                 setOf(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED)
             }
-        assertEquals(rules, assertIs<Verdict.Rejected>(e.verdict, at).rules, at)
+        assertEquals(rules, assertIs<Verdict.Rejected>(e.verdict, at).firedRules, at)
         assertEquals(first.map { it.label }, reported(e), at)
         assertEquals(listOf(distrusted(a, isIssuer = true)), distrusted(e.verdict), at)
     }
@@ -188,7 +188,7 @@ class ConditionPlatformPathTest : NoPathFixtures() {
         val expired = cw.expired { cw.cross(i, b) }
         val presented = listOf(end, expired, iC)
         val refused = run(presented, chain = { refuse() }) { refuse() }.evaluate()
-        assertEquals(Rule.DISTRUST_CONDITION_UNCHECKED, assertIs<Verdict.Rejected>(refused.verdict).rule)
+        assertEquals(Rule.DISTRUST_CONDITION_UNCHECKED, assertIs<Verdict.Rejected>(refused.verdict).rejectingRule)
         assertEquals(listOf(listOf(end, iC, c)), asked.map { it.second })
         assertIs<Verdict.Accepted>(run(presented, chain = { refuse() }, answer = ::same).evaluate().verdict)
     }
@@ -201,7 +201,7 @@ class ConditionPlatformPathTest : NoPathFixtures() {
         )
         assertEquals(emptyList(), asked)
         val e = run(policy = RevoktPolicy.DEFAULT.distrusting(P256_LEAF), snapshot = listed) { refuse() }.evaluate()
-        assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Rejected>(e.verdict).rules)
+        assertEquals(setOf(Rule.ONECRL), assertIs<Verdict.Rejected>(e.verdict).firedRules)
         assertEquals(1, asked.size)
     }
 
@@ -223,8 +223,8 @@ class ConditionPlatformPathTest : NoPathFixtures() {
             val e = r.evaluate(keepAnswers = true)
             assertEquals(listOf(end, iC, c).map { it.label }, reported(e))
             for (verdict in listOf(e.verdict, assertNotNull(e.shadow(allowing.form)))) {
-                assertEquals(Rule.DISTRUST_CONDITION_UNCHECKED, assertIs<Verdict.Rejected>(verdict).rule)
-                assertEquals(setOf(Rule.ONECRL, Rule.DISTRUST_CONDITION_UNCHECKED), verdict.rules)
+                assertEquals(Rule.DISTRUST_CONDITION_UNCHECKED, assertIs<Verdict.Rejected>(verdict).rejectingRule)
+                assertEquals(setOf(Rule.ONECRL, Rule.DISTRUST_CONDITION_UNCHECKED), verdict.firedRules)
             }
         }
     }
@@ -239,7 +239,7 @@ class ConditionPlatformPathTest : NoPathFixtures() {
         for (verdict in listOf(e.verdict, assertNotNull(e.shadow(allowing.form)))) {
             assertEquals(
                 setOf(Rule.DISTRUST_CONDITION, Rule.ONECRL, Rule.DISTRUST_CONDITION_UNCHECKED),
-                assertIs<Verdict.Rejected>(verdict).rules,
+                assertIs<Verdict.Rejected>(verdict).firedRules,
             )
         }
     }
@@ -288,7 +288,7 @@ class ConditionPlatformPathTest : NoPathFixtures() {
             val listed = listed(*crosses.filter { random.nextInt(3) == 0 }.toTypedArray())
             val e = evaluated(policy, listed)
             val asks = asked.map { it.second }
-            assertEquals(e.verdict.rules, assertNotNull(e.shadow(policy.form)).rules, "seed $seed")
+            assertEquals(e.verdict.firedRules, assertNotNull(e.shadow(policy.form)).firedRules, "seed $seed")
             if (e.verdict is Verdict.Accepted) {
                 val reported = path(e)
                 val confirmed = reported in asks && reported.last().der.toByteString() in trusted
@@ -316,7 +316,7 @@ class ConditionPlatformPathTest : NoPathFixtures() {
     @Test
     fun `a clean first path asks nothing`() {
         val e = run(chain = { ders(other) }) { refuse() }.evaluate()
-        assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict).rules)
+        assertEquals(emptySet(), assertIs<Verdict.Accepted>(e.verdict).firedRules)
         assertEquals(emptyList(), asked)
     }
 
@@ -324,12 +324,12 @@ class ConditionPlatformPathTest : NoPathFixtures() {
     fun `the two policies share an answer, and each asks for itself`() {
         for (answer in listOf<(List<ByteArray>) -> List<ByteArray?>?>(::same, { refuse() })) {
             val both = run(answer = answer).evaluate(keepAnswers = true)
-            assertEquals(both.verdict.rules, assertNotNull(both.shadow(policy.form)).rules)
+            assertEquals(both.verdict.firedRules, assertNotNull(both.shadow(policy.form)).firedRules)
             assertEquals(1, asked.size, "one path, one question")
             val shadowed = run(policy = RevoktPolicy.DEFAULT, answer = answer).evaluate(keepAnswers = true)
             assertIs<Verdict.Accepted>(shadowed.verdict)
             assertEquals(emptyList(), asked)
-            assertEquals(both.verdict.rules, assertNotNull(shadowed.shadow(policy.form)).rules)
+            assertEquals(both.verdict.firedRules, assertNotNull(shadowed.shadow(policy.form)).firedRules)
             assertEquals(1, asked.size)
         }
     }

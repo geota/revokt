@@ -188,7 +188,7 @@ internal class Evaluated(
                     a.input.snapshot.dates != null && decision.detail.terminalKind != null
                 },
             )
-        val rule = verdictRule(rules.map { FiredRule(it, policy.outcome(it)) }, emptySet())
+        val rule = rejectingRule(rules.map { FiredRule(it, policy.outcome(it)) }, emptySet())
         val hits = if (own) emptyList() else a.layer.hits
         val ct = if (own) emptyList() else a.ct?.findings.orEmpty()
         val findings = listOf(path) + decision.allFindings() + answers + hits + ct + error
@@ -196,8 +196,8 @@ internal class Evaluated(
         return if (rule != null) {
             Verdict.Rejected
                 .Builder()
-                .rules(rules)
-                .rule(rule)
+                .firedRules(rules)
+                .rejectingRule(rule)
                 .findings(findings)
                 .path(path)
                 .crlite(crlite)
@@ -206,7 +206,7 @@ internal class Evaluated(
         } else {
             Verdict.Accepted
                 .Builder()
-                .rules(rules)
+                .firedRules(rules)
                 .findings(findings)
                 .path(path)
                 .crlite(crlite)
@@ -524,8 +524,8 @@ private fun exempt(
 }
 
 /**
- * The verdict (spec §4 `Verdict`, §5.1 decision step 8): the fired rules of [outcomes] are its `rules`, exempted ones
- * included; its `rule` is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE` ([verdictRule]), and it is
+ * The verdict (spec §4 `Verdict`, §5.1 decision step 8): the fired rules of [outcomes] are its `firedRules`, exempted ones
+ * included; its `rejectingRule` is the first fired, non-exempted `REJECT` rule in `Rule.PRECEDENCE` ([rejectingRule]), and it is
  * `Rejected` exactly when there is one; `crlite` is the first `REVOKED` finding in `issuerSpkiSha256s` order, else the
  * one for the first key, else null.
  *
@@ -544,7 +544,7 @@ private fun verdict(
     start: TimeMark,
 ): Verdict {
     val rules = outcomes.fired.mapTo(HashSet()) { it.rule }
-    val rule = verdictRule(outcomes.fired, outcomes.exempted)
+    val rule = rejectingRule(outcomes.fired, outcomes.exempted)
     val crlite = acc.crlite.firstOrNull { it.result == CrliteQueryResult.REVOKED } ?: acc.crlite.firstOrNull()
     val findings =
         buildList {
@@ -569,7 +569,7 @@ private fun verdict(
     return if (rule == null) {
         Verdict.Accepted
             .Builder()
-            .rules(rules)
+            .firedRules(rules)
             .findings(findings)
             .elapsedNanos(elapsedNanos)
             .path(path)
@@ -580,8 +580,8 @@ private fun verdict(
     } else {
         Verdict.Rejected
             .Builder()
-            .rules(rules)
-            .rule(rule)
+            .firedRules(rules)
+            .rejectingRule(rule)
             .findings(findings)
             .elapsedNanos(elapsedNanos)
             .path(path)

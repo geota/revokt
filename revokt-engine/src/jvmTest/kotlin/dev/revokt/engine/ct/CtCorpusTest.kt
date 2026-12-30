@@ -132,7 +132,7 @@ class CtCorpusTest {
         assertEquals(emptySet(), pinned.unjudged)
         assertEquals(emptyList(), pinned.failures)
         assertTrue(without.none { judged(it, list).couldMeet })
-        assertTrue(without.all { (strict(it, list) as? Verdict.Rejected)?.rule == Rule.CT_UNVERIFIED })
+        assertTrue(without.all { (strict(it, list) as? Verdict.Rejected)?.rejectingRule == Rule.CT_UNVERIFIED })
         val other = "another issuer".encodeToByteArray().toByteString().sha256()
         assertTrue(with.filterIndexed { i, _ -> i % 50 == 0 }.none { judged(it, list, other).couldMeet })
         assertEquals(38_953 to 141, with.size to without.size)

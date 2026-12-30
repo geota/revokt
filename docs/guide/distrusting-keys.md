@@ -281,12 +281,12 @@ class NewRefusals(
 ) : RevoktListener {
     override fun onVerdict(event: RevoktEvent) {
         val shadow = event.shadowVerdict
-        if (event.verdict is Verdict.Accepted && shadow is Verdict.Rejected) report(event.host, shadow.rules)
+        if (event.verdict is Verdict.Accepted && shadow is Verdict.Rejected) report(event.host, shadow.firedRules)
     }
 }
 ```
 
-`rules` can also name rules that did not cause the refusal. Look for these two:
+`firedRules` can also name rules that did not cause the refusal. Look for these two:
 
 - `DISTRUST_CONDITION`: a certificate on the path matches your condition.
 - `DISTRUST_CONDITION_UNCHECKED`: revokt could not check the whole path. See [Limits](#limits).
@@ -349,7 +349,10 @@ security certificate is no longer accepted":
 fun refusedByCondition(failure: Throwable): Boolean =
     generateSequence(failure) { it.cause }
         .filterIsInstance<RevoktCertificateException>()
-        .any { it.verdict?.rule == Rule.DISTRUST_CONDITION || it.verdict?.rule == Rule.DISTRUST_CONDITION_UNCHECKED }
+        .any {
+            it.verdict?.rejectingRule == Rule.DISTRUST_CONDITION ||
+                it.verdict?.rejectingRule == Rule.DISTRUST_CONDITION_UNCHECKED
+        }
 ```
 
 ## Emergency runbook
