@@ -559,8 +559,21 @@ val benchmarkBaseline =
 // kotlinx-benchmark registers its tasks in an afterEvaluate of its own, which runs before this one.
 afterEvaluate {
     val benchmarkJar = tasks.named<AbstractArchiveTask>("jvmBenchmarkBenchmarkJar")
+    // The compilation's own output beside the jar: kotlinx-benchmark chooses what goes into the jar while the build is
+    // configured, and leaves out a directory that is not there yet, so in a clean checkout Baseline.kt and the benchmarks'
+    // inputs are not in it (#671).
+    val benchmarkOutput =
+        kotlin
+            .jvm()
+            .compilations
+            .getByName("benchmark")
+            .output.allOutputs
     benchmarkBaseline.configure {
-        classpath(benchmarkJar.flatMap { it.archiveFile }, configurations.named("jvmBenchmarkRuntimeClasspath"))
+        classpath(
+            benchmarkJar.flatMap { it.archiveFile },
+            benchmarkOutput,
+            configurations.named("jvmBenchmarkRuntimeClasspath"),
+        )
     }
     tasks.named("check") { dependsOn(benchmarkJar) }
 }
