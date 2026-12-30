@@ -11,7 +11,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
-/** The x5u PEM reader (spec §7.1 "x5u chain", §6.5 `x5u.pem`): `rustls-pki-types` 1.15.1's rules, the cap first. */
+/** The x5u PEM reader (spec §7.1 "x5u chain", §6.5 `x5u.pem`): `rustls-pki-types` 1.16.0's rules, the cap first. */
 class X5uPemTest {
     private val leaf = ByteArray(100) { it.toByte() }
     private val intermediate = ByteArray(47) { (it * 7).toByte() }

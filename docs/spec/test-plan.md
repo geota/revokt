@@ -2162,7 +2162,7 @@ justified in writing.
 Moved here from the spec's §3.2 at revision 59 (#216), verbatim; references to §3.2 for the adapter mean this section.
 
 **upki adapter (`revokt-engine-upki`, Panama, JDK 22+; CI-only until the §12 trigger).**
-Verified against upki at tag v1.0.1 (crates.io: 1.0.0; the shim's `Cargo.lock` pins the git tag) `ffi.rs`, `revocation/mod.rs` and `rustls-upki` (Appendix A).
+Verified against upki at tag v1.0.5 (crates.io: 1.0.5; the shim's `Cargo.lock` pins the git tag) `ffi.rs`, `revocation/mod.rs` and `rustls-upki` (Appendix A).
 - *Name*: `"upki"`, the `engineName` of its `ENGINE_ERROR` findings.
 - *Formats*: `{V3, V4}`. upki's `clubcard-crlite` dependency (`bincode` feature) decodes both version bytes (`Encoding::read` accepts 3 and 4), so Mozilla's v3 filters are read as served; the C2SP spec says v4 and the crate is laxer than the spec. The engine never transcodes.
 - *Lifecycle*: `prepare` writes the files verbatim into a fresh directory's `revocation/` (upki reads
@@ -2183,7 +2183,7 @@ Verified against upki at tag v1.0.1 (crates.io: 1.0.0; the shim's `Cargo.lock` p
   cdylib of ours that statically links the `upki` crate and is built by the native CI job; it
   exposes `revokt_upki_config_new/free` and `revokt_upki_check(handle, serial, serial_len,
   spki_hash[32], scts, n)` over upki's public library API, `RevocationCheckInput::new(CertSerial,
-  IssuerSpkiHash, Vec<CtTimestamp>)` + `Store::check` (verified in upki 1.0.1 `revocation/mod.rs`),
+  IssuerSpkiHash, Vec<CtTimestamp>)` + `Store::check` (verified in upki 1.0.5 `revocation/mod.rs`),
   and returns ffi.rs's result codes, mapping `Store::check`'s `Result` exactly as
   `upki_check_revocation` does, so the table below is unchanged; upstreaming the check function to
   rustls/upki is attempted but not required. The shim enables upki's `capi` feature and returns
@@ -2216,7 +2216,7 @@ list parses under §9.2 (otherwise it queries the items §9.2 keeps) and `PARSE_
 `DEFAULT`. Generations: (i) Mozilla's v3 generations as served, both engines directly (no transcoder
 in the oracle path); (ii) the v4 generations `upki.rustls.dev` serves, fetched by the oracle job; (iii) the v3
 generations re-encoded as v4 by `revokt-oracle`, a bare `clubcard-crlite` `to_bytes(V4)` (upki-mirror
-v1.0.1 does not transcode; upki main added one in `c2ba5e3`, which also sorts the coverage, so the bytes may differ
+v1.0.5's transcoder also sorts the coverage, so the bytes may differ
 from the live mirror's, while verdicts cannot), a third leg; every generation whose `index.bin` revokt did not write passes the spec's §3.2 selection-equivalence check (`C2spIndex.inconsistencies`) before it enters the suite. Lands in 0.2; published only if the §12 trigger fires, which first
 needs the internal `RevocationEngine` seam published (spec §3.2).
 

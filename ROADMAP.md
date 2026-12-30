@@ -49,7 +49,7 @@ independent implementations before anything is built on them. Nothing in 0.1 che
 | ✅ | Oracle CI | The replay runs on every PR that changes code, on JDK 17, 21, 25 and 27. A nightly job replays D1 on the next JDK's early-access build and fails when a newer Conscrypt is released, until it is admitted | #13, #55, #56 |
 | ✅ | `Rule` model, precedence and golden fixture | Every outcome is a named rule, in a fixed precedence; the `DEFAULT` and `STRICT` presets; a committed fixture whose CI diff only allows the changes the compatibility contract permits | #72, #73 |
 | ✅ | `Rule → BasicReason` map | Which `CertPathValidatorException` reason each rejection carries, so a missing-data rejection is never mistaken for a revocation | #72 |
-| ✅ | C2SP `index.bin` reader and writer, `GenerationFiles` | The on-disk layout of a filter generation, shared with rustls/upki, byte-identical to upki 1.0.1's writer | #86, #87 |
+| ✅ | C2SP `index.bin` reader and writer, `GenerationFiles` | The on-disk layout of a filter generation, shared with rustls/upki, byte-identical to upki 1.0.5's writer | #86, #87 |
 | ✅ | `RevocationEngine` and the Kotlin engine | The seam a revocation engine plugs into, and the default engine over the `clubcard` port | #90 |
 | ✅ | `SymVerifier`, the §9.1 chain generator, the reference walker | Test infrastructure for 0.2's path walker: a fake signature scheme, a generator of adversarial chains and a slow but obviously correct walker to compare against | #91 |
 | ✅ | JSON tree and canonical JSON | The JSON reader the Mozilla feed and its content signatures need | #92 |

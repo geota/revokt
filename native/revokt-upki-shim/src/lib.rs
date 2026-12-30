@@ -129,7 +129,7 @@ pub unsafe extern "C" fn revokt_upki_check(
                 })
                 .collect(),
         );
-        // upki_check_revocation's mapping (upki v1.0.1 ffi.rs), line for line.
+        // upki_check_revocation's mapping (upki v1.0.5 ffi.rs), line for line.
         match Store::from_config(config).check(&input) {
             Ok(status) => match status {
                 RevocationStatus::NotCoveredByRevocationData => {

@@ -65,7 +65,7 @@ class UpkiResultMappingTest {
 
     @Test
     fun `every other code, UPKI_OK included, is ENGINE_ERROR`() {
-        // Every other upki_result code of upki v1.0.1 ffi.rs, and values outside it.
+        // Every other upki_result code of upki v1.0.5 ffi.rs, and values outside it.
         val others = listOf(0, 16, 17, 18) + (32..36) + (64..75) + listOf(4, 15, 77, -1, Int.MIN_VALUE, Int.MAX_VALUE)
         for (code in others) assertEquals(CrliteQueryResult.ENGINE_ERROR, answer(code), "code $code")
         for (code in -1..300) {
