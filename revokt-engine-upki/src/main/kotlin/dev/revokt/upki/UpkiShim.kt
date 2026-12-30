@@ -47,7 +47,7 @@ internal interface UpkiShim {
     )
 }
 
-/** upki's `upki_result` codes the engine reads (upki v1.0.1 `ffi.rs`). */
+/** upki's `upki_result` codes the engine reads (upki v1.0.5 `ffi.rs`). */
 internal object UpkiResult {
     const val OK = 0
     const val REVOCATION_NOT_COVERED = 1

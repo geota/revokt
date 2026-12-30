@@ -33,8 +33,8 @@ internal enum class X5uPemFailure {
 }
 
 /**
- * The x5u body as served (spec §7.1 "x5u chain", §6.5 `x5u.pem`), read exactly as `rustls-pki-types` 1.15.1 reads it
- * with `CertificateDer::pem_slice_iter` (`pem.rs`, `base64.rs`; the version upki v1.0.1 pins; maintainer decision on
+ * The x5u body as served (spec §7.1 "x5u chain", §6.5 `x5u.pem`), read exactly as `rustls-pki-types` 1.16.0 reads it
+ * with `CertificateDer::pem_slice_iter` (`pem.rs`, `base64.rs`; the version upki v1.0.5 pins; maintainer decision on
  * #164), the cap checked before anything is decoded. Its rules, in its order:
  *
  * - **Lines** end at LF or CR (so CRLF ends a line and an empty one).
@@ -65,7 +65,7 @@ internal object X5uPem {
     private const val SPACE = ' '.code.toByte()
     private const val DASH = '-'.code.toByte()
 
-    /** The labels `rustls-pki-types` 1.15.1 decodes (`SectionKind`); any other is skipped undecoded. */
+    /** The labels `rustls-pki-types` 1.16.0 decodes (`SectionKind`); any other is skipped undecoded. */
     private val KNOWN =
         setOf(
             CERTIFICATE,
@@ -193,7 +193,7 @@ internal object X5uPem {
 }
 
 /**
- * `rustls-pki-types` 1.15.1's base64 decoder (`base64.rs`, `decode`), ported step for step: code points are read in
+ * `rustls-pki-types` 1.16.0's base64 decoder (`base64.rs`, `decode`), ported step for step: code points are read in
  * groups of eight, whitespace skipped; `=` counts as a zero sextet and is recorded in a mask; a full group with any
  * `=` that is followed by more input is premature padding; the last up to eight code points are taken as one group
  * of four then the rest, whose (count, mask) pair must be one of the five valid endings.

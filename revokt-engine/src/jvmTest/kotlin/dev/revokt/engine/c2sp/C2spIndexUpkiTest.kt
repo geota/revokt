@@ -13,7 +13,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 
 /**
- * Spec §9 "`index.bin` byte comparison" (#86): revokt's writer reproduces, byte for byte, the `index.bin` upki 1.0.1
+ * Spec §9 "`index.bin` byte comparison" (#86): revokt's writer reproduces, byte for byte, the `index.bin` upki 1.0.5
  * wrote for the corpus/clubcard filters (native/revokt-oracle/record-upki-index.sh), and its reader reads it back to
  * the same tables, consistent with the filters' own coverage.
  */

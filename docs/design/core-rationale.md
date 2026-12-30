@@ -12,7 +12,7 @@ the core differ, the core wins.
 
 As of 2026-10-21, a JVM or Android client has no maintained way to consume browser-grade PKI
 policy data. No Kotlin or Java library reads **CRLite**, **OneCRL**, Mozilla's **intermediate
-preload** set, or Chrome **CRLSets**. The closest tools are `rustls/upki` (Rust 1.0.1, C FFI of
+preload** set, or Chrome **CRLSets**. The closest tools are `rustls/upki` (Rust 1.0.5, C FFI of
 three functions, no Android targets), Mozilla's `rust-query-crlite` CLI, and `agl/crlset-tools`.
 OkHttp (5.5.0, now at `lysine-dev/okhttp`) does no revocation checking; JSSE's OCSP/CRL support is
 off by default, slow and privacy-leaking; the JVM has no CT enforcement and Android gained it only

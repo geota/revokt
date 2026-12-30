@@ -32,14 +32,15 @@ Appendix A of the spec: what was verified against live sources and reference cod
 - Filters begin `03 00` (v3) on both channels; `default` 6,006,419 B, `compat` 1,574,015 B.
 - Firefox: `crlite_channel` `"compat"` on Android; `crlite_mode` 2; `crlite_timestamps_for_coverage` 1;
   OCSP fallback when CRLite is stale or absent.
-- C2SP `upki-revocation@v1.0.0`: the spec says v4; `clubcard-crlite` (the crate upki depends on, `bincode` feature) decodes version bytes 3 and 4, so upki reads Mozilla's v3 filters as served (verified 2026-10-22 in rustls/upki `Cargo.toml` and clubcard-crlite `Encoding::read`); aggregation over covering filters only; selection goes through `index.bin`'s log directory (`Index::check` binary-searches it per SCT and loads only the named filters). **Closed in revision 56** (the 0.2 verification of overlapping windows): upki v1.0.1's `Index::write` (`upki/src/revocation/index.rs`, from line 156) pushes, for each manifest file and each `(log, interval)` of its coverage, one entry, so a full and its deltas sharing boundary timestamps are separate entries per (log, filter); the §3.2 selection-equivalence check admits them. **The index magic** (revision 56): upki v1.0.1 reads `upkiidx1` and the legacy `upkiidx0` (`index.rs`, the header read); revokt reads `upkiidx1` only and rejects `upkiidx0` (§3.2).
+- C2SP `upki-revocation@v1.0.0`: the spec says v4; `clubcard-crlite` (the crate upki depends on, `bincode` feature) decodes version bytes 3 and 4, so upki reads Mozilla's v3 filters as served (verified 2026-10-22 in rustls/upki `Cargo.toml` and clubcard-crlite `Encoding::read`); aggregation over covering filters only; selection goes through `index.bin`'s log directory (`Index::check` binary-searches it per SCT and loads only the named filters). **Closed in revision 56** (the 0.2 verification of overlapping windows): upki v1.0.5's `Index::write` (`upki/src/revocation/index.rs`, from line 192) pushes, for each manifest file and each `(log, interval)` of its coverage, one entry, so a full and its deltas sharing boundary timestamps are separate entries per (log, filter); the §3.2 selection-equivalence check admits them. **The index magic** (revision 56): upki v1.0.5 reads `upkiidx1` and the legacy `upkiidx0` (`index.rs`, lines 88 to 99); revokt reads `upkiidx1` only and rejects `upkiidx0` (§3.2).
 - C2SP `upki-revocation@v1.0.0` filenames, read 2026-11-04 at the pinned commit `7e6ded4` (`upki-revocation.md`, "Revocation cache directory layout", "Header" and "Filename table"): filter filenames "MUST be between 1 and 32 bytes long and MUST consist only of the ASCII characters `A`–`Z`, `a`–`z`, `0`–`9`, hyphen (`-`), period (`.`), and underscore (`_`)"; "The names `.` and `..` MUST NOT be used"; an index naming a file that violates these is malformed; each name slot is 32 bytes, zero-padded; `num_filenames` limits an index to 65535 files. The spec states no uniqueness rule for filenames, does not reserve `index.bin` as a filter name, and sets no size cap on `index.bin`: revokt's derived names (§6.5), its `index.bin` reservation (§6.3) and its 1 MiB cap (§3.2) are its own rules (revision 48), as are a mirror manifest's checks of reserved names and of uniqueness ignoring ASCII case, and its ban on a trailing `.` (§7.3, revision 52). `C2spIndex.isFilename` implements exactly the filename rule.
-- `upki.rustls.dev`: GitHub Pages, `default` only, v4 transcode; `upki-mirror` verifies the
+- `upki.rustls.dev`: GitHub Pages, `default` only, the filters as v4 under `revocation/` and as v3 at the root
+  (`.github/workflows/mirror.yml` lines 31 to 38 at v1.0.5); `upki-mirror` verifies the
   attachment hash, not the content signature. `upki-mirror` writes only `manifest.json` and the filter files;
-  `upki fetch` builds `index.bin` locally from the manifest's files in its cache directory (v1.0.1
-  `upki/src/revocation/fetch.rs`, `PlanStep::SaveIndex` → `Index::write`, read 2026-11-06 at tag v1.0.1, commit
-  `9821cce`; `upki-mirror` there names no `index.bin`). For a filename over 32 bytes, `Index::write` returns no
-  index; revokt instead gives the file its §6.5 derived name
+  `upki fetch` builds `index.bin` locally from the manifest's files in its cache directory (v1.0.5
+  `upki/src/fetch.rs`, `PlanStep::PostProcess` → `Index::write`, read 2026-12-30 at tag v1.0.5, commit
+  `95900f2`; `upki-mirror` there names no `index.bin`). A filename over 32 bytes fails the manifest's decoding
+  (`upki/src/data.rs` lines 96 to 138; v1.0.1 wrote no index); revokt instead gives the file its §6.5 derived name
   and builds the index under it (§7.3, revision 53). upki FFI: three functions; no Android prebuilt.
   `rustls_upki::Policy` defaults: `missing_data = Error`, `cert_not_covered = Allowed`, `cert_has_no_scts = Allowed`.
 - **Producer key bytes** (`mozilla/crlite` `main`): `PrepareSetMember` in `go/storage/certdatabase.go` (about line 278) calls
@@ -51,12 +52,13 @@ Appendix A of the spec: what was verified against live sources and reference cod
   `ParseCertificate`, and a TBS that passes `ParseCertificate` but fails the stdlib re-parse panics in
   `NewSerialFromCertificate` (killing ct-fetch's insert worker). Neither reaches a filter. A fatal `ParseCertificate` makes both ct-fetch workers' `storeLogEntry` return an error: the RFC 6962 worker sleeps and retries the same range, and the tiled worker halts (`tiled.go`: "(false, err) indicates a fatal error that should halt log ingestion"), so an unparseable entry stalls that log's ingestion rather than being skipped (verified 2026-10-23 at `0082998`). Trillian's CTFE rejects certificate-transparency-go fatal errors at submission (`trillian/ctfe/cert_checker.go`, `x509.IsFatal`, v1.3.2), so a zcrypto-only certificate cannot enter a log running it. `rust-query-crlite` uses `x509-parser`'s
   `raw_serial()`; webpki's `serial()` is also the raw content.
-- **upki** (`rustls/upki` tag v1.0.1, whose `Cargo.toml` says 1.0.1; crates.io's latest `upki`/`rustls-upki` is 1.0.0, 2026-10-05; `RevocationCheckInput::new`, `from_certificates`, `Store::check` and `Store::from_config` are `pub` at both; the stock FFI, not used for queries since revision 21, §3.2): `ffi.rs` `upki_check_revocation` wraps `catch_unwind`,
+- **upki** (`rustls/upki` tag v1.0.5, `95900f2`, whose `Cargo.toml` says 1.0.5; crates.io has `upki` 1.0.5, 2026-12-12, and `rustls-upki` 1.0.0; re-read 2026-12-30 for #240; `RevocationCheckInput::new`, `from_certificates`, `Store::check` and `Store::from_config` are `pub` at both; the stock FFI, not used for queries since revision 21, §3.2): `ffi.rs` `upki_check_revocation` wraps `catch_unwind`,
   builds `RevocationCheckInput::from_certificates` (end entity first; `find_issuer` by byte-equal
-  subject name among the rest, parsed with `anchor_from_trusted_cert`; `TooFewCertificates` below 2);
+  subject name among the rest and then the end entity itself, parsed with `anchor_from_trusted_cert`;
+  `TooFewCertificates` for none, where v1.0.1 needed 2);
   `revocation/index.rs` `Index::check` takes no clock and, with no SCT timestamps, returns
   `NotCoveredByRevocationData`; `rustls-upki` applies `cert_has_no_scts` only in its own verifier and
-  fails the handshake on a malformed SCT list (`sct_error`). `revocation/mod.rs`:
+  fails the handshake on a malformed SCT list (`sct_error`), skipping an SCT of an unsupported version since v1.0.3. `revocation/mod.rs`:
   `RevocationCheckInput::new(CertSerial, IssuerSpkiHash, Vec<CtTimestamp>)` and `Store::check` are
   public, which is what `revokt-upki-shim` calls.
 - Crates: `clubcard` 0.3.4, `clubcard-crlite` 0.6.2 (MPL-2.0, Exhibit A only); `upki`/`rustls-upki`
@@ -435,9 +437,9 @@ Appendix A of the spec: what was verified against live sources and reference cod
       and `crypto/fipsmodule/ec/scalar.cc.inc` `ec_scalar_from_bytes` (lines 73 to 85) rejects a value ≥ n.
 - **Revision 54, the x5u chain follows mozilla::pkix at Firefox `cac25a6fa321b0051932359b84c4e2fe3caabdc5`**
   (tag `FIREFOX_BETA_161_BASE`, 2026-11-05), with rustls-webpki consulted, read 2026-11-07 (Firefox through the
-  GitHub contents API; webpki from the local cargo registry). That reading used 0.103.15; upki at 9821cce builds paths
-  with 0.104.0-alpha.7 (`upki/Cargo.toml:32`), and the rows that depend on webpki were re-read against it on
-  2026-11-16 (#217, `docs/decisions/DIVERGENCES.md`):
+  GitHub contents API; webpki from the local cargo registry). That reading used 0.103.15; upki v1.0.5 builds paths
+  with 0.103.17 (`Cargo.toml:32`), and the rows that depend on webpki were re-read against it on
+  2026-12-30 (#240, `docs/decisions/DIVERGENCES.md`):
   - `pkixcert.cpp` `BackCert::RememberExtension` understands keyUsage, subjectAltName, basicConstraints,
     nameConstraints, certificatePolicies, policyConstraints, extKeyUsage, inhibitAnyPolicy, authorityInfoAccess, the
     TLS feature extension, the embedded SCT list and qcStatements, plus `id-pkix-ocsp-nocheck` (whose value may be
@@ -470,14 +472,14 @@ Appendix A of the spec: what was verified against live sources and reference cod
     with `pkixcert.cpp` `ExtractSignedCertificateTimestampListFromExtension` (lines 312 to 322:
     `ExpectTagAndGetValueAtEnd(extnValue, OCTET_STRING, …)`), and a failure fails every path through the
     certificate, as revision 46 recorded at `86136a5`.
-  - **webpki's divergences**, consulted and not followed (at 0.104.0-alpha.7, upki's version; re-read for #217): its
+  - **webpki's divergences**, consulted and not followed (at 0.103.17, upki v1.0.5's version; re-read for #240): its
     understood critical set is only id-ce 15, 17, 19, 30, 31 and 37 (keyUsage, subjectAltName, basicConstraints,
-    nameConstraints, cRLDistributionPoints, extKeyUsage) and the SCT list (`cert.rs` lines 319 to 347); it does not
-    require keyCertSign on a CA, reading keyUsage only for CRL checks (`verify_cert.rs` lines 151 and 171); it requires
-    v3 (`UnsupportedCertVersion`, `cert.rs` lines 276 to 291); it compares the outer and TBS algorithms by bytes
+    nameConstraints, cRLDistributionPoints, extKeyUsage) and the SCT list (`cert.rs` lines 292 to 343); it does not
+    require keyCertSign on a CA, reading keyUsage only for CRL checks (`verify_cert.rs` lines 163 and 186); it requires
+    v3 (`UnsupportedCertVersion`, `cert.rs` lines 260 to 274); it compares the outer and TBS algorithms by bytes
     (`SignatureAlgorithmMismatch`, `cert.rs` lines 90 to 92); and it checks every descendant's names against
-    nameConstraints. Unique IDs, which 0.103.15 rejected, are skipped (`cert.rs` lines 123 to 139), as mozilla::pkix
-    and revokt do.
+    nameConstraints. It rejects unique IDs (`cert.rs` lines 99 to 102), which 0.104.0-alpha.7, upki v1.0.1's version,
+    skipped as mozilla::pkix and revokt do.
   - **Differences from mozilla::pkix that remain, each by §7.1's own text:** the terminal is its pinned SPKI only
     (Firefox matches the root's DER and checks it), so the terminal's nameConstraints are never read, and neither is its
     TLS feature, which Firefox also checks against the anchor's child; the path is the
@@ -496,7 +498,8 @@ Appendix A of the spec: what was verified against live sources and reference cod
 - **Revision 56 sources** (read 2026-11-12 unless a date is given: Firefox at
   `cac25a6fa321b0051932359b84c4e2fe3caabdc5` through the GitHub contents API, cel-spec at `21ec6f4`, upki v1.0.1's
   `revocation/mod.rs`, `revocation/fetch.rs`, `revocation/index.rs` and `lib.rs` and upki-mirror's `mozilla-crlite.rs`
-  in the cargo git checkout of tag `v1.0.1` (`9821cce`), and the crates below from the local cargo registry):
+  in the cargo git checkout of tag `v1.0.1` (`9821cce`), and the crates below from the local cargo registry; the upki
+  points re-read 2026-12-30 at v1.0.5, `95900f2`, whose lines are given):
   - **The attachments base URL:** `https://firefox-settings-attachments.cdn.mozilla.net/` is
     `capabilities.attachments.base_url` of `https://firefox.settings.services.mozilla.com/v1/`, with its trailing
     `/`, read 2026-11-06/07 in the review of #177 and again on 2026-11-12 (kinto-attachment 9.0.1). §7.1 reads it from
@@ -507,9 +510,9 @@ Appendix A of the spec: what was verified against live sources and reference cod
   - **`buildIndex` against Firefox and upki-mirror:** Firefox's `RemoteSecuritySettings.sys.mjs` at
     `cac25a6fa321b0051932359b84c4e2fe3caabdc5` (lines 645 to 659) takes the records' full filters, refuses unless
     there is exactly one ("expected 1"), and takes every incremental record beside it, reading no `parent`; revokt's
-    `buildIndex` does the same (§6.5). upki-mirror v1.0.1's `mozilla-crlite.rs` instead maps each record by its `parent`
-    (line 47, a `HashMap`, so of two records with one parent only the last is kept) and walks from the `default`
-    channel's full filter with no `parent` (lines 54 to 66). The two differ only on unusual data: a delta outside the
+    `buildIndex` does the same (§6.5). upki-mirror v1.0.5's `mozilla-crlite.rs` instead maps each record of its channel (`default`
+    unless `--channel` names another) by its `parent` (line 49, a `HashMap`, so of two records with one parent only the
+    last is kept) and walks from the channel's full filter with no `parent` (lines 61 to 73), failing when there is none. The two differ only on unusual data: a delta outside the
     chain (revokt places it; it can only add revocations), two deltas with one parent (revokt places both; upki-mirror
     follows one), or two fulls (revokt refuses; upki-mirror takes the first it finds).
   - **The changeset `<ts>`, `_since` and `metadata.signatures`:** Firefox's `RemoteSettingsClient.sys.mjs` at
@@ -529,15 +532,16 @@ Appendix A of the spec: what was verified against live sources and reference cod
     result (`false` for `&&` and `true` for `||`) the other operand may or may not be evaluated, and if that
     evaluation produces a runtime error, it will be ignored. This makes those operators commutative". revokt
     evaluates left to right and absorbs the other side's error exactly when one side decides.
-  - **The mirror protocol** (§7.3): upki v1.0.1 `revocation/mod.rs` (`Manifest`: `generated_at: u64`, `comment:
+  - **The mirror protocol** (§7.3): upki v1.0.5 `upki/src/data.rs` (`Manifest`: `generated_at: u64`, `comment:
     String`, `files` with the serde alias `filters`; `ManifestFile`: `filename`, `size`, `hash` as hex) and
-    `revocation/fetch.rs` (the manifest URL `<fetch_url>manifest.json`, `If-Modified-Since` and the 304 reuse, a file
-    URL `<remote_url><filename>`, `REQUEST_TIMEOUT` of 30 s, one client timeout for the whole request, redirects
-    included); upki's redirect limit is reqwest's default, `Policy::limited(10)` (`src/redirect.rs`) in reqwest 0.13.0,
-    the version upki v1.0.1's `Cargo.lock` pins; upki does not set `https_only`, so reqwest would follow an
+    `upki/src/fetch.rs` (the manifest URL `<fetch_url>manifest.json`, `If-Modified-Since` and the 304 reuse, for a file
+    too, a file URL `<remote_url><filename>`, `REQUEST_TIMEOUT` of 30 s, one client timeout for the whole request,
+    redirects included, and since v1.0.4 one retry of any failed request after 300 ms, lines 450 to 499); upki's redirect
+    limit is reqwest's default, `Policy::limited(10)` (`src/redirect.rs`) in reqwest 0.13.5, the version upki v1.0.5's
+    `Cargo.lock` pins; upki does not set `https_only`, so reqwest would follow an
     `https`-to-`http` hop, which the cut mirror design refused (`docs/design/mirror-and-system-cache.md`). The live mirror listed 40 files (1 full and 39 deltas, 14.3 MB)
-    on 2026-11-06. reqwest 0.13.0's `remove_sensitive_headers` (`src/redirect.rs`) drops `Authorization`, `Cookie`,
-    `cookie2`, `Proxy-Authorization` and `WWW-Authenticate` on a hop to another host or port; the cut mirror's
+    on 2026-11-06. reqwest 0.13.5's `remove_sensitive_headers` (`src/redirect.rs`) drops `Authorization`, `Cookie`,
+    `cookie2`, `Proxy-Authorization` and `WWW-Authenticate` on a hop to another host, port or scheme (0.13.0 did not compare the scheme); the cut mirror's
     `RedirectingFetcher` stripped the same headers on such a hop, but kept them stripped where reqwest re-sends them
     (revision 58 sources).
   - **The memory figures** (§6.4, now in [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage)): the live `cert-revocations` changeset
@@ -549,13 +553,13 @@ Appendix A of the spec: what was verified against live sources and reference cod
   - **upki `c2ba5e3`** (main, 2026-10-21, "mirror: convert CRLite v3 filters to v4", read through the GitHub API): its
     upki-mirror re-encodes a filter whose version byte differs from the configured encoding with
     `CRLiteClubcard::to_bytes(encoding)` and then sorts the encoded coverage entries by log ID, since
-    `clubcard-crlite` writes them in `HashMap` order; v1.0.1 has no such step. revokt's oracle leg (§3.2) is the bare
+    `clubcard-crlite` writes them in `HashMap` order; v1.0.1 has no such step, v1.0.5 has it (`mozilla-crlite.rs`, `encode_filter`). revokt's oracle leg (§3.2) is the bare
     `to_bytes(V4)` without the sort.
-  - **`rustls-pki-types` 1.15.1** (upki v1.0.1's pin), `src/pem.rs` and `src/base64.rs`: the labels it knows
+  - **`rustls-pki-types` 1.16.0** (upki v1.0.5's pin; the two files differ from 1.15.1's, upki v1.0.1's, only in an error text and a function's name), `src/pem.rs` and `src/base64.rs`: the labels it knows
     (`CERTIFICATE`, `PUBLIC KEY`, `RSA PRIVATE KEY`, `PRIVATE KEY`, `EC PRIVATE KEY`, `X509 CRL`, `CERTIFICATE
     REQUEST`, `ECHCONFIG`), `-----BEGIN ` and `-----END ` line matching, and a decoder that skips whitespace and
     accepts missing padding; `X5uPem` reproduces it (§7.1).
-  - **upki's cache roots** (the cut `c2spCache`, `docs/design/mirror-and-system-cache.md`): upki v1.0.1 `upki/src/lib.rs`, `Config::try_default` (the user cache from
+  - **upki's cache roots** (the cut `c2spCache`, `docs/design/mirror-and-system-cache.md`): upki v1.0.5 `upki/src/lib.rs`, `Config::try_default` (the user cache from
     `ProjectDirs::from("dev", "rustls", "upki")`, else the system cache when the user cache does not exist and the
     system one does) and `platform::system_cache_dir` (`/var/cache/upki` on Unix, `/Library/Caches/dev.rustls.upki`
     on Apple, `%ProgramData%\rustls\upki\cache` on Windows), with `revocation` appended
@@ -582,28 +586,28 @@ Appendix A of the spec: what was verified against live sources and reference cod
     281 to 292 and 354 to 357); `SSLServerCertVerification.cpp` (lines 247 to 252) puts both errors in one override category;
     `CertVerifier.cpp` (lines 312 to 315) applies the anchor-dependent CT rules to the one chain it built; and
     `NSSCertDBTrustDomain` `FindIssuer` offers roots first, then the presented certificates, then the preloaded
-    intermediates. upki takes one webpki `VerifiedPath` (rustls-upki `lib.rs`, lines 95 to 127), the model for
+    intermediates. upki takes one webpki `VerifiedPath` (rustls-upki `lib.rs`, lines 93 to 143), the model for
     `EvaluationRequest.verifiedPath` (§4).
 - **Revision 58 sources** (§7.3 "Redirects", read 2026-11-15):
-  - **reqwest 0.13.0 and tower-http 0.6.11**, the versions upki v1.0.1's `Cargo.lock` pins (read through the GitHub
-    contents API), from the local cargo registry. reqwest follows redirects through tower-http's `FollowRedirect`:
+  - **reqwest 0.13.5 and tower-http 0.6.11**, the versions upki v1.0.5's `Cargo.lock` pins (first read at v1.0.1's
+    reqwest 0.13.0; re-read 2026-12-30 for #240), from crates.io. reqwest follows redirects through tower-http's `FollowRedirect`:
     `follow_redirect/mod.rs` follows only 301, 302, 303, 307 and 308 and returns any other status as it came (lines
     273 to 293); it takes the response's first `Location` (`HeaderMap::get`, which returns the first of several values,
-    http 1.5.0 `src/header/map.rs` lines 786 to 790) and returns the response unchanged when there is none or it does
+    http 1.6.0 `src/header/map.rs`, line 865) and returns the response unchanged when there is none or it does
     not resolve against the request URI (lines 301 to 309). So reqwest returns a 3xx with no `Location`, as revokt does,
     and follows the first of two differing `Location`s, where revokt fails, as Necko does. reqwest's
     `TowerRedirectPolicy::redirect` (`src/redirect.rs`, lines 306 to 334) refuses a hop only for a scheme other than
-    `http` or `https` (and `http` under `https_only`), so a hop to an IP literal host is followed: url 2.5.8's `Host` is
+    `http` or `https` (and `http` under `https_only`), so a hop to an IP literal host is followed: url 2.5.9's `Host` is
     `Domain`, `Ipv4` or `Ipv6` (`src/host.rs`, lines 46 to 64). `Policy::limited(10)` is the default (lines 160 to
     164) and only counts: it errors once the URLs already requested, the initial one included, exceed 10 (lines 131
     to 141), so it follows 10 redirects as revokt does, and has no loop check of its own; revokt's is its own rule.
     tower-http rebuilds each hop's headers from the original request's (`follow_redirect/mod.rs` line 327,
     `*req.headers_mut() = this.headers.clone()`), and reqwest's `on_request` then strips the five credential headers from
-    that copy only when the next host or port differs from the previous URL's (`src/redirect.rs`, lines 239 to 250 and
+    that copy only when the next host, port or scheme differs from the previous URL's (`src/redirect.rs`, lines 239 to 251 and
     336 to 338), so on a chain A → B → B reqwest strips them for the first hop to B and sends them again on the second;
     revokt keeps them stripped. The same `on_request` adds a `Referer` when `referer` is set (lines 339 to 345), which
-    reqwest's `ClientBuilder` defaults to true (`src/async_impl/client.rs` line 308); upki's client (`fetch.rs`, lines
-    50 to 58) does not turn it off, so upki sends one on every hop, and revokt sends none.
+    reqwest's `ClientBuilder` defaults to true (`src/async_impl/client.rs` line 313); upki's client (`fetch.rs`, lines
+    55 to 72) does not turn it off, so upki sends one on every hop, and revokt sends none.
   - **Firefox's Necko** at `cac25a6fa321b0051932359b84c4e2fe3caabdc5`, `netwerk/protocol/http/`, read through the
     GitHub contents API. `nsHttpChannel.cpp` processes 301, 302, 303, 307 and 308 as redirects, 305 being disabled
     (lines 3371 to 3378). `AsyncProcessRedirection` returns `NS_ERROR_FAILURE` when there is no `Location` ("carry on as
@@ -615,12 +619,11 @@ Appendix A of the spec: what was verified against live sources and reference cod
     header (`nsHttpHeaderArray.cpp`, lines 192 to 196), and it names `Content-Length`, `Content-Disposition` and
     `Location` (`nsHttpHeaderArray.h`, lines 300 to 304); an equal second value is kept as one. That Necko follows a
     hop to an IP literal host is not cited here.
-  - **upki v1.0.1's failure split** (§7.3 "Stages"), `upki/src/revocation/fetch.rs` in the cargo git checkout of tag
-    `v1.0.1` (`9821cce`): a manifest request that fails to send or has an error status is `FetchError::HttpFetch`
-    carrying the manifest URL (lines 82 to 93), and a body that is not a manifest is `FetchError::FileDecode` with no
-    path (lines 95 to 104). A file download that fails to send, has an error status or fails while its body is read
-    is the same `FetchError::HttpFetch`, carrying the file's URL (lines 290 to 310), and a body whose SHA-256 differs
-    is `FetchError::HashMismatch` with the local path (lines 317 to 319). upki has no stage, so only the URL in the
+  - **upki v1.0.5's failure split** (§7.3 "Stages"), `upki/src/fetch.rs` at tag `v1.0.5` (`95900f2`): a manifest request that fails to send or has an error status is `FetchError::HttpFetch`
+    carrying the manifest URL (lines 86 and 473 to 498), and a body that is not a manifest is `FetchError::FileDecode` with no
+    path (lines 89 to 97). A file download that fails to send, has an error status or fails while its body is read
+    is the same `FetchError::HttpFetch`, carrying the file's URL (lines 319 and 337 to 344), and a body whose size or
+    SHA-256 differs is `FetchError::HashMismatch` with the local path (lines 333 to 335 and 360 to 362). upki has no stage, so only the URL in the
     error tells a manifest fetch from a file fetch; revokt's `CHANGESET` and `ATTACHMENT` make that split explicit.
 - **Revision 61 sources** (the sync rules of §7.1, §7.2 and §6.3, read 2026-11-19 through the GitHub contents API):
   - **The rollback guard**: Firefox's `RemoteSettingsClient.sys.mjs` at `cac25a6fa321b0051932359b84c4e2fe3caabdc5`,
@@ -629,7 +632,7 @@ Appendix A of the spec: what was verified against live sources and reference cod
     throws, the older data is imported ("we prefer stale data over corrupt/tempered", lines 1227 to 1230). There is no
     window, and an equal timestamp is not refused. The imported data's timestamp is the local one from then on. The
     local reads before the sync (`getLastModified`, `list`, `getMetadata`, lines 744 to 750) sit outside the
-    import's error handling, so a local read that throws fails the sync rather than counting as no local data. upki v1.0.1 (`9821cce`, `upki/src/revocation/fetch.rs`) has no
+    import's error handling, so a local read that throws fails the sync rather than counting as no local data. upki v1.0.5 (`95900f2`, `upki/src/fetch.rs`) has no
     rollback check: the manifest's `generated_at` is never compared and a 200 replaces the cache.
   - **Reset-and-retry**: the same file retries the import from scratch (`{ retry: true }`, no `_since`) only when the
     error is an `InvalidSignatureError` (lines 862 to 889), the class of a failed verification, of
@@ -680,35 +683,35 @@ Appendix A of the spec: what was verified against live sources and reference cod
   for Web PKI certificates under the CA/Browser Forum Baseline Requirements; `SunCertPathBuilder` has
   no candidate budget and backtracks through all name-matching candidates; `CertPath.getCertificates()`
   excludes the trust anchor.
-- **Issuer basicConstraints** (revision 59), read 2026-11-16: rustls-webpki 0.104.0-alpha.7 `verify_cert.rs`
-  `check_basic_constraints` (422–454) rejects an issuer with no basicConstraints or `cA` FALSE as `EndEntityUsedAsCa`
-  (442, 448), and enforces `pathLenConstraint` (449); anchors are `TrustAnchor`s and are not checked. mozilla::pkix
+- **Issuer basicConstraints** (revision 59), read 2026-11-16: rustls-webpki `verify_cert.rs` (lines of 0.103.17, re-read 2026-12-30)
+  `check_basic_constraints` (437–469) rejects an issuer with no basicConstraints or `cA` FALSE as `EndEntityUsedAsCa`
+  (457, 463), and enforces `pathLenConstraint` (464); anchors are `TrustAnchor`s and are not checked. mozilla::pkix
   `pkixcheck.cpp` `CheckBasicConstraints` returns `ERROR_CA_CERT_INVALID` for a non-CA issuer (712–715) and
   `ERROR_V1_CERT_USED_AS_CA` for a v1 non-anchor without the extension (689–695), and checks anchors too (1057);
   `pkixbuild.cpp` checks the issuer (205) before `VerifySignedData` (212). **Divergence, followed from webpki:** revokt
   does not check an anchor's basicConstraints (pkix fails a v3 anchor without `cA = TRUE`). `pathLenConstraint`
   and pkix's `keyCertSign` requirement are followed from revision 61 (#237, the next entry). **Also different from webpki, and unreachable without a
   real CA's signature:** revokt reads basicConstraints in a v1 or v2 certificate, which webpki rejects whole (it
-  requires v3, `cert.rs` 276–290). (A `pathLenConstraint` above 127 is not a CA from revision 61, pkix's bound.) More generally, revokt's parser keeps the JDK's envelope
+  requires v3, `cert.rs` 260–274). (A `pathLenConstraint` above 127 is not a CA from revision 61, pkix's bound.) More generally, revokt's parser keeps the JDK's envelope
   leniency on issuers (any version INTEGER, an extension `critical` BOOLEAN of any single byte, elements after
   extnValue or after `[3]`, an unknown critical extension), so it can read as a CA a certificate that webpki rejects
   whole; each such certificate still needs the signature of a key that chains to a real anchor.
 - **Issuer constraints** (revision 61, #237), read 2026-11-17 in rustls-webpki 0.104.0-alpha.7 and Firefox at
-  `cac25a6`:
-  - **`pathLenConstraint`:** webpki fails `sub_ca_count > len` (`verify_cert.rs` 449–450; `sub_ca_count` grows per
-    `Role::Issuer`, 126–129) and reads a `u8`; pkix fails `subCACount > pathLenConstraint` (`pkixcheck.cpp` 718) and
+  `cac25a6`, webpki re-read 2026-12-30 at 0.103.17 (upki v1.0.5's version, whose lines are given; no rule differs):
+  - **`pathLenConstraint`:** webpki fails `sub_ca_count > len` (`verify_cert.rs` 464–465; `sub_ca_count` grows per
+    `Role::Issuer`, 138–141) and reads a `u8`; pkix fails `subCACount > pathLenConstraint` (`pkixcheck.cpp` 718) and
     reads 0 to 127 (`OptionalInteger`). Neither exempts a self-issued certificate. revokt: both, above 127 not a CA.
-  - **keyUsage:** webpki ignores it for path building (`verify_cert.rs` 370–375; read only for CRLs, 151–171); pkix
+  - **keyUsage:** webpki ignores it for path building (`verify_cert.rs` 385–389; read only for CRLs, 163–186); pkix
     requires `keyCertSign` on an issuer when keyUsage is present (`CheckKeyUsage`, `pkixcheck.cpp` 405 ff., requested
     at `pkixbuild.cpp` 205), as the JDK's `KeyChecker` does. revokt follows pkix: stricter than webpki.
-  - **extKeyUsage on an issuer:** webpki checks every certificate (`verify_cert.rs` 381) for the exact purpose
-    (`ExtendedKeyUsage::validate`, 572–598; empty is `EmptyEkuExtension`, 391); pkix's `CheckExtendedKeyUsage`
+  - **extKeyUsage on an issuer:** webpki checks every certificate (`verify_cert.rs` 396) for the exact purpose
+    (`KeyUsage::validate`, 586–616; empty is `EmptyEkuExtension`, 406); pkix's `CheckExtendedKeyUsage`
     (`pkixcheck.cpp` 816–846) counts `anyExtendedKeyUsage` only when it is the required purpose (826). They agree.
   - **nameConstraints:** webpki applies the anchor's and each issuer's to every certificate below
-    (`check_signed_chain_name_constraints`, `verify_cert.rs` 282–300; `check_name_constraints`, `subject_name/mod.rs`
+    (`check_signed_chain_name_constraints`, `verify_cert.rs` 297–316; `check_name_constraints`, `subject_name/mod.rs`
     32–200): dNSName in the name-constraint role (`dns_name.rs` 238–360, the CVE-2025-61727 wildcard rule), iPAddress
     by mask (`ip_address.rs` 110–180), directoryName and URI subtrees failing closed, any other shared form a
-    violation; the comparisons of one build are bounded at 250,000 (`verify_cert.rs` 353), and a subtree of another form than the
+    violation; the comparisons of one build are bounded at 250,000 (`verify_cert.rs` 368), and a subtree of another form than the
     name's is charged before it is skipped (`subject_name/mod.rs`, `check_presented_id_conforms_to_constraints`). pkix checks nameConstraints
     before the issuer's other checks (`pkixbuild.cpp` 173–186). From revision 61 revokt follows pkix's
     `pkixnames.cpp`, read 2026-11-19 at `cac25a6`, for the forms and the names presented, and keeps webpki's
@@ -742,8 +745,8 @@ Appendix A of the spec: what was verified against live sources and reference cod
   - **Roots:** no root in the JDK 21 `cacerts` (118, Temurin 21.0.13) or macOS `SystemRootCertificates` (158) carries
     nameConstraints, checked with OpenSSL on 2026-11-19, so the anchor rule refuses none of them.
 - **#147 sources** (the §5.1 sync schedule and the §7.1 conditional request, read 2026-11-23: Firefox at
-  `cac25a6fa321b0051932359b84c4e2fe3caabdc5` through the GitHub contents API, upki v1.0.1 in the cargo git checkout of
-  tag `v1.0.1`, `9821cce`):
+  `cac25a6fa321b0051932359b84c4e2fe3caabdc5` through the GitHub contents API; upki re-read 2026-12-30 at tag
+  `v1.0.5`, `95900f2`):
   - **Firefox's poll timer:** `services/settings/servicesSettings.manifest` registers the `update-timer` entry
     `services-settings-poll-changes,services.settings.poll_interval,21600,86400` (a 6 h default, a 24 h maximum), and
     `modules/libpref/init/all.js` (line 1730) sets the pref to 86400 (24 h). `UpdateTimerManager.sys.mjs` fires a timer
@@ -771,9 +774,10 @@ Appendix A of the spec: what was verified against live sources and reference cod
     So against production every caught-up sync is a verified 200 that writes the attempt fields only, and the 304 arm
     of §3 is reached only by a server that honours the header.
   - **upki:** no loop and no thread; `PACKAGING.md` asks packagers to run `upki fetch` "every two hours or so" and
-    "shortly after network-up events". `revocation/fetch.rs` sends `If-Modified-Since` (the local manifest's
-    modification time) only when the local manifest parses (lines 64 to 80), and on a 304 still re-hashes every listed
-    file and downloads any that is missing or differs (lines 202 to 211).
+    "shortly after network-up events". `upki/src/fetch.rs` sends `If-Modified-Since` (the local manifest's
+    modification time) only when the local manifest parses (lines 74 to 86), and on a 304 still re-hashes every listed
+    file and downloads any that is missing or differs (lines 218 to 228). A failed request is retried once, after 300 ms
+    (lines 486 to 493); v1.0.1 never retried.
 - **#158 sources** (the §3 `id-RSASSA-PSS` rule for the TLS verifier, read 2026-12-05):
   - **Firefox** (`mozilla-firefox/firefox` at `cac25a6fa321b0051932359b84c4e2fe3caabdc5`, through the GitHub contents
     API): `security/nss/lib/mozpkix/lib/pkixder.cpp` lines 186 to 214 hold the three `RSASSA-PSS-params` encodings
@@ -783,14 +787,14 @@ Appendix A of the spec: what was verified against live sources and reference cod
     `CKM_SHA{256,384,512}_RSA_PKCS_PSS`, the MGF1 of the same hash and `sLen` 32, 48 or 64; `pkixcheck.cpp`
     `CheckSubjectPublicKeyInfoContents` takes `rsaEncryption` (line 329) and answers `ERROR_UNSUPPORTED_KEYALG` for any
     key algorithm but it and `id-ecPublicKey` (line 365), an `id-RSASSA-PSS` key included.
-  - **upki and webpki:** upki v1.0.1 (`Cargo.toml` line 32, its `Cargo.lock`) builds paths with rustls-webpki
-    0.104.0-alpha.7 over rustls-pki-types 1.15.1, its verification algorithms from rustls 0.23.46's ring and aws-lc-rs
-    providers (`src/crypto/ring/mod.rs` lines 114 to 116, `src/crypto/aws_lc_rs/mod.rs` lines 171 to 173), which list
-    rustls-webpki 0.103.15's `RSA_PSS_2048_8192_SHA{256,384,512}_LEGACY_KEY` (`src/ring_algs.rs` lines 175, 187 and 199,
+  - **upki and webpki:** upki v1.0.5 (`Cargo.toml` line 32, its `Cargo.lock`; re-read 2026-12-30 for #240) builds paths with
+    rustls-webpki 0.103.17 over rustls-pki-types 1.16.0, its verification algorithms from rustls 0.23.49's ring and
+    aws-lc-rs providers (`src/crypto/ring/mod.rs` lines 115 to 117, `src/crypto/aws_lc_rs/mod.rs` lines 171 to 173),
+    which list rustls-webpki 0.103.17's `RSA_PSS_2048_8192_SHA{256,384,512}_LEGACY_KEY` (`src/ring_algs.rs` lines 175, 187 and 199,
     `src/aws_lc_rs_algs.rs` lines 233, 244 and 255): each pairs `alg_id::RSA_PSS_SHA256/384/512` with
-    `alg_id::RSA_ENCRYPTION`. webpki 0.104.0-alpha.7's `src/signed_data.rs` takes an algorithm only when its
-    `signature_alg_id()` equals the certificate's `AlgorithmIdentifier` contents byte for byte (line 178) and its
-    `public_key_alg_id()` equals the SPKI's (line 237). rustls-pki-types 1.15.1 `src/alg_id.rs` lines 221, 265 and 309
+    `alg_id::RSA_ENCRYPTION`. webpki's `src/signed_data.rs` takes an algorithm only when its
+    `signature_alg_id()` equals the certificate's `AlgorithmIdentifier` contents byte for byte (line 189) and its
+    `public_key_alg_id()` equals the SPKI's (line 229). rustls-pki-types 1.16.0 `src/alg_id.rs` lines 222, 266 and 310
     load `data/alg-rsa-pss-sha{256,384,512}.der`, the contents of mozilla::pkix's three encodings byte for byte
     (`RsaPss`). There is no `id-RSASSA-PSS` key algorithm, so a PSS key is refused.
 - **#478 sources** (§9.2: a certificate's presented bytes are parsed once, and a parse failure fails it; read
@@ -800,12 +804,12 @@ Appendix A of the spec: what was verified against live sources and reference cod
     `BackCert::Init` and returns its error (lines 374 to 378); a candidate issuer whose `Init` fails is recorded and
     skipped (lines 141 to 146). `pkixcert.cpp` `BackCert::Init` reads the one `Input` it was given, with nothing
     after the `Certificate` (lines 29 to 56). There is no second read of another encoding.
-  - **upki and webpki:** upki v1.0.1 (`9821cce2`) hands the presented `CertificateDer` to
-    `webpki::EndEntityCert::try_from` and fails on its error (`upki/src/revocation/mod.rs` lines 187 and 188;
-    `rustls-upki/src/lib.rs` line 149). rustls-webpki 0.104.0-alpha.7's `EndEntityCert::try_from` is
+  - **upki and webpki:** upki v1.0.5 (`95900f2`) hands the presented `CertificateDer` to
+    `webpki::EndEntityCert::try_from` and fails on its error (`upki/src/revocation/mod.rs` lines 132 and 133;
+    `rustls-upki/src/lib.rs` line 154). rustls-webpki 0.103.17's `EndEntityCert::try_from` is
     `Cert::from_der` over those bytes (`src/end_entity.rs` lines 68 to 72), which reads them once with
     `read_all` (`src/cert.rs` lines 58 to 77); a candidate issuer whose `Cert::from_der` fails is skipped
-    (`src/verify_cert.rs` lines 112 and 113). There is no second read either.
+    (`src/verify_cert.rs` lines 124 and 125). There is no second read either.
 - **Intermediate preloading** (§7.4), read 2026-12-06:
   - **Firefox** (`mozilla-firefox/firefox` at `cac25a6fa321b0051932359b84c4e2fe3caabdc5`, through the GitHub contents
     API): `security/manager/ssl/RemoteSecuritySettings.sys.mjs` syncs the `intermediates` collection of the
@@ -827,12 +831,14 @@ Appendix A of the spec: what was verified against live sources and reference cod
     on desktop only (lines 10 to 14); `mobile/shared/chrome/geckoview/geckoview.js` initialises
     `RemoteSecuritySettings` on Android (lines 856 to 859). mozilla::pkix (NSS `8d3f542d`) charges every candidate to
     one `buildForwardCallBudget` of 200,000 (`lib/mozpkix/lib/pkixbuild.cpp` lines 194 to 200 and 392).
-  - **upki and webpki:** upki v1.0.1 (`9821cce2`) has no client preload; its `upki-mirror` binary `intermediates`
+  - **upki and webpki:** upki v1.0.5 (`95900f2`) can download intermediates when its configuration has an `[intermediates]`
+    section, off by default (`upki/src/intermediates.rs`), but nothing in `upki` or `rustls-upki` reads them for a path or
+    a revocation check, so it has no client preload in this sense; its `upki-mirror` binary `intermediates`
     publishes CCADB's `MozillaIntermediateCertsCSVReport` as up to 256 PEM files and a manifest
     (`upki-mirror/src/bin/intermediates.rs` lines 31 to 107; `.github/workflows/mirror.yml` line 38), and `README.md`
-    line 10 names intermediate preloading a later goal. `upki/src/revocation/index.rs` folds `NotEnrolled` into
-    `NotCoveredByRevocationData` (lines 339 and 344 to 347). rustls-webpki 0.104.0-alpha.7 tries the trust anchors,
-    then the presented intermediates (`src/verify_cert.rs` lines 73 to 112).
+    line 14 names intermediate preloading a later goal. `upki/src/revocation/index.rs` folds `NotEnrolled` into
+    `NotCoveredByRevocationData` (lines 368 and 373 to 376). rustls-webpki 0.103.17 tries the trust anchors,
+    then the presented intermediates (`src/verify_cert.rs` lines 79 to 125).
   - **Data:** the corpus intermediates recording (revokt-corpus `issuer/mozilla-intermediates`, 2026-10-23): 1,903
     records and a 3,986,298-byte bundle of 3,806 entries (each record's `<id>.meta.json` and its attachment named
     `<id>`); every attachment is one `CERTIFICATE` block that parses, three with a space after the `BEGIN` line; the
@@ -886,9 +892,9 @@ Appendix A of the spec: what was verified against live sources and reference cod
     included (lines 340 to 381); `net/cert/cert_verify_proc_builtin.cc` runs it on every path, whatever the anchor
     (lines 685 to 697). BoringSSL (`google/boringssl` at `3ee9d4fa365890a2d180ee809764895c8e4f007f`)
     `pki/path_builder.cc` tries more paths after a path the delegate fails (lines 1016 to 1033).
-  - **upki and webpki:** upki v1.0.1 (`9821cce`) has no OneCRL, denylist or distrust code (`upki/src/revocation/` holds
-    CRLite only), and neither rustls-webpki 0.104.0-alpha.7 nor 0.103.15, the versions its `Cargo.lock` pins, has a
-    distrust list. rustls-webpki 0.103.17 (`src/verify_cert.rs` lines 929 to 939) compiles in `DISTRUSTED_SPKIS`, 8
+  - **upki and webpki:** upki v1.0.5 (`95900f2`) has no OneCRL, denylist or distrust code of its own (`upki/src/revocation/` holds
+    CRLite only), but `rustls-upki` builds paths with rustls-webpki 0.103.17, which has a distrust list (v1.0.1's
+    0.104.0-alpha.7 has none). rustls-webpki 0.103.17 (`src/verify_cert.rs` lines 929 to 939) compiles in `DISTRUSTED_SPKIS`, 8
     eMudhra SPKI contents without tag and length (`src/data/distrusted/`), tested against every certificate of a path
     and every anchor (lines 66 to 71, 86 to 91) on every `verify_for_usage` (`src/end_entity.rs` line 119), a non-fatal
     error that moves to the next candidate (`src/error.rs` lines 363 to 381). Wrapped as SEQUENCE TLVs their SHA-256
@@ -942,8 +948,8 @@ Appendix A of the spec: what was verified against live sources and reference cod
   - **Firefox** (`cac25a6`): `security/certverifier/NSSCertDBTrustDomain.cpp` `GetCertTrust` (480 to 514) checks every
     candidate against OneCRL; `security/manager/ssl/cert_storage/src/lib.rs` `get_revocation_state` (405 to 441) has
     no freshness gate, while `is_crlite_fresh` (464 to 483) ends CRLite answers after 10 days. No CRLSet code.
-  - **upki** v1.0.1 (`9821cce`): its sources (`upki/src/{ffi,lib,sha256}.rs`, `upki/src/revocation/{fetch,index,mod}.rs`,
-    `upki-mirror`'s `intermediates` and `mozilla-crlite`) hold no CRLSet, CRX, OneCRL or blocklist code.
+  - **upki** v1.0.5 (`95900f2`): its sources (`upki/src/{data,fetch,ffi,intermediates,lib,sha256}.rs`,
+    `upki/src/revocation/{index,mod}.rs`, `upki-mirror`'s `intermediates` and `mozilla-crlite`) hold no CRLSet, CRX, OneCRL or blocklist code.
 
 
 - **#513 sources** (§5.1 decision step 3, onecrl.md §4; read 2026-12-06 through raw.githubusercontent.com and the local

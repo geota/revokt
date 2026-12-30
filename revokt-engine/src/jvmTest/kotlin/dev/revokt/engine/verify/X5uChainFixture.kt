@@ -421,7 +421,7 @@ internal open class X5uChainFixture {
                 TestDer.tlv(0x03, TestDer.bytes(0x00), rsaPublicKey(bits, leadingZeros)),
             )
 
-        /** rustls-pki-types 1.15.1 `data/alg-rsa-pss-sha256.der` under its SEQUENCE header. */
+        /** rustls-pki-types 1.16.0 `data/alg-rsa-pss-sha256.der` under its SEQUENCE header. */
         const val RSA_PSS_SHA256_HEX =
             "304106092a864886f70d01010a3034a00f300d06096086480165030402010500a11c" +
                 "301a06092a864886f70d010108300d06096086480165030402010500a203020120"
