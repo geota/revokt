@@ -90,7 +90,7 @@ One rule for all facts, the one today's `EC_UNNAMED` and unknown root origin alr
 | a value that cannot be read | unknown | the same | not granted on it |
 | a root missing or not placed | unknown | the same | not granted on it |
 
-`RevoktCel.compile` checks the guard: it refuses a condition whose answer for a key that is not RSA depends on `cert.rsaBits`, and
+`RevoktCel.compileDistrustCondition` checks the guard: it refuses a condition whose answer for a key that is not RSA depends on `cert.rsaBits`, and
 says what to add. `parse` checks the same. An IP address is not absent: it is known to be none of the names (§2).
 
 **What changes from today:**
@@ -163,7 +163,7 @@ The 4 KiB hold about 60 hashes. A longer list of keys is data, not a condition.
 
 ## 5. The language
 
-Added to today's: `<`, `<=`, `>`, `>=`, whole-number literals, `timestamp("…")` and `dnsWithin`. `RevoktCel.compile` checks each
+Added to today's: `<`, `<=`, `>`, `>=`, whole-number literals, `timestamp("…")` and `dnsWithin`. `RevoktCel.compileDistrustCondition` checks each
 literal against the fact beside it:
 
 | Beside | A literal is |

@@ -58,7 +58,7 @@ Facts with many values (dates, numbers, names) fit a table too, since a conditio
 | Part | Holds | Depends on CEL |
 |---|---|---|
 | `revokt-engine` | the facts, the table and its JSON, the rules and the finding | no |
-| `revokt-cel`, new, optional, JVM 17 | the compiler, `RevoktCel.compile`, over `dev.cel:cel` | yes; none of its types is in revokt's API |
+| `revokt-cel`, new, optional, JVM 17 | the compiler, `RevoktCel.compileDistrustCondition`, over `dev.cel:cel` | yes; none of its types is in revokt's API |
 
 webpki has the same lever at a coarser grain: the caller passes the signature algorithms it accepts. Firefox and Chrome
 compile the decision in. None of them has a policy language.
@@ -108,7 +108,7 @@ table after this step. The core reads it off the table at each question.
 ### The language
 
 `&&`, `||`, `!`, `==`, `!=`, `in`, `? :`, parentheses, and list, string and bool literals. No macros, functions or regular
-expressions. More can be allowed later without breaking a condition. `RevoktCel.compile` throws `IllegalArgumentException` for:
+expressions. More can be allowed later without breaking a condition. `RevoktCel.compileDistrustCondition` throws `IllegalArgumentException` for:
 
 - anything that does not parse, type-check to bool or fit 4 KiB of UTF-8, a misspelt fact included;
 - anything else of CEL's. The check reads the parser's own tree, before the type checker rewrites names. The parser keeps repeated
@@ -185,7 +185,7 @@ public class DistrustedCertificate private constructor(…) : Finding() {
 }
 
 // revokt-cel
-public object RevoktCel { @JvmStatic public fun compile(expression: String): DistrustCondition }
+public object RevoktCel { @JvmStatic public fun compileDistrustCondition(expression: String): DistrustCondition }
 ```
 
 - A policy has **one** condition; `||` joins several. So there are no names to manage or replace.
@@ -198,7 +198,7 @@ public object RevoktCel { @JvmStatic public fun compile(expression: String): Dis
 |---|---|---|
 | one of the guide's examples | pastes the JSON | none |
 | its own condition, on Android | pastes the JSON that a unit test compiles | `revokt-cel`, for tests only |
-| its own condition, on a JVM | the same, or calls `RevoktCel.compile` at run time | `revokt-cel`, for tests or in the app |
+| its own condition, on a JVM | the same, or calls `RevoktCel.compileDistrustCondition` at run time | `revokt-cel`, for tests or in the app |
 
 ```kotlin
 // The app
@@ -207,7 +207,7 @@ revokt.policy = revokt.policy.newBuilder().distrustWhen(condition).build()
 
 // Its unit test, with testImplementation("dev.revokt:revokt-cel")
 @Test fun conditionIsCompiled() = assertEquals(
-    RevoktCel.compile("""cert.isIssuer && !(cert.key in ["RSA", "EC_P384", "ML_DSA"])""").toJson(),
+    RevoktCel.compileDistrustCondition("""cert.isIssuer && !(cert.key in ["RSA", "EC_P384", "ML_DSA"])""").toJson(),
     CONDITION_JSON,
 )
 ```
@@ -337,7 +337,7 @@ still holds the answers. One general table replaces the one of §3 before anythi
 - **Version 1 can say little more than a fixed setter could.** It adds combinations, `!` and one text form for remote delivery.
   CEL earns its place with the facts of §8.
 - **An app in the field has the facts of its release.** "Distrust this one CA key" needs `cert.spkiSha256` (§8).
-- **Mistakes move from the Kotlin compiler to `RevoktCel.compile`.** §3's checks refuse a misspelt name, but not a valid condition
+- **Mistakes move from the Kotlin compiler to `RevoktCel.compileDistrustCondition`.** §3's checks refuse a misspelt name, but not a valid condition
   that says the wrong thing. Nor does `parse` notice a table that no longer matches its text; the app's test does (§3).
 - **A finding names the certificate, not the part of the condition that matched.** With one setter per scope it could.
 - **A new build dependency.** `dev.cel:cel` 0.15.0 (B190) and what it needs are 8.3 MB of jars, ANTLR and SnakeYAML among them,

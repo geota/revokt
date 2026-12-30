@@ -12,7 +12,7 @@ public final class DistrustConditionJsonTest {
     @Test
     public void conditionIsCompiled() {
         assertEquals(
-                RevoktCel.compile("cert.isIssuer && !(cert.key in [\"RSA\", \"EC_P384\", \"ML_DSA\"])").toJson(),
+                RevoktCel.compileDistrustCondition("cert.isIssuer && !(cert.key in [\"RSA\", \"EC_P384\", \"ML_DSA\"])").toJson(),
                 ConsumerApplication.CONDITION_JSON);
     }
 

@@ -73,7 +73,7 @@ private fun fetchers() {
 
 /** revokt-cel (spec §4.1, §4.3): the compiler brings CEL at run time, and what it makes needs none to be read. */
 private fun distrustCondition() {
-    val condition = RevoktCel.compile("""cert.isIssuer && cert.key == "EC_P256"""")
+    val condition = RevoktCel.compileDistrustCondition("""cert.isIssuer && cert.key == "EC_P256"""")
     check(DistrustCondition.parse(condition.toJson()) == condition) { "the compiled condition does not round trip" }
     val exemption = RevoktCel.compileExemption("""dnsWithin(host.dns, "corp.example")""")
     check(CompiledExemption.parse(exemption.toJson()) == exemption) { "the compiled exemption does not round trip" }

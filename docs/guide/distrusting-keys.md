@@ -141,13 +141,13 @@ Good to know:
 - **A server can still work through another CA.** If its CA is also signed by a CA you did not block, and revokt knows that path, the
   connection is accepted. To block the servers below an intermediate whatever is above it, use the intermediate's own hash.
 - For several keys, or to join this with another example, write the condition yourself, such as
-  `cert.spkiSha256 in ["<hash>", "<hash>"]`, and let `RevoktCel.compile` of the `revokt-cel` library print the JSON in a unit test.
+  `cert.spkiSha256 in ["<hash>", "<hash>"]`, and let `RevoktCel.compileDistrustCondition` of the `revokt-cel` library print the JSON in a unit test.
 
 ### A root, from a day on
 
 This stops trusting a root for new certificates only. Servers whose certificate starts before 2026-10-01 still work, until they
 renew. The hash is made up: put the root's in its place, in all three places. [One CA's key](#one-cas-key) says how to get it, and
-what it says about hashes is true here too. For another day, let `RevoktCel.compile` print the JSON.
+what it says about hashes is true here too. For another day, let `RevoktCel.compileDistrustCondition` print the JSON.
 
 <!-- condition: root-from-a-day -->
 ```cel
