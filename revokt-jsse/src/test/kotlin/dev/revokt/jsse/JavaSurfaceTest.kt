@@ -33,4 +33,21 @@ class JavaSurfaceTest {
         assertEquals(chain, checked(JvmPlatformTrust::class.java, "verifiedChain"))
         assertEquals(chain, checked(JvmPlatformTrust::class.java, "cleanedChain"))
     }
+
+    /** An `internal` constructor is public in the class file, and the API dump leaves it out. */
+    @Test
+    fun `what revokt alone makes has no constructor Java can call`() {
+        val types =
+            listOf(
+                Revokt.Builder::class,
+                Revokt.Sources::class,
+                Revokt.Limits::class,
+                RevoktTrustManager::class,
+            )
+        for (type in types) {
+            assertEquals(emptyList(), type.java.constructors.filterNot { it.isSynthetic }, type.java.name)
+        }
+        val fetcher = JdkHttpFetcher::class.java.constructors.filterNot { it.isSynthetic }
+        assertEquals(listOf(0), fetcher.map { it.parameterCount })
+    }
 }

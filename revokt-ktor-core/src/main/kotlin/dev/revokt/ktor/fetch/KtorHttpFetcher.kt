@@ -72,7 +72,7 @@ import kotlin.coroutines.ContinuationInterceptor
  * caches off) and `sslManager`, and the JVM's default `CookieHandler` and `Authenticator`, which Android's
  * `HttpURLConnection` reads.
  */
-public class KtorHttpFetcher internal constructor(
+public class KtorHttpFetcher private constructor(
     client: HttpClient,
     private val isAndroid: () -> Boolean,
     private val bodyReader: (InputStream, Boolean, Long) -> ByteArray,
@@ -174,6 +174,19 @@ public class KtorHttpFetcher internal constructor(
                 null
             }
         }
+
+    internal companion object {
+        /**
+         * A fetcher with the runtime probe and the body reader given. The constructor is private because Java can call an
+         * `internal` one.
+         */
+        @JvmSynthetic
+        internal fun over(
+            client: HttpClient,
+            isAndroid: () -> Boolean,
+            bodyReader: (InputStream, Boolean, Long) -> ByteArray,
+        ): KtorHttpFetcher = KtorHttpFetcher(client, isAndroid, bodyReader)
+    }
 }
 
 /**

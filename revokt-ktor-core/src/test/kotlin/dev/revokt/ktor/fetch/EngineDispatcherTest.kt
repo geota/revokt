@@ -38,7 +38,7 @@ class EngineDispatcherTest {
                 "/gz" to respond(200, gzip(plain), "Content-Encoding" to "gzip"),
             )
         HttpClient(CIO) { engine { https { trustManager = TestPki.recordingTrustManager() } } }.use { client ->
-            val fetcher = KtorHttpFetcher(client, { false }, recording)
+            val fetcher = KtorHttpFetcher.over(client, { false }, recording)
             LoopbackHttps(handlers = handlers).use { server ->
                 for (path in listOf("/id", "/gz")) {
                     reader.set(null)

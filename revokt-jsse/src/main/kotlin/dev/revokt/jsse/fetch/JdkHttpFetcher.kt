@@ -61,7 +61,7 @@ import javax.net.ssl.SSLSocketFactory
  * Residuals the JDK gives no per-connection switch for: a default `CookieHandler` sees these requests, and the JDK's
  * transparent Negotiate or NTLM can answer a 401 from OS or JAAS credentials without asking any authenticator.
  */
-public class JdkHttpFetcher internal constructor(
+public class JdkHttpFetcher private constructor(
     private val socketFactory: () -> SSLSocketFactory,
 ) : CheckedHttpFetcher {
     /** A fetcher over the platform's default TLS. */
@@ -91,5 +91,11 @@ public class JdkHttpFetcher internal constructor(
     @JdkOnly
     private fun proxyOnly(connection: HttpsURLConnection) {
         connection.setAuthenticator(ProxyOnlyAuthenticator)
+    }
+
+    internal companion object {
+        /** A fetcher over [socketFactory]. The constructor is private because Java can call an `internal` one. */
+        @JvmSynthetic
+        internal fun over(socketFactory: () -> SSLSocketFactory): JdkHttpFetcher = JdkHttpFetcher(socketFactory)
     }
 }

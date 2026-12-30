@@ -85,7 +85,7 @@ class JdkHttpFetcherDeadlineTest {
     @Test
     fun `a fetch that ends before its deadline leaves no thread behind`() {
         LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
-            val fetcher = JdkHttpFetcher { TestPki.clientContext(TestPki.recordingTrustManager()).socketFactory }
+            val fetcher = JdkHttpFetcher.over { TestPki.clientContext(TestPki.recordingTrustManager()).socketFactory }
             assertEquals(200, fetcher.fetch(request(server.url("/ok"), timeoutMillis = 600_000)).status)
         }
         assertNoDeadlineThread()
@@ -158,7 +158,7 @@ class JdkHttpFetcherDeadlineTest {
         meanwhile: (Thread) -> Unit = {},
     ): Outcome {
         val trust = TestPki.recordingTrustManager(provider)
-        val fetcher = JdkHttpFetcher { TestPki.clientContext(trust, provider).socketFactory }
+        val fetcher = JdkHttpFetcher.over { TestPki.clientContext(trust, provider).socketFactory }
         val outcome = AtomicReference<Outcome>()
         val worker =
             Thread {

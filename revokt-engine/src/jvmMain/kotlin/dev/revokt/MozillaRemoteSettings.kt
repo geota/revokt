@@ -142,7 +142,8 @@ public class MozillaRemoteSettings private constructor(
     /** A builder holding this source's values. */
     public fun newBuilder(): Builder {
         val builder =
-            Builder()
+            Builder
+                .create()
                 .baseUrl(baseUrl)
                 .bucket(bucket)
                 .attachmentBaseUrl(attachmentBaseUrl)
@@ -188,7 +189,7 @@ public class MozillaRemoteSettings private constructor(
      * so no port, userinfo, path or IP literal.
      * ASCII upper case is allowed, since hosts are compared exactly. The fetch-time check accepts exactly these names.
      */
-    public class Builder internal constructor() {
+    public class Builder private constructor() {
         internal var baseUrl: String = DEFAULT_BASE_URL
             private set
         internal var bucket: String = DEFAULT_BUCKET
@@ -253,6 +254,12 @@ public class MozillaRemoteSettings private constructor(
         public fun sourceId(id: String): Builder = apply { sourceId = id }
 
         public fun build(): MozillaRemoteSettings = MozillaRemoteSettings(this)
+
+        internal companion object {
+            /** A builder with the §7.1 values. The constructor is private because Java can call an `internal` one. */
+            @JvmSynthetic
+            internal fun create(): Builder = Builder()
+        }
     }
 
     public companion object {
@@ -275,6 +282,6 @@ public class MozillaRemoteSettings private constructor(
 
         /** Mozilla's production Remote Settings, with the §7.1 values. */
         @JvmField
-        public val DEFAULT: MozillaRemoteSettings = Builder().build()
+        public val DEFAULT: MozillaRemoteSettings = Builder.create().build()
     }
 }

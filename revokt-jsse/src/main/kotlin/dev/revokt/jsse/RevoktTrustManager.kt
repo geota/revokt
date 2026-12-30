@@ -66,7 +66,7 @@ import kotlin.concurrent.withLock
  * `checkClientTrusted` and [getAcceptedIssuers] delegate to the platform unchanged. Final and not anonymous, so a
  * binding or an R8 rule can name it (§4, `android.md`).
  */
-public class RevoktTrustManager internal constructor(
+public class RevoktTrustManager private constructor(
     private val owner: Revokt,
     private val delegate: X509TrustManager,
 ) : X509ExtendedTrustManager() {
@@ -454,6 +454,15 @@ public class RevoktTrustManager internal constructor(
         ) {
             null
         }
+
+    internal companion object {
+        /** The constructor is private because Java can call an `internal` one. */
+        @JvmSynthetic
+        internal fun over(
+            owner: Revokt,
+            delegate: X509TrustManager,
+        ): RevoktTrustManager = RevoktTrustManager(owner, delegate)
+    }
 }
 
 /**

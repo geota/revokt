@@ -1324,7 +1324,7 @@ public class Revokt private constructor(
     public companion object {
         /** A builder with every default of spec §4. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
     }
 
     /**
@@ -1352,7 +1352,7 @@ public class Revokt private constructor(
      * [http]) and the PKIX fallback enabled, and a fresh `RevoktStorage.inMemory()` store at each [build].
      */
     @Suppress("TooManyFunctions") // One method per spec §4 builder member.
-    public class Builder internal constructor() {
+    public class Builder private constructor() {
         /** The CRLite channel (spec §4, §7.2); mandatory whenever a CRLite source, a seed included, is configured. */
         @get:JvmSynthetic @set:JvmSynthetic
         public var channel: CrliteChannel? = null
@@ -1617,14 +1617,14 @@ public class Revokt private constructor(
 
         /** Configures the sources (Kotlin DSL; Java: [remoteSettings], [seed] and [crlSet]). */
         @JvmSynthetic
-        public fun sources(block: Sources.() -> Unit): Builder = apply { Sources(this).block() }
+        public fun sources(block: Sources.() -> Unit): Builder = apply { Sources.of(this).block() }
 
         /**
          * Raises the download and record caps and sets the trust-manager cap (Kotlin DSL; Java: [maxFilterBytes] and the
          * other cap methods).
          */
         @JvmSynthetic
-        public fun limits(block: Limits.() -> Unit): Builder = apply { Limits(this).block() }
+        public fun limits(block: Limits.() -> Unit): Builder = apply { Limits.of(this).block() }
 
         /**
          * Runs the spec §4 R checks, then builds the `Revokt`. Throws [IllegalArgumentException], naming the rule, when:
@@ -1643,10 +1643,16 @@ public class Revokt private constructor(
          * creates a fresh one.
          */
         public fun build(): Revokt = Revokt(RevoktConfig(this))
+
+        internal companion object {
+            /** The constructor is private because Java can call an `internal` one. */
+            @JvmSynthetic
+            internal fun create(): Builder = Builder()
+        }
     }
 
     /** The `sources { }` scope (spec §4): each call sets the builder's source of that kind, replacing an earlier one. */
-    public class Sources internal constructor(
+    public class Sources private constructor(
         private val builder: Builder,
     ) {
         @JvmSynthetic
@@ -1663,13 +1669,18 @@ public class Revokt private constructor(
         public fun crlSet(source: ChromeCrlSet) {
             builder.crlSet(source)
         }
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun of(builder: Builder): Sources = Sources(builder)
+        }
     }
 
     /**
      * The `limits { }` scope (spec §4): the download and record caps, each raisable only, and [maxTrustManagers], in
      * both directions.
      */
-    public class Limits internal constructor(
+    public class Limits private constructor(
         private val builder: Builder,
     ) {
         @get:JvmSynthetic @set:JvmSynthetic
@@ -1720,6 +1731,11 @@ public class Revokt private constructor(
             set(value) {
                 builder.maxTrustManagers(value)
             }
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun of(builder: Builder): Limits = Limits(builder)
+        }
     }
 }
 

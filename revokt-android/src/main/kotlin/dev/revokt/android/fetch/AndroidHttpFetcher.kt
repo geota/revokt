@@ -43,7 +43,7 @@ import javax.net.ssl.SSLSocketFactory
  * one can have its credentials sent once to a trusted intercepting proxy; with none set, a 401 is returned with its
  * status (the engine's `FAILED`), and a 407 throws, `FAILED` with no status. The OkHttp fetcher has neither residual.
  */
-public class AndroidHttpFetcher internal constructor(
+public class AndroidHttpFetcher private constructor(
     private val socketFactory: () -> SSLSocketFactory,
 ) : HttpFetcher {
     /** A fetcher over the platform's default TLS. */
@@ -59,4 +59,10 @@ public class AndroidHttpFetcher internal constructor(
         ) {}
 
     override fun toString(): String = "AndroidHttpFetcher"
+
+    internal companion object {
+        /** A fetcher over [socketFactory]. The constructor is private because Java can call an `internal` one. */
+        @JvmSynthetic
+        internal fun over(socketFactory: () -> SSLSocketFactory): AndroidHttpFetcher = AndroidHttpFetcher(socketFactory)
+    }
 }

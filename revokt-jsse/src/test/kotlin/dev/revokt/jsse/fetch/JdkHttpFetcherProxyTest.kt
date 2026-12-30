@@ -24,7 +24,7 @@ import kotlin.test.assertTrue
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class JdkHttpFetcherProxyTest {
     private val trustManager = TestPki.recordingTrustManager()
-    private val fetcher = JdkHttpFetcher { TestPki.clientContext(trustManager).socketFactory }
+    private val fetcher = JdkHttpFetcher.over { TestPki.clientContext(trustManager).socketFactory }
 
     private fun request(url: String): FetchRequest =
         FetchRequest

@@ -50,7 +50,7 @@ import kotlin.test.assertTrue
 @OptIn(RevoktInternalApi::class)
 class JdkHttpFetcherTest {
     private val trustManager = TestPki.recordingTrustManager()
-    private val fetcher = JdkHttpFetcher { TestPki.clientContext(trustManager).socketFactory }
+    private val fetcher = JdkHttpFetcher.over { TestPki.clientContext(trustManager).socketFactory }
 
     private fun request(
         url: String,
@@ -281,7 +281,7 @@ class JdkHttpFetcherTest {
                 lax.disconnect()
                 assertEquals(1, server.hits("/x"), label)
                 withAllowAllDefaultVerifier {
-                    assertFailsWith<IOException>(label) { JdkHttpFetcher { tls }.fetch(request(server.url("/x"))) }
+                    assertFailsWith<IOException>(label) { JdkHttpFetcher.over { tls }.fetch(request(server.url("/x"))) }
                 }
                 assertEquals(1, server.hits("/x"), "$label: the fetcher's request reached the wrong host")
             }
@@ -338,7 +338,7 @@ class JdkHttpFetcherTest {
                     }
             }
         LoopbackHttps(handlers = mapOf("/ok" to respond(200, "x".encodeToByteArray()))).use { server ->
-            assertFailsWith<SSLException> { JdkHttpFetcher { presetting }.fetch(request(server.url("/ok"))) }
+            assertFailsWith<SSLException> { JdkHttpFetcher.over { presetting }.fetch(request(server.url("/ok"))) }
             assertEquals(0, server.hits("/ok"))
         }
     }

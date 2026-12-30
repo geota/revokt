@@ -5,6 +5,7 @@ package dev.revokt
 
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import kotlin.jvm.JvmSynthetic
 
 /**
  * The trust anchors one trust manager walks against, read once (spec §4, §5.1 "Anchor snapshot"), as a
@@ -28,11 +29,11 @@ public class AnchorSnapshot private constructor(
     internal val anchorDers: List<ByteString> = builder.anchors
 
     /** When the anchors were read, on the instance's clock. */
-    @RevoktInternalApi
-    public val createdMillis: Long = requireNotNull(builder.createdMillis) { "createdMillis is not set" }
+    internal val createdMillis: Long = requireNotNull(builder.createdMillis) { "createdMillis is not set" }
 
     /** The `INTERMEDIATES` generation the candidate index holds, or null when it holds none. */
     @RevoktInternalApi
+    @get:JvmSynthetic
     public val preloadGenerationId: String? = builder.preloadGenerationId
 
     /** The SHA-256 of the sorted anchor DERs as read (§5.3); stable across processes. A fresh copy. */
