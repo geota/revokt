@@ -36,7 +36,13 @@ internal class DripServer(
             while (true) {
                 val socket = server.accept()
                 sockets.add(socket)
-                daemon { socket.use(::drip) }
+                daemon {
+                    socket.use {
+                        // Else close() waits for good for the lock of a TLS write that the client does not read (#696).
+                        it.setSoLinger(true, 0)
+                        drip(it)
+                    }
+                }
             }
         }
     }
