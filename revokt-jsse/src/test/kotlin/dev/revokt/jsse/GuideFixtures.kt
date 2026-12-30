@@ -1,28 +1,14 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-@file:OptIn(RevoktInternalApi::class)
-
 package dev.revokt.jsse
 
-import dev.revokt.CrliteChannel
-import dev.revokt.CrliteQueryResult
-import dev.revokt.Dataset
-import dev.revokt.Freshness
-import dev.revokt.HttpFetcher
-import dev.revokt.KotlinRevocationEngine
 import dev.revokt.PlatformTrust
-import dev.revokt.RevoktInternalApi
-import dev.revokt.RevoktPolicy
-import dev.revokt.Rule
 import dev.revokt.SystemAnchors
-import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.testing.FakeRevokt
 import java.io.File
-import java.io.IOException
 import java.security.KeyPair
 import java.security.cert.X509Certificate
-import kotlin.test.assertSame
 
 /** The blocks of the page at [path], read from the page itself, so there is no second copy (spec test-plan.md). */
 internal open class GuidePage(
@@ -137,29 +123,4 @@ open class GuideFixtures : EvidenceFixtures() {
             .apply(configure)
             .build()
             .also { it.start() }
-
-    /** revokt under exactly [policy], with a CRLite generation of now that makes [rule] fire for every key. */
-    internal fun answering(
-        rule: Rule,
-        policy: RevoktPolicy = RevoktPolicy.DEFAULT,
-        feed: Boolean = true,
-        configure: Revokt.Builder.() -> Unit = {},
-    ): Revokt =
-        starting {
-            // STRICT asks for a seed; the generation below then takes its place.
-            channel(CrliteChannel.COMPAT)
-            revocationEngine(KotlinRevocationEngine())
-            seed(ScriptedSeed({ TestSeed.bytes }).source)
-            if (feed) remoteSettings(TestSeed.remoteSettings)
-            http(HttpFetcher { throw IOException("offline") })
-            configure()
-        }.also {
-            val now = System.currentTimeMillis()
-            val held = DatasetGeneration("crlite-1", Freshness.RECORD_LAST_MODIFIED, false, now, null, false, true)
-            val answer = if (rule == Rule.NO_SCTS) CrliteQueryResult.NO_SCTS else CrliteQueryResult.NOT_ENROLLED
-            it.publishGeneration(Dataset.CRLITE, held.copy(crlite = answeringHandle("crlite-1") { answer }))
-            if (rule == Rule.ISSUER_UNKNOWN_TO_MOZILLA) it.installPreload("$now", listOf(publicP256Ca[1]))
-            it.policy = policy
-            assertSame(policy, it.policy)
-        }
 }

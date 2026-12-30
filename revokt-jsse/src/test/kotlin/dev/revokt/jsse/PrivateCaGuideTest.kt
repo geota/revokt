@@ -25,7 +25,7 @@ private object PrivateCaGuide : GuidePage("docs/guide/private-ca.md")
 
 /** docs/guide/private-ca.md does what it says: its Kotlin runs in real handshakes, against a responder on loopback. */
 @Timeout(value = 120, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-class PrivateCaGuideTest : GuideFixtures() {
+class PrivateCaGuideTest : ExemptionFixtures() {
     private val responder = OcspResponder()
 
     /** A responder that nobody reaches. */
