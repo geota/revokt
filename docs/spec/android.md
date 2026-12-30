@@ -27,7 +27,8 @@ Android, OkHttp and Ktor rows").
   overload's own authType already reached the delegate at flow step 1, and Conscrypt only refuses an empty one. A list
   that is empty, holds a null or does not start with the presented leaf's bytes is a failed step 4, as a throw is (the
   null-host retry, then step 5); otherwise the path is read as `Evaluator.evaluate` reads a verified path, its
-  leaf-issuer key the second certificate's, or the leaf's own for one certificate (`StepFourTest`).
+  leaf-issuer key the second certificate's, or the leaf's own for one certificate (`StepFourTest`). A delegate of the app's own must
+  return the path it verified ([trust-managers.md](trust-managers.md) "What a delegate returns").
 - **Another path.** Under a policy with a distrust condition, or with the distrust dates loaded (core §4.2), revokt also passes `verifiedChain` the certificates of a path the platform did not name,
   leaf first and root last, at host' (core §4.1 "On Android"). `X509TrustManagerExtensions` answers with that same path when the
   host's anchors hold its root, whichever paths it verified before; for a host whose `<trust-anchors>` do not, it throws or answers

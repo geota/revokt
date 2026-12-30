@@ -191,7 +191,7 @@ internal class Evaluated(
         val rule = verdictRule(rules.map { FiredRule(it, policy.outcome(it)) }, emptySet())
         val hits = if (own) emptyList() else a.layer.hits
         val ct = if (own) emptyList() else a.ct?.findings.orEmpty()
-        val findings = listOf(path) + decision.findings + answers + hits + ct + error
+        val findings = listOf(path) + decision.allFindings() + answers + hits + ct + error
         val epoch = a.input.snapshot.generationEpoch
         return if (rule != null) {
             Verdict.Rejected
@@ -364,12 +364,13 @@ private fun testPaths(
         // Each stage is published as it completes, so a later throw keeps the evidence already confirmed.
         layerPaths(walked, input.pathRules(policy)) {
             acc.decision = it.decision
+            acc.judged = it.judged
             acc.layer = it.result
         }
         acc.layer.failure?.let { throw it }
     }
     guarded(acc) { queryCrlite(acc.decision ?: walked, input.snapshot, acc, known) }
-    guarded(acc) { acc.ct = ctLayer(acc.decision ?: walked, input, ct.now, ct.signatures) }
+    guarded(acc) { acc.ct = ctLayer(acc.judged ?: walked, input, ct.now, ct.signatures) }
 }
 
 /**
@@ -528,7 +529,7 @@ private fun exempt(
  * `Rejected` exactly when there is one; `crlite` is the first `REVOKED` finding in `issuerSpkiSha256s` order, else the
  * one for the first key, else null.
  *
- * `findings` lists the path, the decision's findings, the `Crlite` findings in key order, the L1/L2 layer's `PathHit`s
+ * `findings` lists the path, the decision's findings with what asking for the root added ([PathDecision.rootError]), the `Crlite` findings in key order, the L1/L2 layer's `PathHit`s
  * in their order (onecrl.md §4 "Hits"), its `DistrustedCertificate`s in theirs (§4.1), the CT layer's (§5.7), the data states in `Dataset`
  * order, the engine errors (the engine's, the boundary's, the exemptions', each in the order they occurred) and one
  * `Exempted` per exempted rule, in `Rule.PRECEDENCE` order.
@@ -548,7 +549,7 @@ private fun verdict(
     val findings =
         buildList {
             add(path)
-            acc.decision?.let { addAll(it.findings) }
+            acc.decision?.let { addAll(it.allFindings()) }
             addAll(acc.crlite)
             addAll(acc.layer.hits)
             addAll(acc.layer.distrusted)
@@ -636,6 +637,9 @@ private class Accumulator(
     private val engineName: String,
 ) {
     var decision: PathDecision? = null
+
+    /** The decision whose path CT judges ([Layered.judged]). */
+    var judged: PathDecision? = null
     val crlite = ArrayList<Finding.Crlite>()
     var layer: PathLayerResult = PathLayerResult.NONE
     var ct: CtResult? = null

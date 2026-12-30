@@ -114,6 +114,8 @@ public class EvaluationRequest private constructor(
         /**
          * One platform-verified path, leaf to anchor, as the platform's validator returned it (upki's single webpki
          * `VerifiedPath`), trusted without re-verification: the source is `PLATFORM` and the walk is skipped. Copied.
+         * Never the list the server sent, which goes to [presented]: a server could then choose the root that a condition,
+         * the distrust dates or an exemption sees.
          */
         public fun verifiedPath(path: List<ByteArray>): Builder =
             apply { verifiedPath = path.map { it.toByteString() } }

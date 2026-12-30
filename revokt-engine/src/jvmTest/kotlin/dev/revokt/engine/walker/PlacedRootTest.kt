@@ -31,12 +31,17 @@ class PlacedRootTest {
                     spki: ByteArray,
                     message: ByteArray,
                     signature: ByteArray,
-                ): VerifyResult = verify().also { asked++ }
+                ): VerifyResult {
+                    // Counted first, so that a call that throws counts too.
+                    asked++
+                    return verify()
+                }
 
                 override fun unsupportedOids(): Set<String> = emptySet()
             }
         val parsed = CertificateParser.parse(der) as? CertificateParse.Parsed
-        return placedAsRoot(parsed?.certificate, index, verifier)
+        val named = NamedRoot(parsed?.certificate, index, verifier)
+        return named.placed.also { assertEquals(it, named.placed, "worked out once") }
     }
 
     @Test
@@ -52,9 +57,11 @@ class PlacedRootTest {
     fun `any other is a root only when it is self-issued and its own key verifies it`() {
         val own = cw.root("This host's own").der
         assertEquals(true, placed(own) { VerifyResult.VERIFIED })
+        assertEquals(1, asked)
         assertEquals(false, placed(own) { VerifyResult.INVALID })
         assertEquals(false, placed(own) { VerifyResult.UNSUPPORTED })
         assertEquals(false, placed(own) { error("a provider's failure") })
+        assertEquals(1, asked, "a call that throws is not repeated")
         val name = "This host's own"
         val respelt = cw.w.cert("respelt", SymName(name, printable = true).der(), SymName(name).der()).der
         assertEquals(true, placed(respelt) { VerifyResult.VERIFIED }, "one name in two encodings")

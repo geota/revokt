@@ -1276,7 +1276,7 @@ tests; **live checks** are informational.
     preload terminal, a path out of date, a path taken away by the search among certificates that are not strict DER →
     `POLICY_UNCHECKED`; the same with a condition that can distrust nothing in that position → accepted; an unreadable
     key in each position → `POLICY` where one could be distrusted; a throw once the path was tested → `ENGINE_ERROR` alone; a dated path
-    with an unreadable issuer in place of a tested one → not tested; no L1 or L2 generation.
+    in place of another, an issuer unreadable on either or both → not tested; no L1 or L2 generation.
   - `ConditionValuesTest`: a CA's root blocked for leaves from a date on → one second before it accepted, at it and after it rejected; the
     lifetime one second below, at and above a bound; a root by its key, under another certificate of that key too; a root that is not placed, and one above a
     preload certificate → tried as every key, `restedOnUnknown`; a leaf distrusted under one root's key and not under another's → the other path is taken; a leaf time that
@@ -1374,7 +1374,8 @@ tests; **live checks** are informational.
     both in the shadow too; dates of an unrelated root beside a refused path → the report and its anchor's exemptions as before; a OneCRL
     hit lifted by a path the platform refuses → accepted with `DISTRUST_UNCHECKED`; two clean alternatives, the store's refused →
     rejected; the platform's own path not strict DER and dated, beside
-    one it refuses or an expired one → `NOT_DER`; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
+    one it refuses, dated or not, an expired one or one it accepts with an allowed OneCRL hit → `NOT_DER`; beside a dated one it accepts → `DISTRUST` alone; the budget spent by either search, beside a refused dated path → `PATH_BUDGET_EXCEEDED` beside `NOT_DER`, with no CT finding and no SCT verified; a matcher that fails in either search there → `ENGINE_ERROR` stays;
+    a refused dated path replaced with no budget spent → CT's rule stays, and embedded SCTs are checked over that path's own issuer key, once for the enforced policy and either kind of shadow; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
     that is neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date →
     no hit and no anchor for an exemption; a dated path in place of a clean one, itself listed by the denylist, OneCRL or a CRLSet →
     that rule too; a delegate that leaves a dated root out → a hit when it verifies the whole path, else unchecked;
@@ -1383,14 +1384,16 @@ tests; **live checks** are informational.
   - `DistrustOracleTest`: §4.2 "Which path counts" stated again, against the evaluator: one to three paths in every order, each in date or
     not, dated or not, listed or not, accepted or not, the platform naming the first (with its root or without), failing or with no host,
     under no condition and one that hits no path, the first or the second, enforced and in the shadow → the same reported path, rules and
-    questions, two at most; the same where some of the paths go through a certificate that is not strict DER, so that a dated root it hides
-    gives `NOT_DER`; no path dated → only `DISTRUST_UNCHECKED` differs from a run with no dates.
+    questions, two at most for each policy, one both ask put once; the same where some of the paths go through a certificate that is not strict DER, so that a dated root it hides
+    gives `NOT_DER`; both again with decoys that spend the budget, for one and two paths → `PATH_BUDGET_EXCEEDED` with no path in date, beside any `NOT_DER`; no path dated → only `DISTRUST_UNCHECKED` differs from a run with no dates.
   - `DistrustEvidenceTest`, in `revokt-jsse`: over the JDK's trust manager and real handshakes, a CA certificate under a dated root that is
     not strict DER, beside an expired one under a root with no date → `NOT_DER`, in both orders.
   - `DistrustOldStoreTest` [real certificates]: SSL.com's root cross-signed by Entrust G2, on a store without it → rejected; with
     the preload's or the server's other certificate of the root → accepted.
   - `PlacedRootTest`: which last certificate is a root: an anchor by name and key with nothing verified; a self-issued one its key
     verifies, its name in one encoding or two; any other, or a verifier that throws → none.
+  - `NamedRootErrorTest`: a verifier that throws for the root's own signature, asked by a condition, the dates, a compiled exemption and all three →
+    one `VerifierError`, and the root not known; nobody asks → none; the shadow alone asks → in its verdict alone; the enforced policy alone → in both; another path reported, the platform's path set aside, no path left to report, a `verifiedPath` → one; the verifier asked once at most in every case.
   - `DistrustLoadTest`, `DistrustStartTest`: each malformed file → `SEED_UNREADABLE` with `dataset = DISTRUST` and no generation, the
     denylist loaded beside it, and the reverse; absent → no generation and no warning.
   - `DistrustJobTest`: NSS's `certdata.txt` at `b6ab982f` and the history recorded with it → 33 dates, 7 and 26, byte-identical on a second

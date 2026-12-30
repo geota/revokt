@@ -31,7 +31,7 @@ import okio.ByteString.Companion.toByteString
  *   keyability check, as decide's step 2 does; any other leaf is gated like every leaf (the maintainer's decision on
  *   #195). This and the path's root, whose origin the policy's condition asks for and which the distrust dates look for
  *   among the anchors ([asksRoot], spec §4.1, §4.2), are all that consults the snapshot, so `anchorSnapshotId` is
- *   [snapshot]'s id then and 0 for a longer path with neither. [verifier] is asked only about a root that is no anchor.
+ *   [snapshot]'s id then and 0 for a longer path with neither. [verifier] is asked only about a root that is no anchor ([NamedRoot]).
  * - **Strict DER** (§9.2): the path is the only one, so when any certificate on it is not strict DER, the leaf
  *   first, the decision is `NOT_DER` with that certificate's clause, as webpki and mozilla::pkix fail such a chain.
  * - **Step 3's leaf checks** run on the path's leaf: unparseable or over `MAX_CERT_BYTES` is `PARSE_FAILED`, outside
@@ -113,10 +113,7 @@ internal fun decideVerified(
             reportedPathSha256s = hashes,
         )
     val queried = leaf.takeIf { !gated }
-    val placed =
-        lazy(LazyThreadSafetyMode.NONE) {
-            placedAsRoot(parses.last(), index, verifier)
-        }
+    val named = NamedRoot(parses.last(), index, verifier)
     return PathDecision(
         base.build(),
         detail,
@@ -127,7 +124,8 @@ internal fun decideVerified(
         parses.toList(),
         certs,
         mtc = mtc,
-        placed = { placed.value },
+        placed = { named.placed },
+        rootError = { named.error },
     )
 }
 

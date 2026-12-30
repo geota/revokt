@@ -57,6 +57,7 @@ class DistrustOracleTest : NoPathFixtures() {
         private val named: Boolean,
         private val distrusted: Int?,
         private val dates: Boolean,
+        private val decoys: Boolean = false,
     ) {
         private val condition = distrusted != null
         private val asked = ArrayList<Int>()
@@ -82,6 +83,9 @@ class DistrustOracleTest : NoPathFixtures() {
             if (ways[i].accepted) confirmed += i
         }
 
+        /** The re-walk met no path that ends it before it came to the decoys, which come last. */
+        private var reachedDecoys = false
+
         /** 2, up to the end of the re-walk: the paths found. */
         private fun search(): List<Int> {
             if (named || !asks) confirmed += 0
@@ -97,6 +101,7 @@ class DistrustOracleTest : NoPathFixtures() {
                 if (asked.none { it > 0 }) ask(i)
                 if (i in confirmed) return found
             }
+            reachedDecoys = decoys
             return found
         }
 
@@ -146,20 +151,30 @@ class DistrustOracleTest : NoPathFixtures() {
         var inDate = false
             private set
 
+        /** Whether the budget was spent with no aggregated path in date, once [outcome] ran. */
+        val spent get() = reachedDecoys && !inDate
+
+        /** Whether a confirmed path held in full answers for the chain, a clean one or one past its date, once [outcome] ran. */
+        var answered = false
+            private set
+
         fun outcome(): Outcome {
             val found = search()
             lastQuestions(found)
             inDate = aggregated(found).any { ways[it].inDate }
             val plain = plain(found)
             val held = found.filter { dates && it in confirmed && full(it) }
-            val reported = held.firstOrNull().takeIf { held.all(::dated) } ?: plain
+            val cleared = held.any(::clean)
+            val instead = held.firstOrNull().takeIf { held.all(::dated) }
+            answered = cleared || instead != null
+            val reported = instead ?: plain
             val tested = listOf(plain, reported).all { it in confirmed && ways[it].inDate && !open(it) }
             val rules =
                 setOfNotNull(
                     Rule.ONECRL.takeIf { lists(found, plain) || ways[reported].listed },
                     Rule.DISTRUST.takeIf { distrusts(found, plain, reported) },
                     Rule.POLICY.takeIf { policy(plain) || policy(reported) },
-                    Rule.DISTRUST_UNCHECKED.takeIf { dates && reported !in held && held.none(::clean) },
+                    Rule.DISTRUST_UNCHECKED.takeIf { dates && reported !in held && !cleared },
                     Rule.POLICY_UNCHECKED.takeIf { condition && !tested },
                 )
             return Outcome(reported, rules, asked)
@@ -176,23 +191,42 @@ class DistrustOracleTest : NoPathFixtures() {
         mode: Mode,
         asked: Asked?,
         dates: Boolean = true,
+        decoys: Boolean = false,
     ): Outcome {
         val strict = ways.indices.filter { ways[it].strict }
         val named = mode == Mode.NAMED
         // A key that cannot be read can be the distrusted one.
         val at = asked?.let { strict.indexOf(maxOf(it.distrusted, it.unread)) }
-        val oracle = Oracle(strict.map { ways[it] }, named && ways[0].strict, at, dates)
+        val oracle = Oracle(strict.map { ways[it] }, named && ways[0].strict, at, dates, decoys)
         val plain = oracle.outcome()
         // With no path in date every presented certificate is tested by L1 and L2 (onecrl.md §4 "In date").
         val beside = setOf(Rule.ONECRL).filter { !oracle.inDate && ways.any(Way::listed) }
         val base = Outcome(strict[plain.reported], plain.rules + beside, plain.asked.map(strict::get))
-        if (strict.size == ways.size) return base
+        val taken =
+            setOfNotNull(
+                Rule.PATH_BUDGET_EXCEEDED.takeIf { oracle.spent },
+                Rule.NOT_DER.takeIf { hidden(ways, named, oracle, base.rules, dates) },
+            )
+        if (taken.isEmpty()) return base
+        // With no path reported a condition was tested on none (§4.1). Every rule already fired stays.
+        val open = setOfNotNull(Rule.POLICY_UNCHECKED.takeIf { asked != null })
+        return Outcome(NO_PATH, base.rules + open + taken, base.asked)
+    }
 
-        val own = named && !ways[0].strict && Rule.DISTRUST_UNCHECKED in base.rules
-        val hidden =
-            (own && Rule.DISTRUST in ways[0].adds(base.rules, dates)) ||
-                (!oracle.inDate && hides(ways.filter { it.placed }.map { it.inDate to it.adds(base.rules, dates) }))
-        return if (hidden) Outcome(NO_PATH, base.rules + Rule.NOT_DER, base.asked) else base
+    /** Whether a hit is hidden above a loose certificate of [ways], beside what [oracle] says and the rules [fired]. */
+    private fun hidden(
+        ways: List<Way>,
+        named: Boolean,
+        oracle: Oracle,
+        fired: Set<Rule>,
+        dates: Boolean,
+    ): Boolean {
+        if (ways.all { it.strict }) return false
+        val own = named && !ways[0].strict && !oracle.answered
+        if (own && Rule.DISTRUST in ways[0].adds(emptySet(), dates)) return true
+        // A spent budget leaves no second search.
+        if (oracle.inDate || oracle.spent) return false
+        return hides(ways.filter { it.placed }.map { it.inDate to it.adds(fired, dates) })
     }
 
     /** The rules a path adds to those [fired]. */
@@ -231,6 +265,15 @@ class DistrustOracleTest : NoPathFixtures() {
         private val unrelated = cw.root("Unrelated")
         private val ca = cw.ca("I", roots[0])
         private val end = cw.leaf(ca)
+
+        /** 40 certificates out of date for the leaf's issuer, under a root with no date: more than one search explores. */
+        private val undated = cw.root("Undated")
+        private val decoyed =
+            cw.expired {
+                val fill = cw.ca("Fill", undated)
+                List(20) { n -> cw.w.cert("X_$n", ca.subject, fill.subject, ca.key, fill.key) } +
+                    List(20) { n -> cw.w.cert("F_$n", fill.subject, undated.subject, fill.key, undated.key) }
+            }
         private val live = roots.mapIndexed(::under)
         private val old = cw.expired { roots.mapIndexed(::under) }
         private val loose = listOf(live, old).map { all -> all.map { cw.w.withOuterAlgorithm(it, LOOSE) } }
@@ -257,11 +300,12 @@ class DistrustOracleTest : NoPathFixtures() {
             mode: Mode,
             dates: Boolean,
             shadow: Boolean,
+            decoys: Boolean = false,
         ): Outcome {
             val certs = ways.indices.map { certificate(ways, it) }
             val byHash = certs.withIndex().associate { (i, c) -> c.bytesHash to i }
-            val anchors = roots.filterIndexed { i, _ -> i >= ways.size || ways[i].placed }
-            val f = cw.fixture(listOf(end) + certs, anchors)
+            val anchors = roots.filterIndexed { i, _ -> i >= ways.size || ways[i].placed } + undated
+            val f = cw.fixture(listOf(end) + certs + decoyed.filter { decoys }, anchors)
             val questions = ArrayList<Int>()
             val first = listOfNotNull(end, certs[0], roots[0].takeIf { ways[0].placed }).map { it.der }
             val paths =
@@ -307,7 +351,7 @@ class DistrustOracleTest : NoPathFixtures() {
                 ) { decideOver(f, stepFour = StepFour(host, paths))(it) }
             val e = run.evaluate(keepAnswers = true)
             val verdict: Verdict = if (shadow) assertNotNull(e.shadow(policy.form)) else e.verdict
-            if (verdict.path.status == PathStatus.NOT_DER) return Outcome(NO_PATH, verdict.rules, questions)
+            if (verdict.path.status != PathStatus.FOUND) return Outcome(NO_PATH, verdict.rules, questions)
             val reported =
                 e
                     .detail()
@@ -367,19 +411,32 @@ class DistrustOracleTest : NoPathFixtures() {
         assertTrue(compare(loose = true) > 50_000)
     }
 
-    /** The evaluator against the rule; how many combinations. */
-    private fun compare(loose: Boolean): Int {
+    @Test
+    fun `a spent budget stays, whatever root the platform's own path ends at`() {
+        assertTrue(compare(loose = false, decoys = true) > 3_000)
+        assertTrue(compare(loose = true, decoys = true) > 3_000)
+    }
+
+    /** The evaluator against the rule; how many combinations, with [decoys] those of up to two paths. */
+    private fun compare(
+        loose: Boolean,
+        decoys: Boolean = false,
+    ): Int {
         var compared = 0
         each(loose) { ways, mode ->
+            if (decoys && ways.size == PATHS) return@each
             for ((asked, chains) in conditions) {
                 val at = "$mode $asked $ways"
-                val expected = expected(ways, mode, asked)
-                assertEquals(expected, chains.evaluated(ways, mode, dates = true, shadow = false), at)
+                val expected = expected(ways, mode, asked, decoys = decoys)
+                assertEquals(expected, chains.evaluated(ways, mode, dates = true, shadow = false, decoys), at)
                 assertTrue(expected.asked.size <= 2, at)
                 if (asked != null) {
-                    val shadow = chains.evaluated(ways, mode, dates = true, shadow = true)
+                    val shadow = chains.evaluated(ways, mode, dates = true, shadow = true, decoys)
                     assertEquals(expected.rules, shadow.rules, "shadow $at")
                     assertEquals(expected.reported, shadow.reported, "shadow $at")
+                    // The policy enforced beside it has no condition, and the two share the answer about a path.
+                    val both = expected(ways, mode, null, decoys = decoys).asked + expected.asked
+                    assertEquals(both.distinct(), shadow.asked, "shadow $at")
                 }
                 compared++
             }

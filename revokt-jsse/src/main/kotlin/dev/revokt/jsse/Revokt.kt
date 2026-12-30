@@ -512,6 +512,10 @@ public class Revokt private constructor(
      * [IllegalArgumentException] on the JVM, where fronting it would drop SunJSSE's algorithm constraints and endpoint
      * identification (spec §5.3). A delegate whose `getAcceptedIssuers()` calls back here for a delegate with no
      * instance yet throws `IllegalStateException("re-entrant trustManager() from a delegate")`.
+     *
+     * On Android, a [delegate] with a 3-argument `checkServerTrusted` must return the path it verified, the root last, never
+     * the list the server sent: a server could then choose the root that a distrust condition, the distrust dates or an
+     * exemption sees (trust-managers.md "What a delegate returns").
      */
     public fun trustManager(delegate: X509TrustManager): RevoktTrustManager =
         if (delegate === config.defaultDelegate) {

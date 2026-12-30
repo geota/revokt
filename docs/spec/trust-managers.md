@@ -47,6 +47,14 @@ its socket factory (`RevoktOkHttpTest`). The memo's `ReferenceQueue` is drained 
 every loader and refresh task, there under a `tryLock` that skips when the lock is contended, so the loader never
 blocks on the factory lock. `close()` drops every context (`TrustManagerRegistryTest`).
 
+**What a delegate returns.** On Android a delegate can name its path: its 3-argument `checkServerTrusted` returns a list, which decision step 4 reads.
+That list must be the path the delegate verified: the leaf first, each certificate followed by its issuer, and the root it trusts last. It must never be the list the
+server sent, which can leave the root out, hold unrelated certificates or be in another order. The platform's own trust managers return the verified path. The same holds
+for `EvaluationRequest.verifiedPath`.
+
+revokt trusts the list and does not verify it. A condition (core §4.1), the distrust dates (core §4.2) and an exemption by the root judge the root at its end. So a
+delegate that returns the server's list lets the server choose that root, by what it puts last: a public root or a self-signed certificate of its own (core §10 residual 20).
+
 **The fetcher over a wired client.** `OkHttpFetcher`'s self-lockout R (§4 `http`) also refuses a base client whose
 socket factory revokt made, whatever trust manager it is paired with: a `.revokt(...)` client's, or a bare one a revokt
 instance's `sslContext()` handed out, both found through the record below (`OkHttpFetcherBuildTest` "data-path (g) an

@@ -422,7 +422,7 @@ this happens to your servers. These cases are known:
   takes a host name, it cannot always name the path. Those servers are refused. `revokt.validate(Enforcement.ENFORCE)` warns about this with
   `CONDITION_ON_PLAIN_DELEGATE`.
 - **A trust manager of your own that names a path.** A condition judges the path your trust manager names. So it must return the path it
-  verified, never the list the server sent.
+  verified, with the root at its end, never the list the server sent. Otherwise a server can choose which root your condition sees.
 - **revokt cannot always tell which root a path ends at.** A condition on `root.spkiSha256` then takes the root for any, so it can
   refuse a server under another root.
 - **The platform may have used another root.** Android usually says which path it accepted. The JDK does not, nor does a simple

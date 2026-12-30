@@ -28,6 +28,10 @@ public interface PlatformTrust {
      * The path [delegate] verified for [chain] and [host], leaf first and anchor last (decision step 4, Android, and the
      * 3-arg overload's flow step 1); null when this binding has none to offer, or none for this delegate. A throw is a
      * decision step 4 failure.
+     *
+     * It must be the path that was verified, each certificate followed by its issuer and the root last, never the list the
+     * server sent: revokt does not verify it again, and takes the last certificate for the root wherever it can
+     * (`trust-managers.md` "What a delegate returns").
      */
     public fun verifiedChain(
         delegate: X509TrustManager,
