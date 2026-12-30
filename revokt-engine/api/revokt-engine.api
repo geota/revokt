@@ -601,6 +601,37 @@ public final class dev/revokt/RevoktCertificateException : java/security/cert/Ce
 	public final fun getVerdict ()Ldev/revokt/Verdict$Rejected;
 }
 
+public final class dev/revokt/RevoktCounters {
+	public synthetic fun <init> (Ldev/revokt/RevoktCounters$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCandidatesDropped ()J
+	public final fun getChainSources ()Ljava/util/Map;
+	public final fun getDataWaitNanosTotal ()J
+	public final fun getDataWaitTimeouts ()J
+	public final fun getDataWaits ()J
+	public final fun getDroppedEvents ()J
+	public final fun getDroppedRejectedEvents ()J
+	public final fun getEvaluations ()J
+	public final fun getEvaluationsWhilePending ()Ljava/util/Map;
+	public final fun getExempted ()Ljava/util/Map;
+	public final fun getFallbackUsed ()J
+	public final fun getFired ()Ljava/util/Map;
+	public final fun getListenerFailures ()J
+	public final fun getNoData ()Ljava/util/Map;
+	public final fun getNoIssuer ()Ljava/util/Map;
+	public final fun getParseFailed ()Ljava/util/Map;
+	public final fun getRejects ()Ljava/util/Map;
+	public final fun getShadowWouldRejects ()Ljava/util/Map;
+	public final fun getStale ()Ljava/util/Map;
+	public final fun getStoreFailures ()J
+	public final fun getTrustManagerCount ()I
+	public final fun getUnevaluated ()Ljava/util/Map;
+	public final fun getVerifierErrors ()J
+	public final fun getWouldRejects ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/revokt/RevoktEvent {
 	public synthetic fun <init> (Ldev/revokt/RevoktEvent$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -710,37 +741,6 @@ public final class dev/revokt/RevoktState {
 	public final fun getStorageFallback ()Z
 	public final fun getUnsupportedOids ()Ljava/util/Set;
 	public final fun getWarnings ()Ljava/util/List;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class dev/revokt/RevoktStatus {
-	public synthetic fun <init> (Ldev/revokt/RevoktStatus$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCandidatesDropped ()J
-	public final fun getChainSources ()Ljava/util/Map;
-	public final fun getDataWaitNanosTotal ()J
-	public final fun getDataWaitTimeouts ()J
-	public final fun getDataWaits ()J
-	public final fun getDroppedEvents ()J
-	public final fun getDroppedRejectedEvents ()J
-	public final fun getEvaluations ()J
-	public final fun getExempted ()Ljava/util/Map;
-	public final fun getFallbackUsed ()J
-	public final fun getFired ()Ljava/util/Map;
-	public final fun getListenerFailures ()J
-	public final fun getNoData ()Ljava/util/Map;
-	public final fun getNoIssuer ()Ljava/util/Map;
-	public final fun getParseFailed ()Ljava/util/Map;
-	public final fun getPendingEvaluations ()Ljava/util/Map;
-	public final fun getRejects ()Ljava/util/Map;
-	public final fun getShadowWouldRejects ()Ljava/util/Map;
-	public final fun getStale ()Ljava/util/Map;
-	public final fun getStoreFailures ()J
-	public final fun getTrustManagerCount ()I
-	public final fun getUnevaluated ()Ljava/util/Map;
-	public final fun getVerifierErrors ()J
-	public final fun getWouldRejects ()Ljava/util/Map;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

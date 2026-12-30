@@ -19,7 +19,7 @@ public class RevoktEvent private constructor(
 
     /**
      * Monotonic per `Revokt`, from 1; a listener that sees a jump missed the events the ring dropped before it read them
-     * (`RevoktStatus.droppedEvents`, `droppedRejectedEvents`).
+     * (`RevoktCounters.droppedEvents`, `droppedRejectedEvents`).
      */
     public val sequence: Long = requireNotNull(builder.sequence) { "sequence is not set" }
 

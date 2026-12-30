@@ -68,10 +68,10 @@ class ResumedSessionDeviceTest {
         val server = server(tls12Only)
         val context = revokt.sslContext(delegate)
         repeat(2) { request(context, server) }
-        assertEquals("the second connection resumed", 1L, revokt.status().evaluations)
+        assertEquals("the second connection resumed", 1L, revokt.counters().evaluations)
         revokt.policy = RevoktPolicy.STRICT
         request(context, server)
-        assertEquals("the policy changed: a full handshake", 2L, revokt.status().evaluations)
+        assertEquals("the policy changed: a full handshake", 2L, revokt.counters().evaluations)
     }
 
     @Test

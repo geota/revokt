@@ -264,7 +264,7 @@ class RevoktListenerTest {
         repeat(3) { revokt.check() }
         listener.received.awaitOrFail()
         assertEquals(listOf(1L, 2L, 3L), listener.events.map { it.sequence })
-        assertEquals(2, revokt.status().listenerFailures)
+        assertEquals(2, revokt.counters().listenerFailures)
     }
 
     @Test
@@ -279,9 +279,9 @@ class RevoktListenerTest {
         executor.shutdown()
         assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS))
         revokt.check()
-        assertEquals(1, revokt.status().listenerFailures, "the refused submission")
+        assertEquals(1, revokt.counters().listenerFailures, "the refused submission")
         revokt.check()
-        assertEquals(1, revokt.status().listenerFailures, "removed: nothing submitted again")
+        assertEquals(1, revokt.counters().listenerFailures, "removed: nothing submitted again")
         assertEquals(listOf(1L), listener.events.map { it.sequence })
     }
 
@@ -378,7 +378,7 @@ class RevoktListenerTest {
         assertFalse(o.rejectedUnderEnforce)
         assertEquals(Enforcement.OBSERVE, o.enforcement)
         assertEquals(null, o.host, "the 2-arg overload has no host")
-        assertEquals(1, observed.status().wouldRejects.getValue(Rule.NO_ISSUER))
+        assertEquals(1, observed.counters().wouldRejects.getValue(Rule.NO_ISSUER))
     }
 
     @Test
@@ -503,7 +503,7 @@ class RevoktListenerTest {
                     } catch (e: RevoktCertificateException) {
                         e.verdict
                     }
-                return thrown to revokt.status().listenerFailures
+                return thrown to revokt.counters().listenerFailures
             }
             val (alone, aloneFailures) = outcome(listened = false)
             val (listened, failures) = outcome(listened = true)

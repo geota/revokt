@@ -161,10 +161,10 @@ class ConditionEvidenceTest : EvidenceFixtures() {
         shadow: Boolean,
     ): Set<Rule> {
         if (!shadow) return revokt.evaluate(chain, null, platform).firedRules
-        val before = revokt.status().shadowWouldRejects
+        val before = revokt.counters().shadowWouldRejects
         manager.checkServerTrusted(chain.toTypedArray(), "UNKNOWN")
         return revokt
-            .status()
+            .counters()
             .shadowWouldRejects
             .filter { (rule, n) -> n > before.getValue(rule) }
             .keys

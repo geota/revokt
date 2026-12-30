@@ -97,7 +97,7 @@ class MtcPlatformDeviceTest {
             assertTrue("${verdict.firedRules}", PolicyRule.PARSE_FAILED !in verdict.firedRules)
         } else {
             assertThrows(CertificateException::class.java) { manager.checkServerTrusted(chain, "UNKNOWN", engine) }
-            assertEquals("nothing was evaluated", 0L, revokt.status().evaluations)
+            assertEquals("nothing was evaluated", 0L, revokt.counters().evaluations)
         }
     }
 

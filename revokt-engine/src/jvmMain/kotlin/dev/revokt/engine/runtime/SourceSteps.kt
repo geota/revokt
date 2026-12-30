@@ -42,7 +42,7 @@ internal fun crlSetStep(
     nowMillis: Long,
     random: Random,
     logger: RevoktLogger,
-    counters: StatusCounters,
+    counters: LiveCounters,
 ): CrliteRuntime.SyncStep {
     var ended: SyncResult? = null
     return try {

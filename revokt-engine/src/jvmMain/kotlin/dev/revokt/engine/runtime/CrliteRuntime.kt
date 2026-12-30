@@ -239,10 +239,10 @@ public class CrliteRuntime internal constructor(
     private var seededSynchronously = false
 
     /**
-     * The counters behind `revokt.status()` (spec §4 `RevoktStatus`): the trust managers apply verdicts and the
+     * The counters behind `revokt.counters()` (spec §4 `RevoktCounters`): the trust managers apply verdicts and the
      * unevaluated handshakes to it, and this runtime adds the store failures each step counted.
      */
-    public val counters: StatusCounters = StatusCounters()
+    public val counters: LiveCounters = LiveCounters()
 
     /** The listeners and their event ring (spec §5.1 "Listeners"): the trust managers emit to it, on [counters]. */
     public val listeners: Listeners = Listeners(counters)
@@ -955,7 +955,7 @@ public class CrliteRuntime internal constructor(
             reported = true
             // A generation the chain failed is a fault of its own unless a seed pass counted it first.
             counted += failed.count { faults.add(it) }
-            // Noted for [startStoreFailures], counted for status(), and logged.
+            // Noted for [startStoreFailures], counted for counters(), and logged.
             startStoreFailures = counted
             counters.storeFailures(counted)
             if (counted > 0) logger.safeLog(LogLevel.WARN, "the start task counted $counted store failures")
@@ -1286,7 +1286,7 @@ public class CrliteRuntime internal constructor(
 private fun report(
     run: SyncRun,
     logger: RevoktLogger,
-    counters: StatusCounters,
+    counters: LiveCounters,
 ) {
     val result = run.result
     if (result.outcome == SyncOutcome.INSTALLED) {

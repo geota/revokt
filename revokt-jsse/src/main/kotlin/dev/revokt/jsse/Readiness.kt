@@ -9,7 +9,7 @@ import dev.revokt.Outcome
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
-import dev.revokt.engine.runtime.StatusCounters
+import dev.revokt.engine.runtime.LiveCounters
 import java.security.cert.CertificateException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ScheduledExecutorService
@@ -34,7 +34,7 @@ import kotlin.time.TimeSource
 internal class Readiness(
     private val timeSource: TimeSource,
     private val initialDataWaitMillis: Long,
-    private val counters: StatusCounters,
+    private val counters: LiveCounters,
 ) {
     private val dataReady = CompletableFuture<Unit>()
 

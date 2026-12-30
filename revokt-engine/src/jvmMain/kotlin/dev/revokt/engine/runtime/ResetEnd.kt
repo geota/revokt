@@ -38,7 +38,7 @@ public class ResetEnd internal constructor(
 @Suppress("TooGenericExceptionCaught") // §5.1: every loader task catches Throwable.
 internal fun deleteForReset(
     storage: StorageBackend,
-    counters: StatusCounters,
+    counters: LiveCounters,
     logger: RevoktLogger,
 ): ResetEnd? =
     try {

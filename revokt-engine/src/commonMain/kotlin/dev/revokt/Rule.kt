@@ -6,7 +6,7 @@ package dev.revokt
 import kotlin.jvm.JvmField
 
 /**
- * One rule of the spec §8 table, one-to-one with the policy, the status counters and the events (spec §4). Growable.
+ * One rule of the spec §8 table, one-to-one with the policy, the counters and the events (spec §4). Growable.
  * Declaration order is precedence: rules are grouped by class, and a new rule is appended at the end of its class
  * group. `ordinal` is not stable across minors, so persist `name`. [ruleClass], [layer] and [exemptable] are frozen
  * within a major, except that [exemptable] may change from false to true.

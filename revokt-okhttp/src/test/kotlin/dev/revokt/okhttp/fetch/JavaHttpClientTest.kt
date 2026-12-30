@@ -65,7 +65,7 @@ class JavaHttpClientTest {
                 requests.map { it.path to it.sequenceNumber },
                 "a connection for each host, used again",
             )
-            assertEquals(2L, revokt.status().evaluations)
+            assertEquals(2L, revokt.counters().evaluations)
         } finally {
             revokt.close()
             server.shutdown()

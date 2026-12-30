@@ -6,7 +6,7 @@ package dev.revokt
 import dev.revokt.engine.policy.reasonsOf
 
 /**
- * A snapshot of one `Revokt`'s counters (spec §4 `revokt.status()`): cheap to take, and not atomic across counters.
+ * A snapshot of one `Revokt`'s counters (spec §4 `revokt.counters()`): cheap to take, and not atomic across counters.
  * [unevaluated] is monotonic since `build()` and the one group that still advances in `CREATED`, after `close()` and
  * under `OFF`; every other counter is monotonic since `start()` and frozen after `close()`. Every map is zero-filled
  * over its key set: the rule-keyed maps over `Rule.entries`, the dataset-keyed maps over `Dataset.entries`, [noIssuer]
@@ -17,7 +17,7 @@ import dev.revokt.engine.policy.reasonsOf
  * inside `Evaluator.evaluate`, which counts nothing. An output type: a value with a private constructor and an internal
  * builder, equal by content except [dataWaitNanosTotal], a timing field.
  */
-public class RevoktStatus private constructor(
+public class RevoktCounters private constructor(
     builder: Builder,
 ) {
     // The constructor takes its Builder, so the accessor Kotlin emits for the nested Builder keeps one signature as
@@ -108,7 +108,7 @@ public class RevoktStatus private constructor(
      * several datasets. A handshake's verdict and a `Revokt.evaluate` call's count; `Evaluator.evaluate`'s and the shadow
      * policy's do not.
      */
-    public val pendingEvaluations: Map<Dataset, Long> = filled(builder.pendingEvaluations, Dataset.entries)
+    public val evaluationsWhilePending: Map<Dataset, Long> = filled(builder.evaluationsWhilePending, Dataset.entries)
 
     /** A builder holding this snapshot's values. */
     internal fun newBuilder(): Builder =
@@ -136,7 +136,7 @@ public class RevoktStatus private constructor(
             it.dataWaits = dataWaits
             it.dataWaitTimeouts = dataWaitTimeouts
             it.dataWaitNanosTotal = dataWaitNanosTotal
-            it.pendingEvaluations = pendingEvaluations
+            it.evaluationsWhilePending = evaluationsWhilePending
         }
 
     /**
@@ -167,18 +167,18 @@ public class RevoktStatus private constructor(
             "unevaluated" to unevaluated,
             "dataWaits" to dataWaits,
             "dataWaitTimeouts" to dataWaitTimeouts,
-            "pendingEvaluations" to pendingEvaluations,
+            "evaluationsWhilePending" to evaluationsWhilePending,
         )
 
-    override fun equals(other: Any?): Boolean = other is RevoktStatus && fields() == other.fields()
+    override fun equals(other: Any?): Boolean = other is RevoktCounters && fields() == other.fields()
 
     override fun hashCode(): Int = fields().hashCode()
 
     override fun toString(): String =
-        fields().joinToString(prefix = "RevoktStatus(", postfix = ")") { (name, value) -> "$name=$value" }
+        fields().joinToString(prefix = "RevoktCounters(", postfix = ")") { (name, value) -> "$name=$value" }
 
     /**
-     * Builds a [RevoktStatus] for the runtime and tests: every counter 0 and every map empty until set; [build] fills
+     * Builds a [RevoktCounters] for the runtime and tests: every counter 0 and every map empty until set; [build] fills
      * each map over its key set and copies it.
      */
     @RevoktInternalApi
@@ -206,9 +206,9 @@ public class RevoktStatus private constructor(
         public var dataWaits: Long = 0
         public var dataWaitTimeouts: Long = 0
         public var dataWaitNanosTotal: Long = 0
-        public var pendingEvaluations: Map<Dataset, Long> = emptyMap()
+        public var evaluationsWhilePending: Map<Dataset, Long> = emptyMap()
 
-        public fun build(): RevoktStatus = RevoktStatus(this)
+        public fun build(): RevoktCounters = RevoktCounters(this)
     }
 
     private companion object {

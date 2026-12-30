@@ -83,7 +83,7 @@ fun Revokt.Builder.watchCt() {
 }
 ```
 
-`revokt.status().shadowWouldRejects` counts each refusal once, under its first rule. A listener tells you which servers would be refused:
+`revokt.counters().shadowWouldRejects` counts each refusal once, under its first rule. A listener tells you which servers would be refused:
 [Distrusting a kind of key](distrusting-keys.md#1-watch-first) has one to copy. This function says why, for its `event.shadowVerdict`:
 
 <!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/CtGuideExamples.kt#why -->

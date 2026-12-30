@@ -282,7 +282,7 @@ class ResetStoredDataTest {
             assertEquals(seedId, crlite.generationId)
             assertTrue(Rule.NO_DATA !in crlite.firedRules, "${crlite.firedRules}")
         }
-        assertEquals(0, revokt.status().wouldRejects.getValue(Rule.NO_DATA))
+        assertEquals(0, revokt.counters().wouldRejects.getValue(Rule.NO_DATA))
     }
 
     @Test
@@ -363,7 +363,7 @@ class ResetStoredDataTest {
         val revokt = seeded(fetcher = fetcher, storage = RevoktStorage.of(backend)).started()
         assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the start task's first sync")
         val seedId = revokt.crliteId()
-        val failures = revokt.status().storeFailures
+        val failures = revokt.counters().storeFailures
         backend.failing = true
         fetcher.polled = CountDownLatch(1)
         val e = assertFailsWith<ExecutionException> { revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS) }
@@ -371,7 +371,7 @@ class ResetStoredDataTest {
         assertEquals(seedId, revokt.crliteId(), "the live generation is kept")
         val verdict = revokt.evaluate(chain)
         assertTrue(Rule.NO_DATA !in revokt.crlite(verdict).firedRules)
-        assertEquals(failures + 1, revokt.status().storeFailures)
+        assertEquals(failures + 1, revokt.counters().storeFailures)
         assertTrue(backend.names().none { it.endsWith("/current") }, "the pointer went before the blobs")
         assertTrue(backend.names().contains("store.version"))
         assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the first sync is queued all the same")

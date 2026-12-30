@@ -779,7 +779,7 @@ class RevoktLifecycleTest {
         released.countDown()
         assertTrue(handshake.ended() && closer.ended())
         assertNull(handshake.failure.get())
-        assertEquals(1, revokt.status().unevaluated.getValue(UnevaluatedReason.CLOSED), "it then read CLOSED")
+        assertEquals(1, revokt.counters().unevaluated.getValue(UnevaluatedReason.CLOSED), "it then read CLOSED")
         assertEquals(1, stub.closes)
     }
 

@@ -105,7 +105,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
 
     private fun CrliteRuntime.epoch(): Long = snapshot.snapshot.generationEpoch
 
-    private fun CrliteRuntime.storeFailures(): Long = counters.status(trustManagerCount = 0).storeFailures
+    private fun CrliteRuntime.storeFailures(): Long = counters.snapshot(trustManagerCount = 0).storeFailures
 
     private fun seedSource(): Counted = Seed().bytes().let { bytes -> Counted { bytes } }
 

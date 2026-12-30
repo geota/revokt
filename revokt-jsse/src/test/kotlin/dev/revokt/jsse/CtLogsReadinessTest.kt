@@ -92,10 +92,10 @@ class CtLogsReadinessTest {
         val starter = thread(name = "readiness-start") { revokt.start() }
         assertTrue(feed.entered.await(10, TimeUnit.SECONDS), "the first sync did not reach ct-logs")
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as Socket?)
-        val status = revokt.status()
-        assertEquals(0, status.dataWaits)
-        val pendingEvaluations = status.pendingEvaluations.filterValues { it > 0 }
-        assertEquals(mapOf(Dataset.CT_LOGS to 1L), pendingEvaluations)
+        val counters = revokt.counters()
+        assertEquals(0, counters.dataWaits)
+        val evaluationsWhilePending = counters.evaluationsWhilePending.filterValues { it > 0 }
+        assertEquals(mapOf(Dataset.CT_LOGS to 1L), evaluationsWhilePending)
         val pending =
             revokt.state.value.dataStates
                 .filterValues { it.pending }

@@ -174,9 +174,9 @@ class RevoktKtorCioTest {
         val revokt = builder().started()
         val client = track(HttpClient(CIO) { revokt(revokt, TestPki.recordingTrustManager()) })
         assertEquals(OK_TEXT, client.fetch(server.url("127.0.0.1", "/ok")))
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
         assertEquals(OK_TEXT, client.fetch(server.url("localhost", "/ok")))
-        assertEquals(2L, revokt.status().evaluations)
+        assertEquals(2L, revokt.counters().evaluations)
     }
 
     @Test
@@ -210,28 +210,28 @@ class RevoktKtorCioTest {
         // JvmPlatformTrust reads the store when the default trust manager is first made, under the properties below.
         val revokt = withTestCaAsPlatformTrust(dir) { builder().build().also { track(it).trustManager } }
         revokt.start()
-        val before = revokt.status().trustManagerCount
+        val before = revokt.counters().trustManagerCount
         val client = track(HttpClient(CIO) { revokt(revokt) })
         assertSame(revokt.trustManager, client.https.trustManager)
         assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
-        assertEquals(before, revokt.status().trustManagerCount)
-        assertEquals(1L, revokt.status().evaluations, "revokt's trust manager decided the handshake")
+        assertEquals(before, revokt.counters().trustManagerCount)
+        assertEquals(1L, revokt.counters().evaluations, "revokt's trust manager decided the handshake")
     }
 
     @Test
     fun `an explicit delegate is one further trust manager, which decides the handshake`() {
         val revokt = builder().started()
-        val before = revokt.status().trustManagerCount
+        val before = revokt.counters().trustManagerCount
         val delegate = TestPki.recordingTrustManager()
         val client = track(HttpClient(CIO) { revokt(revokt, delegate) })
-        assertEquals(before + 1, revokt.status().trustManagerCount)
+        assertEquals(before + 1, revokt.counters().trustManagerCount)
         assertSame(revokt.trustManager(delegate), client.https.trustManager)
         assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
         assertEquals(1, delegate.serverChecks.size, "revokt's flow step 1 ran the delegate")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
         // A second client over the same delegate shares that instance.
         track(HttpClient(CIO) { revokt(revokt, delegate) })
-        assertEquals(before + 1, revokt.status().trustManagerCount)
+        assertEquals(before + 1, revokt.counters().trustManagerCount)
     }
 
     @Test
@@ -248,7 +248,7 @@ class RevoktKtorCioTest {
             )
         assertEquals(OK_TEXT, earlier.fetch(server.url("/ok")))
         assertEquals(0, plain.serverChecks.size, "revokt's trust manager replaced the earlier one")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
 
         val later =
             track(
@@ -259,7 +259,7 @@ class RevoktKtorCioTest {
             )
         assertEquals(OK_TEXT, later.fetch(server.url("/ok")))
         assertEquals(1, plain.serverChecks.size, "the later block's trust manager handshook")
-        assertEquals(1L, revokt.status().evaluations, "revokt evaluated nothing for the later client")
+        assertEquals(1L, revokt.counters().evaluations, "revokt evaluated nothing for the later client")
     }
 
     @Test
@@ -288,8 +288,8 @@ class RevoktKtorCioTest {
         val starter = revokt.startInBackground()
         assertTrue(feed.entered.await(10, TimeUnit.SECONDS), "the start task's first sync is fetching")
         assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
-        assertEquals(0L, revokt.status().dataWaits, "the 2-arg overload never waits")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(0L, revokt.counters().dataWaits, "the 2-arg overload never waits")
+        assertEquals(1L, revokt.counters().evaluations)
         assertTrue(starter.isAlive, "the start task was still held during the request")
         feed.release.countDown()
         starter.join(10_000)
@@ -352,7 +352,7 @@ class RevoktKtorCioTest {
     @Test
     fun `on Android the adapter throws IllegalStateException naming CIO_ON_ANDROID, and changes nothing`() {
         val revokt = builder().started()
-        val before = revokt.status().trustManagerCount
+        val before = revokt.counters().trustManagerCount
         val delegate = TestPki.recordingTrustManager()
         lateinit var thrown: Throwable
         val client =
@@ -363,7 +363,7 @@ class RevoktKtorCioTest {
             )
         assertTrue("CIO_ON_ANDROID" in thrown.message.orEmpty(), "${thrown.message}")
         // Refused before the delegate was resolved and before any engine block: no instance, no trust manager, no mark.
-        assertEquals(before, revokt.status().trustManagerCount)
+        assertEquals(before, revokt.counters().trustManagerCount)
         assertNull(client.https.trustManager)
         KtorHttpFetcher(client).requireBuildable()
     }

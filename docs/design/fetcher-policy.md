@@ -66,7 +66,7 @@ in-flight guard of §8 bounds the damage); all of them share one anchor snapshot
 from any internal instance rebuild the one shared reference, and `anchorRefreshFailures` /
 `lastAnchorRefreshFailedAtMillis` are reported on the public instance's `status()`) and the fixed fetcher
 policy (§8); the internal instances never count toward `maxTrustManagers` and never appear in
-`RevoktStatus.trustManagerCount`; the public `fetcherTrustManager` is the consumer-facing instance that
+`RevoktCounters.trustManagerCount`; the public `fetcherTrustManager` is the consumer-facing instance that
 never has a fetch in flight. The shared
 snapshot is attempted inside `start()` when a
 fetching source (`remoteSettings`) is configured; a failure there is the

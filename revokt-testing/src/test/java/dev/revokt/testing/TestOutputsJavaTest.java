@@ -26,7 +26,7 @@ import dev.revokt.PresentedChain;
 import dev.revokt.RevoktEvent;
 import dev.revokt.RevoktLifecycle;
 import dev.revokt.RevoktState;
-import dev.revokt.RevoktStatus;
+import dev.revokt.RevoktCounters;
 import dev.revokt.RevoktWarning;
 import dev.revokt.Rule;
 import dev.revokt.Severity;
@@ -144,7 +144,7 @@ class TestOutputsJavaTest {
                 .build();
         assertTrue(event.getRejectedUnderEnforce());
 
-        RevoktStatus status = TestOutputs.revoktStatus()
+        RevoktCounters counters = TestOutputs.revoktCounters()
                 .evaluations(1L)
                 .rejects(Map.of(Rule.REVOKED, 1L))
                 .wouldRejects(Map.of(Rule.REVOKED, 1L))
@@ -168,9 +168,9 @@ class TestOutputsJavaTest {
                 .dataWaits(1L)
                 .dataWaitTimeouts(1L)
                 .dataWaitNanosTotal(1L)
-                .pendingEvaluations(Map.of(Dataset.CRLITE, 1L))
+                .evaluationsWhilePending(Map.of(Dataset.CRLITE, 1L))
                 .build();
-        assertEquals(1L, status.getRejects().get(Rule.REVOKED));
+        assertEquals(1L, counters.getRejects().get(Rule.REVOKED));
         TrustManagerStatus tm = TestOutputs.trustManagerStatus()
                 .anchorCount(1)
                 .anchorSnapshotId(2L)

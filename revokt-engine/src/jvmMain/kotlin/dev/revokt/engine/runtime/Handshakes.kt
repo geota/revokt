@@ -40,7 +40,7 @@ import java.security.cert.X509Certificate
 @RevoktInternalApi
 public class Handshakes internal constructor(
     private val evaluator: RevoktEvaluator,
-    private val counters: StatusCounters,
+    private val counters: LiveCounters,
     private val listeners: Listeners,
     private val clock: () -> Long,
     private val shadow: () -> RevoktPolicy?,
@@ -304,7 +304,7 @@ internal class PlatformCertificates(
 @RevoktInternalApi
 public class Evaluators internal constructor(
     evaluator: RevoktEvaluator,
-    counters: StatusCounters,
+    counters: LiveCounters,
     listeners: Listeners,
     clock: () -> Long,
     shadow: () -> RevoktPolicy?,

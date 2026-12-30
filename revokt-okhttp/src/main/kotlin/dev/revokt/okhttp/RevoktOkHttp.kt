@@ -24,7 +24,7 @@ import javax.net.ssl.X509TrustManager
  * `RevoktOkHttp.install(builder, revokt)` and `RevoktOkHttp.install(builder, revokt, delegate)`.
  *
  * - **It does not start revokt.** Before `revokt.start()` and after `revokt.close()`, revokt does not evaluate a
- *   handshake that passes the platform's checks, and nothing fails to show it: `revokt.status().unevaluated` counts it.
+ *   handshake that passes the platform's checks, and nothing fails to show it: `revokt.counters().unevaluated` counts it.
  * - **The delegate.** A null [delegate] is `revokt.trustManager`, the single instance over the platform's default
  *   delegate, so every client wired without one shares that instance and counts once toward `maxTrustManagers`; only
  *   distinct explicit delegates create further instances. A delegate `revokt.trustManager(delegate)` refuses throws

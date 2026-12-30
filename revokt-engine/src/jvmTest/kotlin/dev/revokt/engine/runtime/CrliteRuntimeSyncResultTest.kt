@@ -95,7 +95,7 @@ internal class CrliteRuntimeSyncResultTest : SeedFixture() {
     }
 
     @Test
-    fun `a sync's store failures are counted for status()`() {
+    fun `a sync's store failures are counted for counters()`() {
         val now = ts - 25 * hour
         val server = Server(ts = ts + 2 * hour)
         val runtime = runtime(source(Seed()), server)
@@ -106,7 +106,7 @@ internal class CrliteRuntimeSyncResultTest : SeedFixture() {
         storage.inner.write(updaterKey, "{".encodeToByteArray())
         runtime.syncStep(now + 7 * hour)
         assertEquals(1, runtime.counters.storeFailureCount)
-        assertEquals(1, runtime.counters.status(trustManagerCount = 0).storeFailures)
+        assertEquals(1, runtime.counters.snapshot(trustManagerCount = 0).storeFailures)
     }
 
     @Test

@@ -689,7 +689,7 @@ tests; **live checks** are informational.
   `ENGINE_ERROR(BOUNDARY)`, `NOT_WALKED`, `ageMillis` null, no `STALE`, `NO_DATA` still computed, no exemption; an
   engine whose `query` throws on the second key → `ENGINE_ERROR(BOUNDARY)` with `engineName` null, the first key's
   finding kept and no third query.
-- **`Rule` model tests** (tagged by milestone: **0.1** the enum, preset tables, golden fixture, the `revokt-engine` jvmMain `Rule → BasicReason` map and precedence; **0.2** everything that needs `evaluate` alone; **0.3** exceptions, counters, the shadow policy, listeners and the Java compile; revision 49 moved the parts of [0.2] items that need 0.3 machinery to [0.3]): [0.1] both preset tables are total over `Rule.entries`, the two status-map ranges are subsets of it, the `Rule → BasicReason` map is total, and the `RevoktStatus` and `RevoktEvent` rule-keyed maps are zero-filled over `Rule.entries`; `entries == entries.sortedBy { ruleClass }`; the golden growability fixture diff is
+- **`Rule` model tests** (tagged by milestone: **0.1** the enum, preset tables, golden fixture, the `revokt-engine` jvmMain `Rule → BasicReason` map and precedence; **0.2** everything that needs `evaluate` alone; **0.3** exceptions, counters, the shadow policy, listeners and the Java compile; revision 49 moved the parts of [0.2] items that need 0.3 machinery to [0.3]): [0.1] both preset tables are total over `Rule.entries`, the two status-map ranges are subsets of it, the `Rule → BasicReason` map is total, and the `RevoktCounters` and `RevoktEvent` rule-keyed maps are zero-filled over `Rule.entries`; `entries == entries.sortedBy { ruleClass }`; the golden growability fixture diff is
   additive; the `PathStatus → Rule` and `CrliteQueryResult → Rule` tables; `parseFailed` zero-filled over the `PARSE_FAILED` `PathReason`s; [0.2] `Verdict.rejectingRule` is the
   first fired non-exempted `REJECT` rule; a leaf failing K5 →
   `PARSE_FAILED(PRODUCER_UNKEYABLE)` with `keyabilityClause = NAME` in the decision's detail and `crlite == null` (a
@@ -706,7 +706,7 @@ tests; **live checks** are informational.
   machinery (revision 49): `parseFailed.values.sum() == fired[PARSE_FAILED]`; `rejects` sums equal rejection counts; a `NOT_DER` verdict counts in
   `wouldRejects[NOT_DER]` under `OBSERVE` and never in `parseFailed`, unless step 8 left it on an unkeyable leaf (onecrl.md §4, B177), whose kept `PARSE_FAILED`
   counts as `PRODUCER_UNKEYABLE`, and whose `Verdict.rejectingRule`, so its `wouldRejects` key, is the first rejecting one
-  (`StatusCountersTest`); the K5 leaf above on a repeated evaluation → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
+  (`LiveCountersTest`); the K5 leaf above on a repeated evaluation → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
   `DEFAULT`/`ENFORCE` with a `NO_SCTS` chain → `Accepted`, `shadowVerdict` is `Rejected(NO_SCTS)`,
   `shadowWouldRejects[NO_SCTS] == 1`, `rejects` unchanged, one event; `RevoktCertificateException.cause.reason` equals
   the declared reason for every rule (`REVOKED` for `REVOKED`, `UNDETERMINED_REVOCATION_STATUS` for `NO_DATA`, …); `Rejected.getRule()`
@@ -767,7 +767,7 @@ tests; **live checks** are informational.
     handshake succeeds (the chain revoked through `FakeRevokt.setRevoked`, testing.md; "a revoked chain throws
     RevoktCertificateException carrying Rejected under ENFORCE, and OBSERVE passes it"); `isSameTrustConfiguration`
     → the delegate's public method of that name when it declares one, else `true`.
-  - `RevoktStatusTest`: a live `status()` is zero-filled over every key set; `rejects` advances under `ENFORCE` only
+  - `RevoktCountersTest`: a live `counters()` is zero-filled over every key set; `rejects` advances under `ENFORCE` only
     and `wouldRejects` under `OBSERVE` only; `unevaluated[NOT_STARTED]` in `CREATED`, `[CLOSED]` after `close()` and
     `[OFF]` under `OFF`, each with `evaluations` unchanged; a `PLATFORM_ONLY` chain counts `noIssuer[PLATFORM_ONLY]`;
     `Evaluator.evaluate` advances no counter and emits no event, while `Revokt.evaluate` counts and emits as a
@@ -797,11 +797,11 @@ tests; **live checks** are informational.
     restored.
   - `ReadinessTest` (a fake `TimeSource`): no wait under `OFF` or with `needsData` false; under `needsData` a socket
     handshake waits until the start task installs and then proceeds before `dataDeadline`, its verdict under the
-    installed generation (`pendingEvaluations` unchanged); with no seed and the first
+    installed generation (`evaluationsWhilePending` unchanged); with no seed and the first
     sync's fetch held on the loader it proceeds at `dataDeadline`; the `SSLEngine` and 2-arg overloads never wait; `OBSERVE` waits
     as `ENFORCE` does; a handshake after `dataDeadline` does not wait; an interrupted handshake thread →
     `CertificateException("interrupted")`, no verdict, the interrupt flag set; a consumer `cancel()` on one
-    `readyFuture()` leaves another pending; `pendingEvaluations` counts an accepted verdict reached while pending (`StatusCountersTest`: a rejected one, under `ENFORCE` and `OBSERVE`); a handshake waiting at
+    `readyFuture()` leaves another pending; `evaluationsWhilePending` counts an accepted verdict reached while pending (`LiveCountersTest`: a rejected one, under `ENFORCE` and `OBSERVE`); a handshake waiting at
     step 0 when `close()` runs proceeds without an exception from the wait; a step-0 waiter under `ENFORCE` that
     `close()` wakes before the start task ran, during its seed load or during its first sync → `NO_DATA`, never an
     allow, since `close()` stops the loader and clears `pending` before it wakes the waiter; with a loader that ignores
@@ -907,7 +907,7 @@ tests; **live checks** are informational.
   - `TestOutputsTest` [JVM]: for each factory, a value built with every property set equals the one revokt builds
     from the same properties (each output type an evaluation, a sync or the state flow produces, read from a `FakeRevokt`
     instance or a revokt-engine evaluation, rebuilt property by property), and one built with only the factory's
-    arguments has the stated starting values (`timeoutMillis == FETCH_TIMEOUT`; `RevoktStatus`'s maps zero-filled);
+    arguments has the stated starting values (`timeoutMillis == FETCH_TIMEOUT`; `RevoktCounters`'s maps zero-filled);
     `rejected(rule, path)` → `firedRules == {rule}`; `revoktEvent(…)` → `rejectedUnderEnforce` true exactly for a `Rejected` verdict
     under `ENFORCE`; an `ExemptionContext` host of `"Foo.Example."` → `"foo.example"`; `presentedChain` with a second
     certificate that does not parse → `parsed(1)` false and its other fields empty; each check of testing.md's

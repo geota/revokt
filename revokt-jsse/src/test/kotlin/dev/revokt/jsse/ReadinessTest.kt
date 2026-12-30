@@ -15,12 +15,12 @@ import dev.revokt.PathBuilderFallback
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
 import dev.revokt.RevoktCertificateException
+import dev.revokt.RevoktCounters
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktListener
 import dev.revokt.RevoktPolicy
-import dev.revokt.RevoktStatus
 import dev.revokt.Rule
 import dev.revokt.UnevaluatedReason
 import dev.revokt.jsse.fetch.TestPki
@@ -190,7 +190,8 @@ class ReadinessTest {
         }
     }
 
-    private fun RevoktStatus.waits() = Triple(dataWaits, dataWaitTimeouts, pendingEvaluations.getValue(Dataset.CRLITE))
+    private fun RevoktCounters.waits() =
+        Triple(dataWaits, dataWaitTimeouts, evaluationsWhilePending.getValue(Dataset.CRLITE))
 
     @Test
     fun `ReadinessTest no wait under OFF or with needsData false`() {
@@ -211,12 +212,12 @@ class ReadinessTest {
             // The start task holds the seed: the data is pending, and a wait under needsData would last 30 s.
             revokt.socketCheck()
             revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", "localhost")
-            val status = revokt.status()
-            assertEquals(0, status.dataWaits, "$enforcement $policy")
+            val counters = revokt.counters()
+            assertEquals(0, counters.dataWaits, "$enforcement $policy")
             if (enforcement == Enforcement.OFF) {
-                assertEquals(2, status.unevaluated.getValue(UnevaluatedReason.OFF))
+                assertEquals(2, counters.unevaluated.getValue(UnevaluatedReason.OFF))
             } else {
-                assertEquals(2, status.evaluations)
+                assertEquals(2, counters.evaluations)
             }
             held.countDown()
             starter.join()
@@ -239,18 +240,18 @@ class ReadinessTest {
             val starter = revokt.startInBackground()
             val handshake = Handshake { revokt.socketCheck() }
             revokt.awaitBlocked(handshake.thread)
-            assertEquals(0, revokt.status().evaluations, "$enforcement: no verdict while it waits")
+            assertEquals(0, revokt.counters().evaluations, "$enforcement: no verdict while it waits")
             held.countDown()
             assertTrue(handshake.ended())
             assertNull(handshake.failure.get(), "$enforcement: accepted")
-            val status = revokt.status()
-            assertEquals(1, status.evaluations)
+            val counters = revokt.counters()
+            assertEquals(1, counters.evaluations)
             // The verdict reads the snapshot that ended pending (spec §5.1 "Readiness"): not pending-allowed.
-            assertEquals(Triple(1L, 0L, 0L), status.waits(), "$enforcement")
-            assertTrue(status.dataWaitNanosTotal > 0)
+            assertEquals(Triple(1L, 0L, 0L), counters.waits(), "$enforcement")
+            assertTrue(counters.dataWaitNanosTotal > 0)
             // Once the data is ready, a handshake does not wait.
             revokt.socketCheck()
-            assertEquals(1, revokt.status().dataWaits)
+            assertEquals(1, revokt.counters().dataWaits)
             starter.join()
         }
     }
@@ -267,7 +268,7 @@ class ReadinessTest {
         revokt.awaitBlocked(handshake.thread)
         held.countDown()
         assertTrue(handshake.ended())
-        assertEquals(Triple(1L, 0L, 0L), revokt.status().waits())
+        assertEquals(Triple(1L, 0L, 0L), revokt.counters().waits())
         starter.join()
     }
 
@@ -283,7 +284,7 @@ class ReadinessTest {
         held.countDown()
         assertTrue(handshake.ended())
         assertNull(handshake.failure.get())
-        assertEquals(Triple(1L, 0L, 0L), revokt.status().waits(), "a wait, then a verdict on the settled snapshot")
+        assertEquals(Triple(1L, 0L, 0L), revokt.counters().waits(), "a wait, then a verdict on the settled snapshot")
         starter.join()
     }
 
@@ -357,21 +358,21 @@ class ReadinessTest {
         held.countDown()
         assertTrue(handshake.ended())
         assertNull(handshake.failure.get())
-        assertEquals(Triple(1L, 0L, 0L), revokt.status().waits())
+        assertEquals(Triple(1L, 0L, 0L), revokt.counters().waits())
         starter.join()
     }
 
     @Test
-    fun `ReadinessTest the SSLEngine and 2-arg overloads never wait, and pendingEvaluations counts their verdicts`() {
+    fun `ReadinessTest the SSLEngine and 2-arg overloads never wait, and their pending verdicts are counted`() {
         val (seed, held) = heldSeed()
         val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
         val starter = revokt.startInBackground()
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN")
-        // pendingEvaluations counts each evaluation (spec §4).
+        // evaluationsWhilePending counts each evaluation (spec §4).
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as SSLEngine?)
-        val status = revokt.status()
-        assertEquals(2, status.evaluations)
-        assertEquals(Triple(0L, 0L, 2L), status.waits(), "no wait, two verdicts while CRLITE was pending")
+        val counters = revokt.counters()
+        assertEquals(2, counters.evaluations)
+        assertEquals(Triple(0L, 0L, 2L), counters.waits(), "no wait, two verdicts while CRLITE was pending")
         held.countDown()
         starter.join()
     }
@@ -390,8 +391,8 @@ class ReadinessTest {
         val started = System.nanoTime()
         revokt.socketCheck()
         val waited = System.nanoTime() - started
-        val status = revokt.status()
-        assertEquals(Triple(1L, 1L, 1L), status.waits(), "a timeout, then a verdict while CRLITE was pending")
+        val counters = revokt.counters()
+        assertEquals(Triple(1L, 1L, 1L), counters.waits(), "a timeout, then a verdict while CRLITE was pending")
         assertTrue(waited < TimeUnit.SECONDS.toNanos(10), "bounded by dataDeadline, not the held fetch")
         // The start() join ended at dataDeadline too, with the fetch still held.
         starter.join(10_000)
@@ -411,7 +412,7 @@ class ReadinessTest {
         val starter = revokt.startInBackground()
         time += 30_000.milliseconds
         revokt.socketCheck()
-        assertEquals(Triple(0L, 0L, 1L), revokt.status().waits(), "no wait; a pending-allowed verdict")
+        assertEquals(Triple(0L, 0L, 1L), revokt.counters().waits(), "no wait; a pending-allowed verdict")
         held.countDown()
         starter.join()
     }
@@ -428,10 +429,10 @@ class ReadinessTest {
         val e = assertIs<CertificateException>(handshake.failure.get())
         assertEquals("interrupted", e.message)
         assertEquals(true, handshake.interrupted.get(), "the interrupt flag is restored")
-        val status = revokt.status()
-        assertEquals(0, status.evaluations, "no verdict")
-        assertEquals(1, status.dataWaits)
-        assertEquals(0, status.dataWaitTimeouts)
+        val counters = revokt.counters()
+        assertEquals(0, counters.evaluations, "no verdict")
+        assertEquals(1, counters.dataWaits)
+        assertEquals(0, counters.dataWaitTimeouts)
         held.countDown()
         starter.join()
     }
@@ -483,7 +484,7 @@ class ReadinessTest {
         val e = handshake.failure.get()
         assertTrue(e is RevoktCertificateException && e.verdict?.rejectingRule == Rule.NO_DATA, "$e")
         // Drained, so counted before close() froze the counters.
-        assertEquals(1, revokt.status().rejects.getValue(Rule.NO_DATA))
+        assertEquals(1, revokt.counters().rejects.getValue(Rule.NO_DATA))
         starter.join()
     }
 
@@ -621,7 +622,7 @@ class ReadinessTest {
         val started = System.nanoTime()
         manager.checkServerTrusted(chain, "UNKNOWN", null as Socket?)
         val waited = System.nanoTime() - started
-        assertEquals(Triple(1L, 1L, 1L), revokt.status().waits(), "a wait for data only, ended by dataDeadline")
+        assertEquals(Triple(1L, 1L, 1L), revokt.counters().waits(), "a wait for data only, ended by dataDeadline")
         assertTrue(waited >= TimeUnit.MILLISECONDS.toNanos(150), "waited what remained: $waited ns")
         // Under a policy without needsData the same instance does not wait.
         revokt.policy =
@@ -630,7 +631,7 @@ class ReadinessTest {
                 .rule(Rule.NO_DATA, Outcome.ALLOW)
                 .build()
         manager.checkServerTrusted(chain, "UNKNOWN", null as Socket?)
-        assertEquals(1, revokt.status().dataWaits)
+        assertEquals(1, revokt.counters().dataWaits)
         held.countDown()
     }
 
@@ -738,7 +739,7 @@ class ReadinessTest {
         assertTrue(handshake.ended())
         assertNull(handshake.failure.get())
         assertTrue(closer.isAlive, "close() still waits for the loader")
-        assertEquals(Triple(1L, 1L, 1L), revokt.status().waits())
+        assertEquals(Triple(1L, 1L, 1L), revokt.counters().waits())
         release.countDown()
         closer.join(10_000)
         assertFalse(closer.isAlive, "close() returns once the loader stops")
@@ -777,9 +778,9 @@ class ReadinessTest {
     ) {
         val e = handshake.failure.get()
         assertTrue(e is RevoktCertificateException && e.verdict?.rejectingRule == Rule.NO_DATA, "$e")
-        val status = revokt.status()
-        assertEquals(1, status.rejects.getValue(Rule.NO_DATA))
-        assertEquals(Triple(1L, 0L, 0L), status.waits(), "one wait, no timeout, no pending allow")
+        val counters = revokt.counters()
+        assertEquals(1, counters.rejects.getValue(Rule.NO_DATA))
+        assertEquals(Triple(1L, 0L, 0L), counters.waits(), "one wait, no timeout, no pending allow")
     }
 
     /** A fetcher whose requests wait for [release], counting down [entered] first, then answer 503. */

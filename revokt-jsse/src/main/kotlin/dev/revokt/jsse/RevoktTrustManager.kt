@@ -58,7 +58,7 @@ import kotlin.concurrent.withLock
  *    trailing dot stripped; none for the 2-arg overload, or where reading it throws); the chain read as each
  *    certificate's `getEncoded()` (§5.3).
  * 3. **The verdict**: decision steps 1 to 8 inside the §5.5 catch boundary, a walk `NotFound` reported as
- *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain, then counted on `revokt.status()` under the
+ *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain, then counted on `revokt.counters()` under the
  *    enforcement read at step 2 (step 3a), and, while a listener is registered, enqueued as a
  *    `RevoktEvent` for the listeners' executors (step 3b), which never run a listener on this thread.
  * 4. **Under `ENFORCE`** a `Rejected` verdict throws [RevoktCertificateException]; under `OBSERVE` it returns.
@@ -330,7 +330,7 @@ public class RevoktTrustManager private constructor(
             val settings = if (lifecycle == RevoktLifecycle.STARTED) owner.settingsNow else null
             val skipped = skipped(lifecycle, settings?.enforcement)
             if (skipped != null) {
-                owner.counters.unevaluated(skipped)
+                owner.liveCounters.unevaluated(skipped)
                 error("no verdict: the platform accepted the chain, and revokt is $skipped")
             }
             val current = checkNotNull(settings)
@@ -371,7 +371,7 @@ public class RevoktTrustManager private constructor(
             val settings = if (lifecycle == RevoktLifecycle.STARTED) owner.settingsNow else null
             val skipped = skipped(lifecycle, settings?.enforcement)
             if (skipped != null) {
-                owner.counters.unevaluated(skipped)
+                owner.liveCounters.unevaluated(skipped)
             } else {
                 val current = checkNotNull(settings)
                 // The shadow policy, read beside the policy pair, before step 0's wait (spec §4 `shadowPolicy`).

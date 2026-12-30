@@ -19,6 +19,7 @@ import dev.revokt.PlatformTrust
 import dev.revokt.PolicyDiagnostic
 import dev.revokt.PreparedGeneration
 import dev.revokt.RevocationEngine
+import dev.revokt.RevoktCounters
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLimits
@@ -26,7 +27,6 @@ import dev.revokt.RevoktListener
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
-import dev.revokt.RevoktStatus
 import dev.revokt.RevoktStorage
 import dev.revokt.Rule
 import dev.revokt.SeedSource
@@ -36,8 +36,8 @@ import dev.revokt.SyncResult
 import dev.revokt.Verdict
 import dev.revokt.engine.runtime.CrliteRuntime
 import dev.revokt.engine.runtime.Handshakes
+import dev.revokt.engine.runtime.LiveCounters
 import dev.revokt.engine.runtime.PolicyPair
-import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.runtime.TestDataEngine
 import dev.revokt.engine.runtime.awaitsData
 import dev.revokt.engine.runtime.preloadPublication
@@ -83,7 +83,7 @@ import kotlin.time.TimeSource
  * [validate] returns the V diagnostics for an enforcement. The lifecycle is `CREATED → STARTED → CLOSED` (spec §5.1):
  * [start] (or [startAsync], on a thread of its own) loads the data and [close] releases it, both idempotent;
  * [trustManager] checks each handshake's chain once the platform accepted it, [evaluator] evaluates in `STARTED`, [sync],
- * [syncAsync] and [syncBlocking] sync on demand, [state] publishes what changed, and [status] counts the verdicts.
+ * [syncAsync] and [syncBlocking] sync on demand, [state] publishes what changed, and [counters] counts the verdicts.
  */
 @Suppress("TooManyFunctions") // One member per spec §4 `Revokt` member and §5.1 loader step.
 public class Revokt private constructor(
@@ -216,9 +216,9 @@ public class Revokt private constructor(
      * [RevoktListener.onVerdict] for each verdict a trust manager computes under `ENFORCE` or `OBSERVE` after this call,
      * in sequence order, and [RevoktListener.onStateChanged] with the current [state], then each later one, conflated
      * and distinct. A listener that falls behind misses the events the ring of
-     * `EVENT_RING_CAPACITY` dropped before it read them (`status().droppedEvents`; `Rejected` and exempted ones overflow
+     * `EVENT_RING_CAPACITY` dropped before it read them (`counters().droppedEvents`; `Rejected` and exempted ones overflow
      * to a side queue first, `droppedRejectedEvents`) and sees a sequence jump. A throw from either method counts
-     * `status().listenerFailures` and delivery goes on; an [executor] that refuses a task (a shut-down one) counts it too
+     * `counters().listenerFailures` and delivery goes on; an [executor] that refuses a task (a shut-down one) counts it too
      * and removes the listener. A second call with a listener already registered (the same instance) does nothing, so
      * no event is delivered or counted twice. [evaluator] emits nothing.
      */
@@ -322,7 +322,7 @@ public class Revokt private constructor(
      * default, measures nothing. On each verdict a trust manager computes under `ENFORCE` or `OBSERVE` (never `OFF`),
      * once the enforced verdict is final, decision steps 7 and 8 run again under it over the same path, CRLite results
      * and generation: its own required datasets, staleness map, outcomes and exemptions apply. Its verdict is
-     * `RevoktEvent.shadowVerdict` and its rejects `status().shadowWouldRejects`; it never throws, never waits and never
+     * `RevoktEvent.shadowVerdict` and its rejects `counters().shadowWouldRejects`; it never throws, never waits and never
      * changes the enforced verdict, and it is skipped when the enforced evaluation's boundary caught a throw.
      *
      * The setter is allowed in every lifecycle state and takes effect at the next handshake. It validates the new policy
@@ -438,11 +438,11 @@ public class Revokt private constructor(
     /** The in-flight count every trust manager of this instance shares (spec §5.1). */
     internal val handshakeGate = HandshakeGate()
 
-    /** The counters behind [status], which every trust manager of this instance applies to (spec §4, §5.1 step 3a). */
-    internal val counters: StatusCounters get() = runtime.counters
+    /** The counters behind [counters], which every trust manager of this instance applies to (spec §4, §5.1 step 3a). */
+    internal val liveCounters: LiveCounters get() = runtime.counters
 
     /**
-     * A cheap snapshot of this instance's counters (spec §4 `revokt.status()`), not atomic across counters, every map
+     * A cheap snapshot of this instance's counters (spec §4 `revokt.counters()`), not atomic across counters, every map
      * zero-filled over its key set. `unevaluated` is monotonic since `build()` and advances in every state: a handshake
      * or an [evaluate] call that passed the platform's checks in `CREATED`, after [close] or under `OFF`. Every other
      * counter is monotonic since [start] and frozen once [close] returns: verdicts applied by the trust managers, once per
@@ -450,11 +450,11 @@ public class Revokt private constructor(
      * the data path counted, and the listener ring's drops and the listeners' throws ([addListener]). [evaluator] counts
      * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
      * `dataWaits`, `dataWaitTimeouts` and `dataWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
-     * internal sibling, spec §5.1 "Readiness"), and `pendingEvaluations` the verdicts computed while a dataset was pending.
+     * internal sibling, spec §5.1 "Readiness"), and `evaluationsWhilePending` the verdicts computed while a dataset was pending.
      * `trustManagerCount` is the live trust managers ([trustManager]),
      * read without the factory lock.
      */
-    public fun status(): RevoktStatus = counters.status(trustManagerCount = registry.liveCount())
+    public fun counters(): RevoktCounters = liveCounters.snapshot(trustManagerCount = registry.liveCount())
 
     /** The lifecycle as it is, for a read outside a handshake (`RevoktTrustManager.status()`). */
     internal val lifecycleState: RevoktLifecycle get() = lifecycle
@@ -490,7 +490,7 @@ public class Revokt private constructor(
      * `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`, or take [sslContext].
      *
      * Reading it does not start revokt. Before [start] and after [close], revokt does not evaluate a handshake that passes
-     * the platform's checks, and nothing fails to show it: `status().unevaluated` counts it.
+     * the platform's checks, and nothing fails to show it: `counters().unevaluated` counts it.
      */
     public val trustManager: RevoktTrustManager
         get() = factory.defaultTrustManager ?: lock.withLock { factory.trustManagerLocked(config.defaultDelegate) }
@@ -510,7 +510,7 @@ public class Revokt private constructor(
      *   the store is touched, and throws [IllegalStateException] when it cannot. Until then it runs step 1 only.
      * - **After [close]**, existing instances included, it runs step 1 only: the platform verdict alone.
      *
-     * So making one does not start revokt, and nothing fails to show it: `status().unevaluated` counts the handshakes
+     * So making one does not start revokt, and nothing fails to show it: `counters().unevaluated` counts the handshakes
      * that passed step 1 and ran nothing else.
      *
      * A new instance while `limits { maxTrustManagers }` live ones exist throws
@@ -550,7 +550,7 @@ public class Revokt private constructor(
      * changes: set it before you connect, since one set during a change can be lost.
      *
      * Making a context does not start revokt. Before [start] and after [close], revokt does not evaluate a handshake that
-     * passes the platform's checks, and nothing fails to show it: `status().unevaluated` counts it.
+     * passes the platform's checks, and nothing fails to show it: `counters().unevaluated` counts it.
      */
     @JvmOverloads
     public fun sslContext(
@@ -578,7 +578,7 @@ public class Revokt private constructor(
      * (SunJSSE's own TLS 1.3 authType: a signature-capable key-usage check, and no endpoint identification, there being
      * no peer), and a reject there propagates the delegate's [CertificateException] unchanged, with no verdict. Then
      * flow steps 2 to 3b over that trust manager's snapshot: [host] is used for host' only; the verdict is counted on
-     * [status], emitted to the listeners and measured under [shadowPolicy] as a handshake's is; it is returned, never
+     * [counters], emitted to the listeners and measured under [shadowPolicy] as a handshake's is; it is returned, never
      * thrown. It never waits for data. A null [delegate] is the default delegate, so [trustManager]; another delegate
      * uses, and if needed creates (counting toward `maxTrustManagers`), its registry instance, as [trustManager] does,
      * with that method's throws, which come before step 1. The registry holds its instances weakly, so a caller that
@@ -878,7 +878,7 @@ public class Revokt private constructor(
      * `engine.close()`,
      * always, last, in `CREATED` too (`Revokt` owns the engine). A throw from `engine.close()` is rethrown once every
      * other step has run, so an engine that did not close is never hidden (`try`-with-resources and `use {}` attach it
-     * as suppressed when their body threw); a second `close()` is then a no-op. Then [status]'s counters other than
+     * as suppressed when their body threw); a second `close()` is then a no-op. Then [counters]'s counters other than
      * `unevaluated` are frozen, and [state] is published `CLOSED`, before a second `close()` waiting on this one
      * returns. Throws [IllegalStateException] on the loader thread, from [start]'s own thread, from a thread holding the
      * factory lock and from a thread with a handshake in flight (a listener on a direct executor), before doing anything.
@@ -963,7 +963,7 @@ public class Revokt private constructor(
         } finally {
             schedule.nextSyncAtMillis = null
             // Once the loader has stopped, so its last store failures are in: every counter but unevaluated stays here.
-            counters.freeze()
+            liveCounters.freeze()
             try {
                 publish()
             } finally {

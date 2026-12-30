@@ -358,9 +358,9 @@ class PreloadIndexWiringTest {
         handshake.join(30_000)
         starting.join(30_000)
         assertEquals(generation, early.preloadGenerationId)
-        val status = revokt.status()
-        assertEquals(0, status.wouldRejects.getValue(Rule.NO_DATA), "the handshake waited for the data")
-        assertEquals(1, status.wouldRejects.getValue(Rule.ISSUER_UNKNOWN_TO_MOZILLA), "it held the set")
+        val counters = revokt.counters()
+        assertEquals(0, counters.wouldRejects.getValue(Rule.NO_DATA), "the handshake waited for the data")
+        assertEquals(1, counters.wouldRejects.getValue(Rule.ISSUER_UNKNOWN_TO_MOZILLA), "it held the set")
     }
 
     @Test
@@ -385,9 +385,9 @@ class PreloadIndexWiringTest {
         assertEquals(generation, early.preloadGenerationId)
         val handshake = waitingHandshake(early)
         handshake.join(30_000)
-        val status = revokt.status()
-        assertEquals(0, status.wouldRejects.getValue(Rule.NO_DATA))
-        assertEquals(1, status.wouldRejects.getValue(Rule.ISSUER_UNKNOWN_TO_MOZILLA), "it held the set")
+        val counters = revokt.counters()
+        assertEquals(0, counters.wouldRejects.getValue(Rule.NO_DATA))
+        assertEquals(1, counters.wouldRejects.getValue(Rule.ISSUER_UNKNOWN_TO_MOZILLA), "it held the set")
     }
 
     @Test

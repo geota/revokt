@@ -333,14 +333,14 @@ class PlainDelegateChainTest {
         val early = created.trustManager(delegate)
         assertEquals(expected, early.checkServerTrusted(presented, "x", HOST))
         assertEquals(listOf<String?>("x"), delegate.calls)
-        assertEquals(1, created.status().unevaluated.getValue(UnevaluatedReason.NOT_STARTED))
+        assertEquals(1, created.counters().unevaluated.getValue(UnevaluatedReason.NOT_STARTED))
         created.start()
         assertEquals(expected, early.checkServerTrusted(presented, "x", HOST))
-        assertEquals(1L, created.status().evaluations)
+        assertEquals(1L, created.counters().evaluations)
         // Under OFF.
         val off = builder(Enforcement.OFF).open().also { it.start() }
         assertEquals(expected, off.trustManager(plain(root)).checkServerTrusted(presented, "RSA", HOST))
-        assertEquals(1, off.status().unevaluated.getValue(UnevaluatedReason.OFF))
+        assertEquals(1, off.counters().unevaluated.getValue(UnevaluatedReason.OFF))
     }
 
     @Test
@@ -464,7 +464,7 @@ class PlainDelegateChainTest {
                 ).checkServerTrusted(chain(leaf, intermediate, pki.root("Pinned")), "RSA", "Leaf.Example.")
         assertSame(verified, returned)
         assertEquals(listOf("three:UNKNOWN:leaf.example"), delegate.calls)
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
         // The platform's refusal propagates as flow step 1's.
         delegate.verified = { throw CertificateException("no path") }
         val e =

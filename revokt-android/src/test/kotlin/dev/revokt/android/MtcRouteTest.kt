@@ -88,7 +88,7 @@ class MtcRouteTest {
         val revokt = started()
         call(revokt.trustManager(delegate))
         return revokt
-            .status()
+            .counters()
             .fired
             .filterValues { it > 0 }
             .keys

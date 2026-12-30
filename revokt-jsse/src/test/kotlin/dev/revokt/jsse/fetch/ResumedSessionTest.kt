@@ -87,7 +87,7 @@ class ResumedSessionTest {
             val context = revokt.context()
             val server = server(protocol)
             repeat(3) { assertNull(connect(context, server), protocol) }
-            assertEquals(1, revokt.status().evaluations, protocol)
+            assertEquals(1, revokt.counters().evaluations, protocol)
         }
 
     @Test
@@ -110,7 +110,7 @@ class ResumedSessionTest {
             assertNull(connect(context, server), protocol)
             revokt.start()
             assertNull(connect(context, server), protocol)
-            assertEquals(1, revokt.status().evaluations, protocol)
+            assertEquals(1, revokt.counters().evaluations, protocol)
         }
 
     @Test
@@ -182,7 +182,7 @@ class ResumedSessionTest {
                 attempt { (factory.createSocket(LOOPBACK, server.port) as SSLSocket).also { it.soTimeout = 10_000 } }
             assertNull(once(), protocol)
             assertNull(once(), protocol)
-            assertEquals(1, revokt.status().evaluations, protocol)
+            assertEquals(1, revokt.counters().evaluations, protocol)
             FakeRevokt.setRevoked(revokt, listOf(revoked))
             assertRevoked(once(), protocol)
         }
@@ -203,7 +203,7 @@ class ResumedSessionTest {
                     e
                 }
             repeat(2) { assertNull(once(), protocol) }
-            assertEquals(1, revokt.status().evaluations, protocol)
+            assertEquals(1, revokt.counters().evaluations, protocol)
             FakeRevokt.setRevoked(revokt, listOf(revoked))
             assertRevoked(once(), protocol)
         }
@@ -218,7 +218,7 @@ class ResumedSessionTest {
             provided.init(null, arrayOf(manager), null)
             val context = RevoktSslContext(CurrentContext(provided, null, arrayOf(manager), revokt::sessionView))
             repeat(2) { assertNull(connect(context, server), protocol) }
-            assertEquals(1, revokt.status().evaluations, protocol)
+            assertEquals(1, revokt.counters().evaluations, protocol)
             val sessions = context.clientSessionContext
             val cached = Collections.list(sessions.ids).mapNotNull(sessions::getSession)
             assertTrue(cached.isNotEmpty(), protocol)
@@ -249,7 +249,7 @@ class ResumedSessionTest {
             assertNull(connect(context, server), protocol)
             revokt.close()
             assertNull(connect(context, server), protocol)
-            assertEquals(emptyMap(), revokt.status().unevaluated.filterValues { it > 0 }, protocol)
+            assertEquals(emptyMap(), revokt.counters().unevaluated.filterValues { it > 0 }, protocol)
         }
 
     @Test
@@ -264,7 +264,7 @@ class ResumedSessionTest {
             assertNull(connect(context, server), protocol)
             FakeRevokt.setRevoked(revokt, emptyList())
             assertNull(connect(context, server), protocol)
-            assertEquals(2, revokt.status().evaluations, protocol)
+            assertEquals(2, revokt.counters().evaluations, protocol)
             assertEquals(2, keys.asked.get(), protocol)
             assertEquals(600, context.clientSessionContext.sessionTimeout, protocol)
             assertEquals(7, context.clientSessionContext.sessionCacheSize, protocol)

@@ -22,7 +22,7 @@ import dev.revokt.safeLog
  * loader, or here) and never kept as a `RevoktState` warning. No source is involved, so no result names one.
  */
 internal class SeedRecheck(
-    private val counters: StatusCounters,
+    private val counters: LiveCounters,
     private val logger: RevoktLogger,
     /** The first fatal error the loads met, null for none: it stays the result's, whatever a log line throws. */
     private val fatal: Throwable? = null,

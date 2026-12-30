@@ -250,7 +250,7 @@ class TrustManagerRegistryTest {
         val (ref, deferred) = droppedWithDeferredRefresh(revokt, delegate)
         assertEquals(1, timers.size, "the second rebuild is deferred, its timer task held")
         collect(ref)
-        assertEquals(0, revokt.status().trustManagerCount, "a collected instance does not count toward the cap")
+        assertEquals(0, revokt.counters().trustManagerCount, "a collected instance does not count toward the cap")
         val atTimer = reads.get()
         timers.single().run()
         // The timer queues the rebuild, which get()s its reference, finds it cleared, and reads nothing.
@@ -334,18 +334,18 @@ class TrustManagerRegistryTest {
         val d = ScriptedDelegate()
         val first = revokt.trustManager(d)
         assertSame(first, revokt.trustManager(d))
-        assertEquals(1, revokt.status().trustManagerCount)
+        assertEquals(1, revokt.counters().trustManagerCount)
         // A delegate equal to every other (a hostile equals): identity, not equals(), finds the instance.
         val equalA = ScriptedDelegate(equalsEverything = true)
         val equalB = ScriptedDelegate(equalsEverything = true)
         val a = revokt.trustManager(equalA)
         val b = revokt.trustManager(equalB)
         assertNotSame(a, b)
-        assertEquals(3, revokt.status().trustManagerCount)
+        assertEquals(3, revokt.counters().trustManagerCount)
         // The default delegate passed explicitly is revokt.trustManager, counted once.
         val default = revokt.trustManager
         assertSame(default, revokt.trustManager(revokt.config.defaultDelegate))
-        assertEquals(4, revokt.status().trustManagerCount)
+        assertEquals(4, revokt.counters().trustManagerCount)
         assertNotNull(first.anchors, "created in STARTED: its own snapshot")
         // The registry holds its instances weakly: these locals keep them live through the counts above.
         Reference.reachabilityFence(a)
@@ -357,10 +357,10 @@ class TrustManagerRegistryTest {
         for (cap in listOf(1, 2, MAX_TRUST_MANAGERS, MAX_TRUST_MANAGERS + 4)) {
             val revokt = registryRevokt(if (cap == MAX_TRUST_MANAGERS) null else cap)
             val kept = (1..cap).map { revokt.trustManager(ScriptedDelegate()) }
-            assertEquals(cap, revokt.status().trustManagerCount)
+            assertEquals(cap, revokt.counters().trustManagerCount)
             val e = assertFailsWith<IllegalStateException> { revokt.trustManager(ScriptedDelegate()) }
             assertEquals("$cap live trust managers; close clients or reuse delegates", e.message)
-            assertEquals(cap, revokt.status().trustManagerCount, "a refused creation registers nothing")
+            assertEquals(cap, revokt.counters().trustManagerCount, "a refused creation registers nothing")
             // A delegate that has its instance is still found at the cap.
             assertSame(kept.last(), revokt.trustManager(kept.last().platformDelegate))
             Reference.reachabilityFence(kept)
@@ -377,11 +377,11 @@ class TrustManagerRegistryTest {
         val second = dropped(revokt, ScriptedDelegate())
         val third = ScriptedDelegate()
         assertFailsWith<IllegalStateException> { revokt.trustManager(third) }
-        assertEquals(2, revokt.status().trustManagerCount)
+        assertEquals(2, revokt.counters().trustManagerCount)
         collect(second)
         val created = revokt.trustManager(third)
         assertNotNull(created.anchors)
-        assertEquals(2, revokt.status().trustManagerCount)
+        assertEquals(2, revokt.counters().trustManagerCount)
         assertSame(first, revokt.trustManager(first.platformDelegate))
         Reference.reachabilityFence(created)
     }
@@ -394,9 +394,9 @@ class TrustManagerRegistryTest {
         val held = revokt.trustManager(ScriptedDelegate())
         assertFailsWith<IllegalStateException> { revokt.trustManager(ScriptedDelegate()) }
         kept.made.first { it.get() === held }.clear()
-        assertEquals(1, revokt.status().trustManagerCount)
+        assertEquals(1, revokt.counters().trustManagerCount)
         val next = revokt.trustManager(ScriptedDelegate())
-        assertEquals(2, revokt.status().trustManagerCount)
+        assertEquals(2, revokt.counters().trustManagerCount)
         Reference.reachabilityFence(first)
         Reference.reachabilityFence(held)
         Reference.reachabilityFence(next)
@@ -417,7 +417,7 @@ class TrustManagerRegistryTest {
             System.gc()
             revokt.trustManager(keeper.platformDelegate)
         }
-        assertEquals(1, revokt.status().trustManagerCount)
+        assertEquals(1, revokt.counters().trustManagerCount)
         // The delegate was strongly reachable throughout; a new instance over it is a new registration.
         val again = revokt.trustManager(delegate)
         assertEquals(2, revokt.registry.size())
@@ -433,14 +433,14 @@ class TrustManagerRegistryTest {
             val revokt = registryRevokt()
             val bad = ScriptedDelegate(anchors)
             assertFailsWith<IllegalStateException>(name) { revokt.trustManager(bad) }
-            assertEquals(0, revokt.status().trustManagerCount, name)
+            assertEquals(0, revokt.counters().trustManagerCount, name)
             assertEquals(0, revokt.registry.size(), "$name: nothing registered")
             assertFailsWith<IllegalStateException>(name) { revokt.sslContext(bad) }
             assertEquals(0, revokt.contexts.size(), "$name: no sslContext memo entry")
-            assertEquals(0, revokt.status().trustManagerCount, name)
+            assertEquals(0, revokt.counters().trustManagerCount, name)
             val good = revokt.trustManager(ScriptedDelegate())
             assertNotNull(good.anchors, name)
-            assertEquals(1, revokt.status().trustManagerCount, name)
+            assertEquals(1, revokt.counters().trustManagerCount, name)
             Reference.reachabilityFence(good)
         }
     }
@@ -482,7 +482,7 @@ class TrustManagerRegistryTest {
         val e = thrown.get()
         assertTrue(e is IllegalStateException, "$e")
         assertEquals("re-entrant trustManager() from a delegate", e.message)
-        assertEquals(2, revokt.status().trustManagerCount, "the re-entrant calls registered nothing")
+        assertEquals(2, revokt.counters().trustManagerCount, "the re-entrant calls registered nothing")
         Reference.reachabilityFence(existing)
         Reference.reachabilityFence(built)
     }
@@ -513,7 +513,7 @@ class TrustManagerRegistryTest {
         assertSame(a.get(), b.get())
         assertNotNull(a.get())
         assertEquals(1, reads.get())
-        assertEquals(1, revokt.status().trustManagerCount)
+        assertEquals(1, revokt.counters().trustManagerCount)
     }
 
     @Test
@@ -534,7 +534,7 @@ class TrustManagerRegistryTest {
         revokt.start()
         assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
         managers.forEach { assertNotNull(it.anchors) }
-        assertEquals(3, revokt.status().trustManagerCount)
+        assertEquals(3, revokt.counters().trustManagerCount)
         Reference.reachabilityFence(managers)
     }
 
@@ -592,7 +592,7 @@ class TrustManagerRegistryTest {
         // A null delegate is the default delegate's, so revokt.trustManager.
         val default = revokt.sslContext()
         assertSame(default, revokt.sslContext(revokt.config.defaultDelegate))
-        assertEquals(3, revokt.status().trustManagerCount, "d, the other delegate and the default")
+        assertEquals(3, revokt.counters().trustManagerCount, "d, the other delegate and the default")
         assertEquals("TLS", context.protocol)
         Reference.reachabilityFence(listOf(context, withOther, withNull, withEmpty, otherDelegate, default))
     }
@@ -625,7 +625,7 @@ class TrustManagerRegistryTest {
         assertTrue(Thread.getAllStackTraces().keys.any { it.name == loader && it.isAlive }, "the loader runs")
         val ref = dropped(revokt, ScriptedDelegate())
         collect(ref)
-        assertEquals(0, revokt.status().trustManagerCount)
+        assertEquals(0, revokt.counters().trustManagerCount)
     }
 
     @Test

@@ -152,7 +152,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         val runtime = runtime(scripted.source)
         start(runtime)
         assertEquals("$oneTs", runtime.dataset(Dataset.ONECRL)?.generationId, "both parts installed from one read")
-        assertEquals(1L, runtime.counters.status(trustManagerCount = 0).storeFailures)
+        assertEquals(1L, runtime.counters.snapshot(trustManagerCount = 0).storeFailures)
     }
 
     @Test

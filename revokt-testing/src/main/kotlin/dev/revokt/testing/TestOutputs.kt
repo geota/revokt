@@ -24,11 +24,11 @@ import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.PolicyDiagnostic
 import dev.revokt.PresentedChain
+import dev.revokt.RevoktCounters
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktState
-import dev.revokt.RevoktStatus
 import dev.revokt.RevoktTestingApi
 import dev.revokt.RevoktWarning
 import dev.revokt.Rule
@@ -269,9 +269,9 @@ public object TestOutputs {
         enforcement: Enforcement,
     ): RevoktEventBuilder = RevoktEventBuilder(sequence, atMillis, chainSha256, verdict, enforcement)
 
-    /** A `RevoktStatus`, every counter 0 and every map zero-filled until set. */
+    /** A `RevoktCounters`, every counter 0 and every map zero-filled until set. */
     @JvmStatic
-    public fun revoktStatus(): RevoktStatusBuilder = RevoktStatusBuilder()
+    public fun revoktCounters(): RevoktCountersBuilder = RevoktCountersBuilder()
 
     /** A `TrustManagerStatus`, every count 0 and every nullable property null until set. */
     @JvmStatic
@@ -498,78 +498,80 @@ public object TestOutputs {
         public fun build(): RevoktEvent = builder.build()
     }
 
-    /** [revoktStatus]'s builder: one setter per `RevoktStatus` property. */
+    /** [revoktCounters]'s builder: one setter per `RevoktCounters` property. */
     @Suppress("TooManyFunctions") // One setter per spec §4 property, plus build().
     @RevoktTestingApi
-    public class RevoktStatusBuilder internal constructor() {
-        private val builder = RevoktStatus.Builder()
+    public class RevoktCountersBuilder internal constructor() {
+        private val builder = RevoktCounters.Builder()
 
-        public fun evaluations(evaluations: Long): RevoktStatusBuilder = apply { builder.evaluations = evaluations }
+        public fun evaluations(evaluations: Long): RevoktCountersBuilder = apply { builder.evaluations = evaluations }
 
-        public fun rejects(rejects: Map<Rule, Long>): RevoktStatusBuilder = apply { builder.rejects = rejects.toMap() }
+        public fun rejects(rejects: Map<Rule, Long>): RevoktCountersBuilder =
+            apply { builder.rejects = rejects.toMap() }
 
-        public fun wouldRejects(wouldRejects: Map<Rule, Long>): RevoktStatusBuilder =
+        public fun wouldRejects(wouldRejects: Map<Rule, Long>): RevoktCountersBuilder =
             apply { builder.wouldRejects = wouldRejects.toMap() }
 
-        public fun shadowWouldRejects(shadowWouldRejects: Map<Rule, Long>): RevoktStatusBuilder =
+        public fun shadowWouldRejects(shadowWouldRejects: Map<Rule, Long>): RevoktCountersBuilder =
             apply { builder.shadowWouldRejects = shadowWouldRejects.toMap() }
 
-        public fun fired(fired: Map<Rule, Long>): RevoktStatusBuilder = apply { builder.fired = fired.toMap() }
+        public fun fired(fired: Map<Rule, Long>): RevoktCountersBuilder = apply { builder.fired = fired.toMap() }
 
-        public fun exempted(exempted: Map<Rule, Long>): RevoktStatusBuilder =
+        public fun exempted(exempted: Map<Rule, Long>): RevoktCountersBuilder =
             apply { builder.exempted = exempted.toMap() }
 
-        public fun noData(noData: Map<Dataset, Long>): RevoktStatusBuilder = apply { builder.noData = noData.toMap() }
+        public fun noData(noData: Map<Dataset, Long>): RevoktCountersBuilder = apply { builder.noData = noData.toMap() }
 
-        public fun stale(stale: Map<Dataset, Long>): RevoktStatusBuilder = apply { builder.stale = stale.toMap() }
+        public fun stale(stale: Map<Dataset, Long>): RevoktCountersBuilder = apply { builder.stale = stale.toMap() }
 
-        public fun noIssuer(noIssuer: Map<PathReason, Long>): RevoktStatusBuilder =
+        public fun noIssuer(noIssuer: Map<PathReason, Long>): RevoktCountersBuilder =
             apply { builder.noIssuer = noIssuer.toMap() }
 
-        public fun parseFailed(parseFailed: Map<PathReason, Long>): RevoktStatusBuilder =
+        public fun parseFailed(parseFailed: Map<PathReason, Long>): RevoktCountersBuilder =
             apply { builder.parseFailed = parseFailed.toMap() }
 
-        public fun chainSources(chainSources: Map<ChainSource, Long>): RevoktStatusBuilder =
+        public fun chainSources(chainSources: Map<ChainSource, Long>): RevoktCountersBuilder =
             apply { builder.chainSources = chainSources.toMap() }
 
-        public fun fallbackUsed(fallbackUsed: Long): RevoktStatusBuilder = apply { builder.fallbackUsed = fallbackUsed }
+        public fun fallbackUsed(fallbackUsed: Long): RevoktCountersBuilder =
+            apply { builder.fallbackUsed = fallbackUsed }
 
-        public fun verifierErrors(verifierErrors: Long): RevoktStatusBuilder =
+        public fun verifierErrors(verifierErrors: Long): RevoktCountersBuilder =
             apply { builder.verifierErrors = verifierErrors }
 
-        public fun candidatesDropped(candidatesDropped: Long): RevoktStatusBuilder =
+        public fun candidatesDropped(candidatesDropped: Long): RevoktCountersBuilder =
             apply { builder.candidatesDropped = candidatesDropped }
 
-        public fun storeFailures(storeFailures: Long): RevoktStatusBuilder =
+        public fun storeFailures(storeFailures: Long): RevoktCountersBuilder =
             apply { builder.storeFailures = storeFailures }
 
-        public fun trustManagerCount(trustManagerCount: Int): RevoktStatusBuilder =
+        public fun trustManagerCount(trustManagerCount: Int): RevoktCountersBuilder =
             apply { builder.trustManagerCount = trustManagerCount }
 
-        public fun droppedEvents(droppedEvents: Long): RevoktStatusBuilder =
+        public fun droppedEvents(droppedEvents: Long): RevoktCountersBuilder =
             apply { builder.droppedEvents = droppedEvents }
 
-        public fun droppedRejectedEvents(droppedRejectedEvents: Long): RevoktStatusBuilder =
+        public fun droppedRejectedEvents(droppedRejectedEvents: Long): RevoktCountersBuilder =
             apply { builder.droppedRejectedEvents = droppedRejectedEvents }
 
-        public fun listenerFailures(listenerFailures: Long): RevoktStatusBuilder =
+        public fun listenerFailures(listenerFailures: Long): RevoktCountersBuilder =
             apply { builder.listenerFailures = listenerFailures }
 
-        public fun unevaluated(unevaluated: Map<UnevaluatedReason, Long>): RevoktStatusBuilder =
+        public fun unevaluated(unevaluated: Map<UnevaluatedReason, Long>): RevoktCountersBuilder =
             apply { builder.unevaluated = unevaluated.toMap() }
 
-        public fun dataWaits(dataWaits: Long): RevoktStatusBuilder = apply { builder.dataWaits = dataWaits }
+        public fun dataWaits(dataWaits: Long): RevoktCountersBuilder = apply { builder.dataWaits = dataWaits }
 
-        public fun dataWaitTimeouts(dataWaitTimeouts: Long): RevoktStatusBuilder =
+        public fun dataWaitTimeouts(dataWaitTimeouts: Long): RevoktCountersBuilder =
             apply { builder.dataWaitTimeouts = dataWaitTimeouts }
 
-        public fun dataWaitNanosTotal(dataWaitNanosTotal: Long): RevoktStatusBuilder =
+        public fun dataWaitNanosTotal(dataWaitNanosTotal: Long): RevoktCountersBuilder =
             apply { builder.dataWaitNanosTotal = dataWaitNanosTotal }
 
-        public fun pendingEvaluations(pendingEvaluations: Map<Dataset, Long>): RevoktStatusBuilder =
-            apply { builder.pendingEvaluations = pendingEvaluations.toMap() }
+        public fun evaluationsWhilePending(evaluationsWhilePending: Map<Dataset, Long>): RevoktCountersBuilder =
+            apply { builder.evaluationsWhilePending = evaluationsWhilePending.toMap() }
 
-        public fun build(): RevoktStatus = builder.build()
+        public fun build(): RevoktCounters = builder.build()
     }
 
     /** [trustManagerStatus]'s builder: one setter per `TrustManagerStatus` property. */

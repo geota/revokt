@@ -183,7 +183,7 @@ class RevoktTrustManagerTest {
 
     private fun Revokt.Builder.open(): Revokt = build().also { opened += it }
 
-    private fun Revokt.unevaluated(reason: UnevaluatedReason): Long = status().unevaluated.getValue(reason)
+    private fun Revokt.unevaluated(reason: UnevaluatedReason): Long = counters().unevaluated.getValue(reason)
 
     /** A loopback TLS server presenting the leaf and the CA; each accepted connection handshakes and writes one byte. */
     private fun server(leaf: TestPki.Leaf = TestPki.loopback): Int {
@@ -307,13 +307,13 @@ class RevoktTrustManagerTest {
         assertEquals(CrliteQueryResult.REVOKED, verdict.crlite?.result)
         val cause = assertIs<CertPathValidatorException>(e.cause)
         assertEquals(CertPathValidatorException.BasicReason.REVOKED, cause.reason)
-        assertEquals(1L, enforced.status().rejects[Rule.REVOKED])
+        assertEquals(1L, enforced.counters().rejects[Rule.REVOKED])
         assertEquals(0, enforced.handshakeGate.inFlight(), "a throwing handshake leaves the in-flight count")
 
         val observed = revoked(Enforcement.OBSERVE)
         assertNull(handshake(observed.trustManager, port), "OBSERVE never throws")
-        assertEquals(1L, observed.status().wouldRejects[Rule.REVOKED], "OBSERVE evaluated it as a would-reject")
-        assertEquals(0L, observed.status().rejects[Rule.REVOKED])
+        assertEquals(1L, observed.counters().wouldRejects[Rule.REVOKED], "OBSERVE evaluated it as a would-reject")
+        assertEquals(0L, observed.counters().rejects[Rule.REVOKED])
     }
 
     @Test
@@ -333,11 +333,11 @@ class RevoktTrustManagerTest {
         assertEquals(Enforcement.OBSERVE, revokt.state.value.enforcement)
         // The handshake still runs under OBSERVE: NO_DATA is a would-reject, never thrown.
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN")
-        assertEquals(1, revokt.status().wouldRejects.getValue(Rule.NO_DATA))
+        assertEquals(1, revokt.counters().wouldRejects.getValue(Rule.NO_DATA))
         assertEquals(
             0,
             revokt
-                .status()
+                .counters()
                 .rejects.values
                 .sum(),
         )

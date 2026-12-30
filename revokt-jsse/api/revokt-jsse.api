@@ -26,6 +26,7 @@ public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 	public final synthetic fun awaitReady (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static final fun builder ()Ldev/revokt/jsse/Revokt$Builder;
 	public fun close ()V
+	public final fun counters ()Ldev/revokt/RevoktCounters;
 	public final fun evaluate (Ljava/util/List;)Ldev/revokt/Verdict;
 	public final fun evaluate (Ljava/util/List;Ljava/lang/String;)Ldev/revokt/Verdict;
 	public final fun evaluate (Ljava/util/List;Ljava/lang/String;Ljavax/net/ssl/X509TrustManager;)Ldev/revokt/Verdict;
@@ -50,7 +51,6 @@ public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 	public static synthetic fun sslContext$default (Ldev/revokt/jsse/Revokt;Ljavax/net/ssl/X509TrustManager;[Ljavax/net/ssl/KeyManager;ILjava/lang/Object;)Ljavax/net/ssl/SSLContext;
 	public final fun start ()V
 	public final fun startAsync ()Ljava/util/concurrent/CompletableFuture;
-	public final fun status ()Ldev/revokt/RevoktStatus;
 	public final synthetic fun sync (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun syncAsync ()Ljava/util/concurrent/CompletableFuture;
 	public final fun syncBlocking ()Ldev/revokt/SyncResult;

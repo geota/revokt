@@ -30,12 +30,12 @@ import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.PolicyDiagnostic
 import dev.revokt.PresentedChain
+import dev.revokt.RevoktCounters
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
-import dev.revokt.RevoktStatus
 import dev.revokt.RevoktTestingApi
 import dev.revokt.RevoktWarning
 import dev.revokt.Rule
@@ -134,7 +134,7 @@ class TestOutputsTest {
         assertEquals(context, rebuild(context))
         assertEquals(context.chain, rebuild(checkNotNull(context.chain)))
 
-        assertEquals(revokt.status(), rebuild(revokt.status()))
+        assertEquals(revokt.counters(), rebuild(revokt.counters()))
         val tm = assertNotNull(manager.status())
         assertEquals(tm, rebuild(tm))
         assertEquals(revokt.state.value, rebuild(revokt.state.value))
@@ -303,10 +303,10 @@ class TestOutputsTest {
         assertNull(event.host)
         assertNull(event.leafSerial)
         assertNull(event.shadowVerdict)
-        val status = TestOutputs.revoktStatus().build()
+        val status = TestOutputs.revoktCounters().build()
         assertEquals(Rule.entries, status.rejects.keys.toList())
         assertTrue(status.rejects.values.all { it == 0L })
-        assertEquals(Dataset.entries, status.pendingEvaluations.keys.toList())
+        assertEquals(Dataset.entries, status.evaluationsWhilePending.keys.toList())
         assertEquals(UnevaluatedReason.entries, status.unevaluated.keys.toList())
         assertEquals(PathReason.entries.filter { it.status == PathStatus.NO_ISSUER }, status.noIssuer.keys.toList())
         assertEquals(0, status.evaluations)
@@ -642,7 +642,7 @@ class TestOutputsTest {
         assertContentEquals(der, chain.der(0))
 
         val counts = mutableMapOf(Rule.REVOKED to 3L)
-        val status = TestOutputs.revoktStatus().rejects(counts)
+        val status = TestOutputs.revoktCounters().rejects(counts)
         counts[Rule.REVOKED] = 9L
         assertEquals(3L, status.build().rejects.getValue(Rule.REVOKED))
 
@@ -698,7 +698,7 @@ class TestOutputsTest {
                 RevoktWarning::class.java,
                 SyncResult::class.java,
                 RevoktEvent::class.java,
-                RevoktStatus::class.java,
+                RevoktCounters::class.java,
                 TrustManagerStatus::class.java,
                 RevoktState::class.java,
                 FetchRequest::class.java,
@@ -893,9 +893,9 @@ class TestOutputsTest {
                 .warnings(r.warnings.map(::rebuild))
                 .build()
 
-        fun rebuild(s: RevoktStatus): RevoktStatus =
+        fun rebuild(s: RevoktCounters): RevoktCounters =
             TestOutputs
-                .revoktStatus()
+                .revoktCounters()
                 .evaluations(s.evaluations)
                 .rejects(s.rejects)
                 .wouldRejects(s.wouldRejects)
@@ -919,7 +919,7 @@ class TestOutputsTest {
                 .dataWaits(s.dataWaits)
                 .dataWaitTimeouts(s.dataWaitTimeouts)
                 .dataWaitNanosTotal(s.dataWaitNanosTotal)
-                .pendingEvaluations(s.pendingEvaluations)
+                .evaluationsWhilePending(s.evaluationsWhilePending)
                 .build()
 
         fun rebuild(t: TrustManagerStatus): TrustManagerStatus =
