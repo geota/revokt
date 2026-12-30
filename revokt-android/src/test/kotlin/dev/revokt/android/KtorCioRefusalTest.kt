@@ -53,7 +53,7 @@ class KtorCioRefusalTest {
     @Test
     fun `the CIO adapter throws IllegalStateException and leaves the engine config unchanged`() {
         val revokt = track(builder().build())
-        val before = revokt.status().trustManagerCount
+        val before = revokt.counters().trustManagerCount
         lateinit var thrown: Throwable
         val client =
             track(
@@ -63,7 +63,7 @@ class KtorCioRefusalTest {
             )
         assertTrue("${thrown.message}", "CIO_ON_ANDROID" in thrown.message.orEmpty())
         assertNull((client.engine.config as CIOEngineConfig).https.trustManager)
-        assertEquals(before, revokt.status().trustManagerCount)
+        assertEquals(before, revokt.counters().trustManagerCount)
     }
 
     @Test

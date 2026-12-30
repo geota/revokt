@@ -26,8 +26,8 @@ import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.runtime.Handshakes
 import dev.revokt.engine.runtime.Listeners
+import dev.revokt.engine.runtime.LiveCounters
 import dev.revokt.engine.runtime.PolicyPair
-import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.walker.DecideInputs
 import dev.revokt.engine.walker.IndexedSnapshot
 import dev.revokt.engine.walker.PathDecision
@@ -87,7 +87,7 @@ internal class BenchWorld(
 
     /** The trust managers' handshakes over [evaluator], counting as a running `Revokt`'s do, with no listener registered. */
     val handshakes: Handshakes =
-        StatusCounters().let { counters ->
+        LiveCounters().let { counters ->
             Handshakes(
                 evaluator,
                 counters,

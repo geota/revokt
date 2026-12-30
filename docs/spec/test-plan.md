@@ -247,8 +247,8 @@ tests; **live checks** are informational.
   platform verdict, `evaluations` frozen, no events; `close()` before ready → `readyFuture()` fails with
   `IllegalStateException`; `ready` is false in `CREATED` even with `requiredDatasets` empty; a
   `trustManager(d)` instance created before `start()` has its snapshot when `start()` returns on both platforms, and
-  its first handshake waits for data only, under `needsData`, up to the flip to `STARTED` + `awaitData` (on the
-  JVM `start()` has already joined the loader up to `awaitData`, so the handshake wait is what
+  its first handshake waits for data only, under `needsData`, up to the flip to `STARTED` + `initialDataWait` (on the
+  JVM `start()` has already joined the loader up to `initialDataWait`, so the handshake wait is what
   remains of it); `trustManager(d)` in `STARTED` with `d.getAcceptedIssuers()` throwing, and with it
   returning an empty array → `IllegalStateException`, `trustManagerCount` unchanged, `sslContext(d)`
   propagates it, a later call with a good delegate succeeds (JVM, and Android instrumented with a
@@ -258,15 +258,15 @@ tests; **live checks** are informational.
   pre-start instances whose second delegate throws once → the first `start()` throws, the second
   succeeds and all three report a snapshot; `trustManager(d)` racing `start()` → built by exactly
   one of the two, never left without a snapshot; a seed-only configuration with an empty default trust store →
-  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 28: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never published, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after the publish, the stored generation is complete, and the retry keeps serving the published generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
-  manager and the next handshake evaluates against the new snapshot; `resetState()` → `anchorSnapshotId` unchanged on every live trust manager, the next
+  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 28: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStoredDataAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never published, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after the publish, the stored generation is complete, and the retry keeps serving the published generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
+  manager and the next handshake evaluates against the new snapshot; `resetStoredData()` → `anchorSnapshotId` unchanged on every live trust manager, the next
   handshake evaluates against the new generation; Android instrumented,
   wired on the main thread under `StrictMode.detectDiskReads()` → no violation on a
   cold process (the `start()` warm-up), after a trust-store change (the guarded delegate call) and
   with a Conscrypt `TrustManagerImpl` over `AndroidCAStore` as delegate;
-  `resetState()` on a seeded `DEFAULT` instance → the next handshake is served by the seed, never
-  `NO_DATA`; `ResetStateTest` (the data side's rows in `CrliteRuntimeResetTest`): `resetStateAsync()`,
-  `resetStateBlocking()` and `resetState()` in `CREATED` and after `close()` → `IllegalStateException`; a reset over a
+  `resetStoredData()` on a seeded `DEFAULT` instance → the next handshake is served by the seed, never
+  `NO_DATA`; `ResetStoredDataTest` (the data side's rows in `CrliteRuntimeResetTest`): `resetStoredDataAsync()`,
+  `resetStoredDataBlocking()` and `resetStoredData()` in `CREATED` and after `close()` → `IllegalStateException`; a reset over a
   synced generation → the seed served at `generationEpoch` + 1, every key but `store.version` gone (`.lock` kept), the
   watermark at the seed's `<ts>`, no store failure counted; during the reset the old generation stays published and
   served, and a handshake is never `NO_DATA`; no local source yielding a generation → the empty snapshot published,
@@ -283,7 +283,7 @@ tests; **live checks** are informational.
   handshake during it sees the synced generation, the next one the seed; the first sync runs with no `sync()` call although a success was just
   recorded, and a `sync()` after the reset joins it; the future completes on the io executor, a second call during a
   reset joins it, and `close()` fails a pending call of every form with `IllegalStateException("closed")`;
-  `resetStateBlocking()` on the loader thread → `IllegalStateException`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's
+  `resetStoredDataBlocking()` on the loader thread → `IllegalStateException`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's
   flag clear is still delivered without a further handshake.
   (i) (M2, §7.4 "Records" and "Attachments"; `PreloadSyncTest`, `PreloadSchemaTest`, `PreloadBundleTest`,
   `PreloadIndexTest`) the corpus intermediates changeset (1,903 records) and its bundle with no generation loaded (the
@@ -689,7 +689,7 @@ tests; **live checks** are informational.
   `ENGINE_ERROR(BOUNDARY)`, `NOT_WALKED`, `ageMillis` null, no `STALE`, `NO_DATA` still computed, no exemption; an
   engine whose `query` throws on the second key → `ENGINE_ERROR(BOUNDARY)` with `engineName` null, the first key's
   finding kept and no third query.
-- **`Rule` model tests** (tagged by milestone: **0.1** the enum, preset tables, golden fixture, the `revokt-engine` jvmMain `Rule → BasicReason` map and precedence; **0.2** everything that needs `evaluate` alone; **0.3** exceptions, counters, the shadow policy, listeners and the Java compile; revision 49 moved the parts of [0.2] items that need 0.3 machinery to [0.3]): [0.1] both preset tables are total over `Rule.entries`, the two status-map ranges are subsets of it, the `Rule → BasicReason` map is total, and the `RevoktStatus` and `RevoktEvent` rule-keyed maps are zero-filled over `Rule.entries`; `entries == entries.sortedBy { ruleClass }`; the golden growability fixture diff is
+- **`Rule` model tests** (tagged by milestone: **0.1** the enum, preset tables, golden fixture, the `revokt-engine` jvmMain `Rule → BasicReason` map and precedence; **0.2** everything that needs `evaluate` alone; **0.3** exceptions, counters, the shadow policy, listeners and the Java compile; revision 49 moved the parts of [0.2] items that need 0.3 machinery to [0.3]): [0.1] both preset tables are total over `Rule.entries`, the two status-map ranges are subsets of it, the `Rule → BasicReason` map is total, and the `RevoktCounters` and `RevoktEvent` rule-keyed maps are zero-filled over `Rule.entries`; `entries == entries.sortedBy { ruleClass }`; the golden growability fixture diff is
   additive; the `PathStatus → Rule` and `CrliteQueryResult → Rule` tables; `parseFailed` zero-filled over the `PARSE_FAILED` `PathReason`s; [0.2] `Verdict.rejectingRule` is the
   first fired non-exempted `REJECT` rule; a leaf failing K5 →
   `PARSE_FAILED(PRODUCER_UNKEYABLE)` with `keyabilityClause = NAME` in the decision's detail and `crlite == null` (a
@@ -706,7 +706,7 @@ tests; **live checks** are informational.
   machinery (revision 49): `parseFailed.values.sum() == fired[PARSE_FAILED]`; `rejects` sums equal rejection counts; a `NOT_DER` verdict counts in
   `wouldRejects[NOT_DER]` under `OBSERVE` and never in `parseFailed`, unless step 8 left it on an unkeyable leaf (onecrl.md §4, B177), whose kept `PARSE_FAILED`
   counts as `PRODUCER_UNKEYABLE`, and whose `Verdict.rejectingRule`, so its `wouldRejects` key, is the first rejecting one
-  (`StatusCountersTest`); the K5 leaf above on a repeated evaluation → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
+  (`LiveCountersTest`); the K5 leaf above on a repeated evaluation → the same `PARSE_FAILED(PRODUCER_UNKEYABLE)` clause; a `shadowPolicy = STRICT` under
   `DEFAULT`/`ENFORCE` with a `NO_SCTS` chain → `Accepted`, `shadowVerdict` is `Rejected(NO_SCTS)`,
   `shadowWouldRejects[NO_SCTS] == 1`, `rejects` unchanged, one event; `RevoktCertificateException.cause.reason` equals
   the declared reason for every rule (`REVOKED` for `REVOKED`, `UNDETERMINED_REVOCATION_STATUS` for `NO_DATA`, …); `Rejected.getRule()`
@@ -756,7 +756,7 @@ tests; **live checks** are informational.
     `nextSyncAtMillis` set after the first sync; `signedSourceFailing` and `signedSourceFailingSinceMillis` set after
     `signedSourceFailingAfter` of `ROLLBACK_REFUSED` polls (§7.1), since the seed's install; after three failed polls, a
     restart whose first sync the due-time gate skips → both still set, from the store step's publish on, with
-    `lastSync == null`, until a sync succeeds or `resetState()` deletes the record; the count is the highest any
+    `lastSync == null`, until a sync succeeds or `resetStoredData()` deletes the record; the count is the highest any
     dataset's `updater.json` holds, the time `CRLITE`'s file's, else the first other dataset's that has one
     (`OneCrlSeedRuntimeTest`), and one whose read throws leaves the start unharmed; a `syncBlocking()` caller
     reads its result on `state.value.lastSync`; a collector sees `CLOSED` after `close()`, with no warnings or
@@ -767,7 +767,7 @@ tests; **live checks** are informational.
     handshake succeeds (the chain revoked through `FakeRevokt.setRevoked`, testing.md; "a revoked chain throws
     RevoktCertificateException carrying Rejected under ENFORCE, and OBSERVE passes it"); `isSameTrustConfiguration`
     → the delegate's public method of that name when it declares one, else `true`.
-  - `RevoktStatusTest`: a live `status()` is zero-filled over every key set; `rejects` advances under `ENFORCE` only
+  - `RevoktCountersTest`: a live `counters()` is zero-filled over every key set; `rejects` advances under `ENFORCE` only
     and `wouldRejects` under `OBSERVE` only; `unevaluated[NOT_STARTED]` in `CREATED`, `[CLOSED]` after `close()` and
     `[OFF]` under `OFF`, each with `evaluations` unchanged; a `PLATFORM_ONLY` chain counts `noIssuer[PLATFORM_ONLY]`;
     `Evaluator.evaluate` advances no counter and emits no event, while `Revokt.evaluate` counts and emits as a
@@ -797,11 +797,11 @@ tests; **live checks** are informational.
     restored.
   - `ReadinessTest` (a fake `TimeSource`): no wait under `OFF` or with `needsData` false; under `needsData` a socket
     handshake waits until the start task installs and then proceeds before `dataDeadline`, its verdict under the
-    installed generation (`pendingEvaluations` unchanged); with no seed and the first
+    installed generation (`evaluationsWhilePending` unchanged); with no seed and the first
     sync's fetch held on the loader it proceeds at `dataDeadline`; the `SSLEngine` and 2-arg overloads never wait; `OBSERVE` waits
     as `ENFORCE` does; a handshake after `dataDeadline` does not wait; an interrupted handshake thread →
     `CertificateException("interrupted")`, no verdict, the interrupt flag set; a consumer `cancel()` on one
-    `readyFuture()` leaves another pending; `pendingEvaluations` counts an accepted verdict reached while pending (`StatusCountersTest`: a rejected one, under `ENFORCE` and `OBSERVE`); a handshake waiting at
+    `readyFuture()` leaves another pending; `evaluationsWhilePending` counts an accepted verdict reached while pending (`LiveCountersTest`: a rejected one, under `ENFORCE` and `OBSERVE`); a handshake waiting at
     step 0 when `close()` runs proceeds without an exception from the wait; a step-0 waiter under `ENFORCE` that
     `close()` wakes before the start task ran, during its seed load or during its first sync → `NO_DATA`, never an
     allow, since `close()` stops the loader and clears `pending` before it wakes the waiter; with a loader that ignores
@@ -907,7 +907,7 @@ tests; **live checks** are informational.
   - `TestOutputsTest` [JVM]: for each factory, a value built with every property set equals the one revokt builds
     from the same properties (each output type an evaluation, a sync or the state flow produces, read from a `FakeRevokt`
     instance or a revokt-engine evaluation, rebuilt property by property), and one built with only the factory's
-    arguments has the stated starting values (`timeoutMillis == FETCH_TIMEOUT`; `RevoktStatus`'s maps zero-filled);
+    arguments has the stated starting values (`timeoutMillis == FETCH_TIMEOUT`; `RevoktCounters`'s maps zero-filled);
     `rejected(rule, path)` → `firedRules == {rule}`; `revoktEvent(…)` → `rejectedUnderEnforce` true exactly for a `Rejected` verdict
     under `ENFORCE`; an `ExemptionContext` host of `"Foo.Example."` → `"foo.example"`; `presentedChain` with a second
     certificate that does not parse → `parsed(1)` false and its other fields empty; each check of testing.md's
@@ -1137,7 +1137,7 @@ tests; **live checks** are informational.
     `timeoutMillis`. Each other row is an instance's first sync against a loopback server under
     the test APK's trusted CA, and a 503 from that server is the control (`FAILED` with `httpStatus` 503).
   - `AndroidFuturesApi28Test` [emulator, every image; API 28's libcore has only Java 8's `CompletableFuture`] ((h)):
-    `startAsync()` completes; then `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes
+    `startAsync()` completes; then `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStoredDataAsync()` → every future completes
     exceptionally, no `NoSuchMethodError`.
   - `AndroidPssVerifierDeviceTest` [emulator] (§3 "`id-RSASSA-PSS`"): `JcaSignatureVerifier` over the platform
     `AndroidOpenSSL` alone and over the installed providers: `id-RSASSA-PSS` is not in `unsupportedOids()`, a
@@ -1175,7 +1175,7 @@ tests; **live checks** are informational.
     each in the debug APK, and none of CEL's), links them through R8 in the minified release build, and passes lint with
     `NewApi` fatal; its unit test `DistrustConditionJsonTest` compiles a condition and an exemption with the published `revokt-cel` and
     compares them with the JSON the app's sources hold (§4.1, §4.3).
-  - `AwaitDataBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `AWAIT_DATA_<CHANNEL>`
+  - `InitialDataWaitBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `INITIAL_DATA_WAIT_<CHANNEL>`
     measured including the `start()` anchor build.
 - **M2: intermediate preloading** ([intermediates.md](intermediates.md); 0.4 gates, beside walker fixtures (at) to
   (aw) and data-path fixtures (i) and (j)):

@@ -8,8 +8,8 @@ package dev.revokt.engine.update
 import dev.revokt.Dataset
 import dev.revokt.LogLevel
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.parse.TestDer
@@ -127,7 +127,7 @@ internal class PreloadSyncTest : PreloadFixture() {
         val server = preloadServer()
         server.overrides[attachments + added[1].location] = { response(404) }
         val failed = preloadSync(server, now = next + hour)
-        failed.assert(SyncFailure.ATTACHMENT_FETCH)
+        failed.assert(SyncStopReason.ATTACHMENT_FETCH)
         assertEquals(Dataset.INTERMEDIATES, failed.result.dataset)
         assertEquals(first, preloadLive())
         assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
@@ -146,7 +146,7 @@ internal class PreloadSyncTest : PreloadFixture() {
         val wrong = pres[1].body.copyOf().also { it[it.size - 3] = 'A'.code.toByte() }
         replaced[pres[1].location] = wrong
         val server = preloadServer()
-        preloadSync(server).assert(SyncFailure.ATTACHMENT_MISMATCH)
+        preloadSync(server).assert(SyncStopReason.ATTACHMENT_MISMATCH)
         assertNull(preloadLive())
         assertNull(generation(Dataset.INTERMEDIATES).generationId)
         assertNull(preloadUpdater().watermarkMillis)
@@ -158,7 +158,7 @@ internal class PreloadSyncTest : PreloadFixture() {
         pres = pres.dropLast(1) + Pre(big.id, big.body, ts, size = RevoktLimits.MAX_X5U_BYTES + 1)
         bundle = bundleOf()
         val server = preloadServer()
-        preloadSync(server).assert(SyncFailure.ATTACHMENT_OVER_CAP)
+        preloadSync(server).assert(SyncStopReason.ATTACHMENT_OVER_CAP)
         assertEquals(emptyList(), server.attachmentRequests())
         assertTrue(blobs().isEmpty())
         assertNull(preloadLive())
@@ -184,7 +184,7 @@ internal class PreloadSyncTest : PreloadFixture() {
             preload.records = records
             val server = preloadServer()
             // A day apart, past the failure backoff of the one before.
-            preloadSync(server, now = ts + hour + i * day).assert(SyncFailure.SCHEMA_REJECTED)
+            preloadSync(server, now = ts + hour + i * day).assert(SyncStopReason.SCHEMA_REJECTED)
             assertEquals(emptyList(), server.attachmentRequests())
             assertNull(preloadLive())
             assertNull(preloadUpdater(ts + hour + i * day).watermarkMillis)

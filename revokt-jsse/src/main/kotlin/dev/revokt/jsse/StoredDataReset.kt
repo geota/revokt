@@ -16,11 +16,11 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * [owner]'s reset path (spec §4 `resetState`): the reset a `resetState()` call joins, and its task on the loader.
+ * [owner]'s reset path (spec §4 `resetStoredData`): the reset a `resetStoredData()` call joins, and its task on the loader.
  * [currentReset] is read and written under [owner]'s factory lock, and every function takes that lock exactly where
  * [Revokt] took it.
  */
-internal class StateReset(
+internal class StoredDataReset(
     private val owner: Revokt,
 ) {
     private val lock: ReentrantLock get() = owner.lock
@@ -29,27 +29,27 @@ internal class StateReset(
     private val loader: ScheduledExecutorService? get() = owner.loader
 
     /**
-     * The reset queued or running on the loader (spec §4 `resetState`): a `resetState()` that arrives while it is set gets
+     * The reset queued or running on the loader (spec §4 `resetStoredData`): a `resetStoredData()` that arrives while it is set gets
      * its end. Completed by the loader, or exceptionally by [Revokt.close]; never handed to a caller. Guarded by [Revokt.lock].
      */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStoredDataAsync(): CompletableFuture<Void>`.
     private var currentReset: CompletableFuture<Void>? = null
         set(value) {
-            checkGuard("StateReset.currentReset written") { lock.isHeldByCurrentThread }
+            checkGuard("StoredDataReset.currentReset written") { lock.isHeldByCurrentThread }
             field = value
         }
 
     /**
-     * The reset a `resetState()` call gets (spec §4): in `STARTED`, the reset queued or running, or else a new one queued
+     * The reset a `resetStoredData()` call gets (spec §4): in `STARTED`, the reset queued or running, or else a new one queued
      * on the loader, behind the start task and any in-flight install. Throws [IllegalStateException] in `CREATED` and
      * `CLOSED`.
      */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStoredDataAsync(): CompletableFuture<Void>`.
     fun requestReset(): CompletableFuture<Void> =
         lock.withLock {
             when (lifecycle) {
-                RevoktLifecycle.CREATED -> error("resetState() before start() (spec §4)")
-                RevoktLifecycle.CLOSED -> error("closed: resetState() after close() (spec §4)")
+                RevoktLifecycle.CREATED -> error("resetStoredData() before start() (spec §4)")
+                RevoktLifecycle.CLOSED -> error("closed: resetStoredData() after close() (spec §4)")
                 RevoktLifecycle.STARTED -> Unit
             }
             currentReset ?: run {
@@ -62,12 +62,12 @@ internal class StateReset(
         }
 
     /**
-     * One reset on the loader (spec §4 `resetState`): the runtime's ([CrliteRuntime.reset]), then, with a fetching
+     * One reset on the loader (spec §4 `resetStoredData`): the runtime's ([CrliteRuntime.reset]), then, with a fetching
      * source, the first sync queued ([SyncSchedule.queueFirstSync]), [Revokt.state] published and [future] completed, in `finally`s, so a
-     * fatal error, rethrown last, never leaves a caller waiting. Another `resetState()` from the moment [future] is
+     * fatal error, rethrown last, never leaves a caller waiting. Another `resetStoredData()` from the moment [future] is
      * detached queues a reset of its own.
      */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStoredDataAsync(): CompletableFuture<Void>`.
     private fun resetTask(
         executor: ScheduledExecutorService,
         future: CompletableFuture<Void>,
@@ -95,11 +95,11 @@ internal class StateReset(
     }
 
     /**
-     * A reset's end on the loader: [future] detached, so a `resetState()` from here on queues a reset of its own, then
+     * A reset's end on the loader: [future] detached, so a `resetStoredData()` from here on queues a reset of its own, then
      * [Revokt.state] published, then [future] completed, in a `finally`: normally when the runtime reset ([end] with no
      * failure), else with the failure, or the [fatal] error, or an `IllegalStateException` when the reset never ended.
      */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStoredDataAsync(): CompletableFuture<Void>`.
     private fun finishReset(
         future: CompletableFuture<Void>,
         end: ResetEnd?,
@@ -129,9 +129,9 @@ internal class StateReset(
     }
 
     /** [Revokt.close]'s pending reset, under [Revokt.lock]: the reset queued or running, detached. */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStoredDataAsync(): CompletableFuture<Void>`.
     fun takeLocked(): CompletableFuture<Void>? {
-        checkGuard("StateReset.takeLocked") { lock.isHeldByCurrentThread }
+        checkGuard("StoredDataReset.takeLocked") { lock.isHeldByCurrentThread }
         return currentReset.also { currentReset = null }
     }
 

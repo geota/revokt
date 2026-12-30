@@ -9,7 +9,7 @@ import dev.revokt.Layer
 import dev.revokt.Outcome
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
-import dev.revokt.RevoktStatus
+import dev.revokt.RevoktCounters
 import dev.revokt.Rule
 import dev.revokt.RuleClass
 import kotlin.test.Test
@@ -243,17 +243,17 @@ class RuleModelTest {
         val parseFailed = zeroParseFailedCounts()
         assertEquals(PathReason.entries.filter { it.status == PathStatus.PARSE_FAILED }, parseFailed.keys.toList())
         assertTrue(parseFailed.values.all { it == 0L })
-        // RevoktStatus's rule-keyed maps, built empty, are filled over Rule.entries.
-        val status = RevoktStatus.Builder().build()
+        // RevoktCounters's rule-keyed maps, built empty, are filled over Rule.entries.
+        val counters = RevoktCounters.Builder().build()
         for (map in listOf(
-            status.rejects,
-            status.wouldRejects,
-            status.shadowWouldRejects,
-            status.fired,
-            status.exempted,
+            counters.rejects,
+            counters.wouldRejects,
+            counters.shadowWouldRejects,
+            counters.fired,
+            counters.exempted,
         )) {
             assertEquals(counts, map)
         }
-        assertEquals(parseFailed, status.parseFailed)
+        assertEquals(parseFailed, counters.parseFailed)
     }
 }

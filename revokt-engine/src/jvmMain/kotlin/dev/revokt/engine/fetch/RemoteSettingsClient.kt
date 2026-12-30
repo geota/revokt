@@ -13,7 +13,7 @@ import dev.revokt.HttpFetcher
 import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonArray
 import dev.revokt.engine.json.JsonNull
@@ -143,7 +143,7 @@ internal class RemoteSettingsClient(
     fun pollListing(): ClientResult<ChangesListing> {
         val url = joinUrl(source.baseUrl, "buckets/monitor/collections/changes/changeset?_expected=0")
         val body =
-            when (val exchange = exchange(SyncFailure.CHANGESET_FETCH, url, limits.maxJsonBytes, cursor = null)) {
+            when (val exchange = exchange(SyncStopReason.CHANGESET_FETCH, url, limits.maxJsonBytes, cursor = null)) {
                 is Exchange.Ended -> return exchange.result
                 is Exchange.Body -> exchange
             }
@@ -161,7 +161,7 @@ internal class RemoteSettingsClient(
     fun expected(listing: ClientResult.Ok<ChangesListing>): ClientResult<Long> {
         fun malformed(detail: String): ClientResult.Failed =
             ClientResult.Failed(
-                SyncFailure.CHANGESET_MALFORMED,
+                SyncStopReason.CHANGESET_MALFORMED,
                 detail,
                 listing.httpStatus,
                 null,
@@ -202,7 +202,7 @@ internal class RemoteSettingsClient(
         require(since != null || !ifNoneMatch) { "If-None-Match is the quoted _since" }
         if (expected < 0 || (since != null && since < 0)) {
             return ClientResult.Failed(
-                SyncFailure.CHANGESET_FETCH,
+                SyncStopReason.CHANGESET_FETCH,
                 "_expected $expected, _since $since: not integers ≥ 0",
             )
         }
@@ -210,7 +210,7 @@ internal class RemoteSettingsClient(
         val url = joinUrl(source.baseUrl, "buckets/${source.bucket}/collections/$collection/changeset$query")
         val etag = since.takeIf { ifNoneMatch }
         val body =
-            when (val exchange = exchange(SyncFailure.CHANGESET_FETCH, url, limits.maxJsonBytes, cursor = etag)) {
+            when (val exchange = exchange(SyncStopReason.CHANGESET_FETCH, url, limits.maxJsonBytes, cursor = etag)) {
                 is Exchange.Ended -> return exchange.result
                 is Exchange.Body -> exchange
             }
@@ -239,10 +239,10 @@ internal class RemoteSettingsClient(
         val allowed =
             checked.url
                 ?: return ClientResult.Failed(
-                    SyncFailure.X5U_URL,
+                    SyncStopReason.X5U_URL,
                     "${checked.failure}: ${checked.detail}",
                 )
-        return when (val exchange = exchange(SyncFailure.X5U_FETCH, allowed, limits.maxX5uBytes, cursor = null)) {
+        return when (val exchange = exchange(SyncStopReason.X5U_FETCH, allowed, limits.maxX5uBytes, cursor = null)) {
             is Exchange.Ended -> exchange.result
             is Exchange.Body -> ClientResult.Ok(exchange.bytes, exchange.status, exchange.backoffMillis, exchange.size)
         }
@@ -265,9 +265,9 @@ internal class RemoteSettingsClient(
 
             is RecordCheck.Rejected -> {
                 if (check.index == null) {
-                    ClientResult.Failed(SyncFailure.TOO_MANY_RECORDS, check.detail)
+                    ClientResult.Failed(SyncStopReason.TOO_MANY_RECORDS, check.detail)
                 } else {
-                    ClientResult.Failed(SyncFailure.SCHEMA_REJECTED, "$dataset: ${check.detail}")
+                    ClientResult.Failed(SyncStopReason.SCHEMA_REJECTED, "$dataset: ${check.detail}")
                 }
             }
         }
@@ -283,12 +283,12 @@ internal class RemoteSettingsClient(
         source.attachmentBaseUrl?.let { return ClientResult.Ok(it, null, null) }
         val url = joinUrl(source.baseUrl, "")
         val body =
-            when (val exchange = exchange(SyncFailure.ATTACHMENT_BASE, url, limits.maxJsonBytes, cursor = null)) {
+            when (val exchange = exchange(SyncStopReason.ATTACHMENT_BASE, url, limits.maxJsonBytes, cursor = null)) {
                 is Exchange.Ended -> return exchange.result
                 is Exchange.Body -> exchange
             }
 
-        fun refused(detail: String): ClientResult.Failed = body.failed(SyncFailure.ATTACHMENT_BASE, "$url: $detail")
+        fun refused(detail: String): ClientResult.Failed = body.failed(SyncStopReason.ATTACHMENT_BASE, "$url: $detail")
         val capabilities = envelope(body.bytes)?.get("capabilities") as? JsonObject
         val served =
             stringOf((capabilities?.get("attachments") as? JsonObject)?.get("base_url"))
@@ -329,19 +329,19 @@ internal class RemoteSettingsClient(
         cap: Long,
     ): ClientResult<ByteString> {
         if (size > cap) {
-            return ClientResult.Failed(SyncFailure.ATTACHMENT_OVER_CAP, "$id: $size bytes declared, cap $cap")
+            return ClientResult.Failed(SyncStopReason.ATTACHMENT_OVER_CAP, "$id: $size bytes declared, cap $cap")
         }
         val url = joinUrl(base, location)
         val body =
-            when (val exchange = exchange(SyncFailure.ATTACHMENT_FETCH, url, size, cursor = null)) {
+            when (val exchange = exchange(SyncStopReason.ATTACHMENT_FETCH, url, size, cursor = null)) {
                 is Exchange.Ended -> return exchange.result
                 is Exchange.Body -> exchange
             }
         if (body.bytes.size.toLong() != size) {
-            return body.failed(SyncFailure.ATTACHMENT_MISMATCH, "$id: ${body.bytes.size} bytes, signed size $size")
+            return body.failed(SyncStopReason.ATTACHMENT_MISMATCH, "$id: ${body.bytes.size} bytes, signed size $size")
         }
         if (body.bytes.sha256() != sha256) {
-            return body.failed(SyncFailure.ATTACHMENT_MISMATCH, "$id: SHA-256 differs from the signed hash")
+            return body.failed(SyncStopReason.ATTACHMENT_MISMATCH, "$id: SHA-256 differs from the signed hash")
         }
         return ClientResult.Ok(body.bytes, body.status, body.backoffMillis, body.size)
     }
@@ -354,7 +354,15 @@ internal class RemoteSettingsClient(
      */
     fun fetchBundle(base: String): ClientResult<ByteString> {
         val url = joinUrl(base, "bundles/${source.bucket}--$collection.zip")
-        return when (val exchange = exchange(SyncFailure.ATTACHMENT_FETCH, url, limits.maxFilterBytes, cursor = null)) {
+        return when (
+            val exchange =
+                exchange(
+                    SyncStopReason.ATTACHMENT_FETCH,
+                    url,
+                    limits.maxFilterBytes,
+                    cursor = null,
+                )
+        ) {
             is Exchange.Ended -> exchange.result
             is Exchange.Body -> ClientResult.Ok(exchange.bytes, exchange.status, exchange.backoffMillis, exchange.size)
         }
@@ -370,9 +378,9 @@ internal class RemoteSettingsClient(
             val size: Long get() = bytes.size.toLong()
 
             fun failed(
-                failure: SyncFailure,
+                stopReason: SyncStopReason,
                 detail: String,
-            ): ClientResult.Failed = ClientResult.Failed(failure, detail, status, null, backoffMillis)
+            ): ClientResult.Failed = ClientResult.Failed(stopReason, detail, status, null, backoffMillis)
         }
 
         class Ended(
@@ -386,7 +394,7 @@ internal class RemoteSettingsClient(
      * of the fetch it is (spec §3: a 401 or 407 is the code of the fetch it interrupted).
      */
     private fun exchange(
-        fetch: SyncFailure,
+        fetch: SyncStopReason,
         url: String,
         maxBodyBytes: Long,
         cursor: Long?,
@@ -470,7 +478,7 @@ internal class RemoteSettingsClient(
     private fun malformed(
         body: Exchange.Body,
         detail: String,
-    ): ClientResult.Failed = body.failed(SyncFailure.CHANGESET_MALFORMED, detail)
+    ): ClientResult.Failed = body.failed(SyncStopReason.CHANGESET_MALFORMED, detail)
 
     /** One `metadata.signatures[]` element ([SignatureEntry]): null for a JSON `null`. */
     private fun signatureEntry(element: JsonValue): SignatureEntry? {

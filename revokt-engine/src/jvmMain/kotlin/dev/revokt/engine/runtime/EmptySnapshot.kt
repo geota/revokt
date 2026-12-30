@@ -10,7 +10,7 @@ import dev.revokt.engine.generation.GenerationSnapshot
 /**
  * A generation snapshot at [epoch] with no generation (spec §3, §8): `CRLITE` [pending] or not when [crlite] (a CRLite
  * source is configured), no dataset otherwise, and each of [others], the source's other datasets (§7.1 "Datasets in
- * one sync"), likewise. The runtime's before its start task, after `close()`, and `resetState()`'s when no local source
+ * one sync"), likewise. The runtime's before its start task, after `close()`, and `resetStoredData()`'s when no local source
  * yields a generation.
  */
 internal fun emptySnapshot(

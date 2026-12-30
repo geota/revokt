@@ -8,7 +8,7 @@ package dev.revokt.engine.seed
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.fetch.json
 import dev.revokt.engine.generation.DatasetGeneration
@@ -273,7 +273,7 @@ internal open class SeedFixture : CrliteSyncFixture() {
         served: Boolean = false,
     ): SeedLoad.Failed {
         val failed = assertIs<SeedLoad.Failed>(load, "$load")
-        assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, failed.stopReason)
         assertEquals(served, failed.served)
         assertTrue(detail in failed.detail, "'${failed.detail}' does not say '$detail'")
         return failed

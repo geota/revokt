@@ -7,8 +7,8 @@ import dev.revokt.Dataset
 import dev.revokt.Freshness
 import dev.revokt.LogLevel
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncFailure
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.ChangesetVerification
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.generation.PathEvidence
@@ -69,7 +69,7 @@ internal class OneCrlDatasetSync(
     ) : Attempt(now, loaded, shared) {
         override fun checked(verified: ChangesetVerification.Verified): SyncResult {
             val read = OneCrlRecords.read(verified.records)
-            if (read is OneCrlRecords.Read.Rejected) return end(Ended(SyncFailure.SCHEMA_REJECTED, read.detail))
+            if (read is OneCrlRecords.Read.Rejected) return end(Ended(SyncStopReason.SCHEMA_REJECTED, read.detail))
             val install =
                 when (val decision = decide(verified.timestamp)) {
                     is Decision.End -> return decision.result

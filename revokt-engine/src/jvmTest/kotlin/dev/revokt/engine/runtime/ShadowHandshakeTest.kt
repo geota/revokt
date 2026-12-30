@@ -32,14 +32,14 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * The shadow policy on the trust managers' path ([Handshakes]; spec §4 `shadowPolicy`, `RevoktStatus.shadowWouldRejects`,
+ * The shadow policy on the trust managers' path ([Handshakes]; spec §4 `shadowPolicy`, `RevoktCounters.shadowWouldRejects`,
  * `RevoktEvent.shadowVerdict`, §5.1 flow steps 2, 3a and 3b, §8 "What `shadowPolicy` yields"): the §9 `Rule` model's
  * [0.3] shadow item, the pair read once per handshake, and the shadow skipped when the enforced boundary caught a throw.
  * The re-run itself is `ShadowEvaluateTest`; the setter, its validation and `OFF` are `ShadowPolicyTest` (revokt-jsse).
  */
 @Timeout(60)
 class ShadowHandshakeTest {
-    private val counters = StatusCounters()
+    private val counters = LiveCounters()
     private val listeners = Listeners(counters)
     private val h = Honest()
     private val honest =
@@ -70,7 +70,7 @@ class ShadowHandshakeTest {
         assertSame(verdict, event.verdict)
         assertEquals(Rule.NO_SCTS, assertIs<Verdict.Rejected>(event.shadowVerdict).rejectingRule)
         assertTrue(!event.rejectedUnderEnforce)
-        val s = counters.status(0)
+        val s = counters.snapshot(0)
         assertEquals(1, s.shadowWouldRejects.getValue(Rule.NO_SCTS))
         assertEquals(1, s.shadowWouldRejects.values.sum())
         assertEquals(0, s.rejects.values.sum(), "rejects unchanged")
@@ -86,7 +86,7 @@ class ShadowHandshakeTest {
         val verdict = handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.OBSERVE)
         assertEquals(Rule.REVOKED, assertIs<Verdict.Rejected>(verdict).rejectingRule)
         assertEquals(Rule.REVOKED, events.single().shadowVerdict?.rejectingRule)
-        val s = counters.status(0)
+        val s = counters.snapshot(0)
         assertEquals(1, s.shadowWouldRejects.getValue(Rule.REVOKED))
         assertEquals(1, s.wouldRejects.getValue(Rule.REVOKED))
         assertEquals(0, s.rejects.values.sum())
@@ -159,7 +159,7 @@ class ShadowHandshakeTest {
         assertEquals(
             0,
             counters
-                .status(0)
+                .snapshot(0)
                 .shadowWouldRejects.values
                 .sum(),
         )
@@ -181,7 +181,7 @@ class ShadowHandshakeTest {
         assertEquals(
             0,
             counters
-                .status(0)
+                .snapshot(0)
                 .shadowWouldRejects.values
                 .sum(),
         )

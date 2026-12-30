@@ -187,7 +187,7 @@ class CtGuideExamplesTest : CtFixtures() {
         val revokt = running(platform) { watchCt() }
         val answers = listOf(enough, private, without).map { ctStatus(assertIs<Verdict.Accepted>(revokt.asks(it))) }
         assertEquals(listOf(CtStatus.MET, null, CtStatus.TLS_SCTS_NOT_OBSERVED), answers)
-        assertEquals(1, revokt.status().shadowWouldRejects[Rule.CT_UNVERIFIED])
+        assertEquals(1, revokt.counters().shadowWouldRejects[Rule.CT_UNVERIFIED])
     }
 
     @Test

@@ -19,7 +19,7 @@ when the pointer changed, and retries `storage.lock()` (its bounded ≤ 1 s try)
 itself to writer** (`readOnly = false`) and re-runs the loader start task as owner: the seed-vs-stored
 rule is applied again with writes enabled, so an in-memory seed newer than the pointed generation is
 now written and pointed, then a sync is scheduled. Until
-then `sync()` returns `SyncOutcome.STORE_LOCKED` and `resetState()` throws `IllegalStateException`.
+then `sync()` returns `SyncOutcome.STORE_LOCKED` and `resetStoredData()` throws `IllegalStateException`.
 
 **Storage fallback** (`RevoktState.storageFallback`, `STORE_UNREADABLE` from an ownership failure or a
 credential-encrypted directory before the first unlock, or `STORE_NEWER_LAYOUT` under

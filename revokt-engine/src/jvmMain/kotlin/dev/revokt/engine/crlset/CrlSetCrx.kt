@@ -4,19 +4,19 @@
 package dev.revokt.engine.crlset
 
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.verify.crx.Crx3
 import dev.revokt.engine.verify.crx.Crx3Result
 
-/** Why a CRX gave no CRLSet: the two crlset.md sync failures a CRX's bytes can cause, each as its [syncFailure]. */
+/** Why a CRX gave no CRLSet: the two crlset.md sync failures a CRX's bytes can cause, each as its [stopReason]. */
 internal enum class CrlSetFailure(
-    val syncFailure: SyncFailure,
+    val stopReason: SyncStopReason,
 ) {
     /** A clause of "CRX3 verification". */
-    CRX_INVALID(SyncFailure.CRX_INVALID),
+    CRX_INVALID(SyncStopReason.CRX_INVALID),
 
     /** A clause of "The archive", the manifest or "The `crl-set` file". */
-    CRLSET_MALFORMED(SyncFailure.CRLSET_MALFORMED),
+    CRLSET_MALFORMED(SyncStopReason.CRLSET_MALFORMED),
 }
 
 /** What [CrlSetCrx.read] found: the [Read] CRLSet, or why there is none ([Failed]). */
@@ -43,7 +43,7 @@ internal sealed class CrlSetRead {
  * A CRLSet CRX from its bytes to its parsed `crl-set`, as both a sync and a store load take it (crlset.md "Install,
  * rollback and the store": Load verifies the CRX and parses the `crl-set` again): [Crx3.verify] under the two pins, then
  * the archive and manifest ([CrxArchive]), then the file ([CrlSetFile.parse]). Nothing is read from the archive before
- * every proof verifies. The caller caps [crx] at `MAX_CRX_BYTES` and maps the failure to its `SyncFailure` or failed load.
+ * every proof verifies. The caller caps [crx] at `MAX_CRX_BYTES` and maps the failure to its `SyncStopReason` or failed load.
  */
 internal object CrlSetCrx {
     fun read(

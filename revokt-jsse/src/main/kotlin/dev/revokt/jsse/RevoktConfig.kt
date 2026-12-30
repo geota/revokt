@@ -68,7 +68,7 @@ internal class RevoktConfig(
     val policy = builder.policy
     val enforcement = builder.enforcement
     val shadowPolicy = builder.shadowPolicy
-    val awaitDataMillis = builder.awaitDataMillis
+    val initialDataWaitMillis = builder.initialDataWaitMillis
     val ioDispatcher = builder.ioDispatcher
     val http = builder.http
     val maxFilterBytes = builder.maxFilterBytes

@@ -10,9 +10,9 @@ import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.Freshness
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.ChangesetVerification
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.fetch.client
@@ -141,7 +141,7 @@ internal open class MultiDatasetFixture : CrliteSyncFixture() {
 
     protected fun generation(dataset: Dataset): DatasetGeneration = snapshot.snapshot.datasets.getValue(dataset)
 
-    protected fun SyncResult.summary(): List<Any?> = listOf(outcome, failure, dataset, installed.keys)
+    protected fun SyncResult.summary(): List<Any?> = listOf(outcome, stopReason, dataset, installed.keys)
 
     /**
      * A dataset whose records carry no attachment, as `ONECRL` and `INTERMEDIATES` do in this test: its generation is
@@ -177,7 +177,7 @@ internal open class MultiDatasetFixture : CrliteSyncFixture() {
                 check(verified.records.none { it["boom"] != null }) { "boom" }
                 if (verified.records.any { it["reject"] != null }) {
                     return end(
-                        Ended(SyncFailure.SCHEMA_REJECTED, "rejected"),
+                        Ended(SyncStopReason.SCHEMA_REJECTED, "rejected"),
                     )
                 }
                 val install =

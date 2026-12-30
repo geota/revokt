@@ -11,7 +11,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 /**
- * `resetState()`'s OneCRL store ([AdmittedStorage]): every write and delete admits immediately before the call, and
+ * `resetStoredData()`'s OneCRL store ([AdmittedStorage]): every write and delete admits immediately before the call, and
  * once refused writes nothing; reads pass through.
  */
 class AdmittedStorageTest {

@@ -34,7 +34,7 @@ class DiagnosticsTest {
             .atMillis(1_700_000_000_000)
             .installed(mapOf(Dataset.CRLITE to "1700000000000/abc"))
             .sourceId("remoteSettings")
-            .failure(SyncFailure.SIGNATURE_INVALID)
+            .stopReason(SyncStopReason.SIGNATURE_INVALID)
             .httpStatus(200)
             .cause(IllegalStateException("bad signature"))
             .warnings(listOf(warning()))
@@ -94,31 +94,31 @@ class DiagnosticsTest {
                 "ATTACHMENT_BASE, ATTACHMENT_OVER_CAP, ATTACHMENT_FETCH, ATTACHMENT_MISMATCH, FILTER_UNREADABLE, " +
                 "FORMAT_UNSUPPORTED, ENGINE_FAILED, STORE_FAILED, INTERNAL_ERROR, SEED_UNREADABLE, UPDATE_CHECK, " +
                 "CRX_FETCH, CRX_INVALID, CRLSET_MALFORMED"
-        assertEquals(failures.split(", "), SyncFailure.entries.map { it.name })
+        assertEquals(failures.split(", "), SyncStopReason.entries.map { it.name })
         // Spec §4: BACKOFF and ROLLBACK_REFUSED are SKIPPED, not feed failures; every other code is FAILED.
-        val skipped = setOf(SyncFailure.BACKOFF, SyncFailure.ROLLBACK_REFUSED)
-        for (f in SyncFailure.entries) {
+        val skipped = setOf(SyncStopReason.BACKOFF, SyncStopReason.ROLLBACK_REFUSED)
+        for (f in SyncStopReason.entries) {
             assertEquals(if (f in skipped) SyncOutcome.SKIPPED else SyncOutcome.FAILED, f.outcome, "$f")
         }
     }
 
     @Test
-    fun `a failure is set exactly for SKIPPED and FAILED, and is a code of that outcome`() {
+    fun `a stopReason is set exactly for SKIPPED and FAILED, and is a code of that outcome`() {
         fun result(
             outcome: SyncOutcome,
-            failure: SyncFailure?,
+            stopReason: SyncStopReason?,
         ) = SyncResult
             .Builder()
             .outcome(outcome)
             .atMillis(5)
-            .failure(failure)
+            .stopReason(stopReason)
             .build()
         for (outcome in listOf(SyncOutcome.INSTALLED, SyncOutcome.UNCHANGED)) {
-            assertNull(result(outcome, null).failure)
-            assertFailsWith<IllegalArgumentException> { result(outcome, SyncFailure.CHANGESET_FETCH) }
+            assertNull(result(outcome, null).stopReason)
+            assertFailsWith<IllegalArgumentException> { result(outcome, SyncStopReason.CHANGESET_FETCH) }
         }
-        for (f in SyncFailure.entries) {
-            assertEquals(f, result(f.outcome, f).failure)
+        for (f in SyncStopReason.entries) {
+            assertEquals(f, result(f.outcome, f).stopReason)
             assertFailsWith<IllegalArgumentException> { result(f.outcome, null) }
             val other = if (f.outcome == SyncOutcome.FAILED) SyncOutcome.SKIPPED else SyncOutcome.FAILED
             assertFailsWith<IllegalArgumentException>("$f") { result(other, f) }
@@ -233,11 +233,11 @@ class DiagnosticsTest {
         val base = failed()
         val changed =
             mapOf<String, SyncResult.Builder.() -> SyncResult.Builder>(
-                "outcome" to { outcome(SyncOutcome.SKIPPED).failure(SyncFailure.BACKOFF) },
+                "outcome" to { outcome(SyncOutcome.SKIPPED).stopReason(SyncStopReason.BACKOFF) },
                 "atMillis" to { atMillis(1) },
                 "installed" to { installed(emptyMap()) },
                 "sourceId" to { sourceId(null) },
-                "failure" to { failure(SyncFailure.X5U_FETCH) },
+                "stopReason" to { stopReason(SyncStopReason.X5U_FETCH) },
                 "httpStatus" to { httpStatus(503) },
                 "warnings" to { warnings(emptyList()) },
             )
@@ -255,7 +255,7 @@ class DiagnosticsTest {
                 "atMillis",
                 "installed",
                 "sourceId",
-                "failure",
+                "stopReason",
                 "httpStatus",
                 "warnings",
             )
@@ -273,7 +273,7 @@ class DiagnosticsTest {
                 .build()
         assertEquals(emptyMap(), r.installed)
         assertEquals(emptyList(), r.warnings)
-        for (field in listOf(r.sourceId, r.failure, r.httpStatus, r.cause)) assertNull(field)
+        for (field in listOf(r.sourceId, r.stopReason, r.httpStatus, r.cause)) assertNull(field)
         val noOutcome = assertFailsWith<IllegalArgumentException> { SyncResult.Builder().atMillis(5).build() }
         assertEquals("outcome is not set", noOutcome.message)
         val noTime =

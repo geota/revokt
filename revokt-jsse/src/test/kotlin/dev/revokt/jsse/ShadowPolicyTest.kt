@@ -39,7 +39,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * `revokt.shadowPolicy` (spec §4 `shadowPolicy`, `RevoktStatus.shadowWouldRejects`, `RevoktEvent.shadowVerdict`, §5.1
+ * `revokt.shadowPolicy` (spec §4 `shadowPolicy`, `RevoktCounters.shadowWouldRejects`, `RevoktEvent.shadowVerdict`, §5.1
  * flow steps 2 and 3a, §8 "What `shadowPolicy` yields"): the `ShadowPolicyTest` row of `test-plan.md`, through the
  * trust manager's direct calls. The re-run itself is `ShadowEvaluateTest` and the handshake wiring
  * `ShadowHandshakeTest` (revokt-engine).
@@ -162,7 +162,7 @@ class ShadowPolicyTest {
                 listOf(EngineErrorProducer.EXEMPTION),
                 shadow.findings.filterIsInstance<Finding.EngineError>().map { it.producer },
             )
-            val s = revokt.status()
+            val s = revokt.counters()
             assertEquals(1, s.shadowWouldRejects.getValue(shadow.rejectingRule), "$enforcement")
             assertEquals(1, s.shadowWouldRejects.values.sum())
             assertEquals(0, s.rejects.values.sum() + s.wouldRejects.values.sum())
@@ -178,7 +178,7 @@ class ShadowPolicyTest {
         revokt.check()
         assertEquals(0, exemptionCalls)
         assertTrue(events.isEmpty())
-        val s = revokt.status()
+        val s = revokt.counters()
         assertEquals(0, s.shadowWouldRejects.values.sum())
         assertEquals(1, s.unevaluated.getValue(UnevaluatedReason.OFF))
     }
@@ -221,7 +221,7 @@ class ShadowPolicyTest {
         // It takes effect at the next handshake.
         revokt.check()
         assertEquals(Rule.NO_DATA, events.last().shadowVerdict?.rejectingRule)
-        assertEquals(1, revokt.status().shadowWouldRejects.getValue(Rule.NO_DATA))
+        assertEquals(1, revokt.counters().shadowWouldRejects.getValue(Rule.NO_DATA))
     }
 
     @Test

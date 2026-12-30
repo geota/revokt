@@ -7,8 +7,8 @@ package dev.revokt.engine.update
 
 import dev.revokt.Dataset
 import dev.revokt.Freshness
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.json
 import dev.revokt.engine.generation.DatasetGeneration
@@ -121,7 +121,7 @@ internal class PreloadStoreTest : PreloadFixture() {
     fun `an install whose preload set does not build from its load-back fails, nothing published or flipped`() {
         storage.hidden = { it.startsWith("intermediates/all/blobs/") }
         val run = preloadSync(preloadServer())
-        run.assert(SyncFailure.STORE_FAILED)
+        run.assert(SyncStopReason.STORE_FAILED)
         assertNull(preloadLive())
         assertNull(generation(Dataset.INTERMEDIATES).generationId)
         assertNull(preloadUpdater().watermarkMillis)
@@ -228,7 +228,7 @@ internal class PreloadStoreTest : PreloadFixture() {
         preload.ts = ts + 2 * day
         pres = listOf(pre(1), pre(3, ts + 2 * day))
         bundle = bundleOf()
-        preloadSync(preloadServer(), now = ts + 2 * day + hour).assert(SyncFailure.STORE_FAILED)
+        preloadSync(preloadServer(), now = ts + 2 * day + hour).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         val newer = intermediates.generationNames() - setOf(checkNotNull(preloadLive()))
         // A fresh start serves live, then an install between the two prunes.

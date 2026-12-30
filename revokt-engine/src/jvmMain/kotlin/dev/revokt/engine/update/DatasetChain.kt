@@ -78,7 +78,7 @@ internal class DatasetChain(
      * failed load") count a store failure once until the dataset resolves, returned with the seed loads' own. A store
      * read that throws, here or through [DatasetSync.storeRead] in a callback, leaves the dataset [unresolved] and serves
      * nothing new. A fatal error propagates. [loader] is the seed loader to run, publishing through [into]:
-     * `resetState()` passes its private reference and a loader over it.
+     * `resetStoredData()` passes its private reference and a loader over it.
      */
     @Suppress("TooGenericExceptionCaught") // A store read that throws is no empty store (§7.1): it stays unresolved.
     fun recover(
@@ -299,7 +299,7 @@ internal class DatasetChain(
             null
         }
 
-    /** Forgets a start-time read that threw: `resetState()` deleted the store, so there is nothing left to re-read. */
+    /** Forgets a start-time read that threw: `resetStoredData()` deleted the store, so there is nothing left to re-read. */
     fun resolved() {
         unresolved = false
         countedFailures.clear()

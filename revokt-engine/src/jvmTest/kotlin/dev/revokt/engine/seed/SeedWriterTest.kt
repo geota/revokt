@@ -7,7 +7,7 @@ package dev.revokt.engine.seed
 
 import dev.revokt.CrliteChannel
 import dev.revokt.FilterFormat
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.ChangesetVerification
 import dev.revokt.engine.fetch.ChangesetVerifier
 import dev.revokt.engine.fetch.ClientResult
@@ -383,16 +383,16 @@ internal class SeedWriterTest : SeedFixture() {
     @Test
     fun `a onecrl collection that is unlisted, or does not verify, ends a seedFormat 2 job with its code`() {
         val unlisted = assertIs<SeedJobResult.Failed>(job(withOneCrl(listed = false), seedFormat = 2).build(now))
-        assertEquals(SyncFailure.CHANGESET_MALFORMED, unlisted.failure)
+        assertEquals(SyncStopReason.CHANGESET_MALFORMED, unlisted.stopReason)
         val bad = OneCrlPart().apply { signature = sign(payload() + byteArrayOf(0x20), leafKey.private) }
         val unsigned = assertIs<SeedJobResult.Failed>(job(withOneCrl(bad), seedFormat = 2).build(now))
-        assertEquals(SyncFailure.SIGNATURE_INVALID, unsigned.failure)
+        assertEquals(SyncStopReason.SIGNATURE_INVALID, unsigned.stopReason)
         // (oc2)'s whole-collection case: a tombstone with no string id is left out of the payload, so the collection
         // verifies as served, and the OneCRL schema refuses it.
         val tombstone =
             OneCrlPart(records = listOf(oneCrlRecord("o1"), """{"deleted":true,"id":7,"last_modified":1}"""))
         val rejected = assertIs<SeedJobResult.Failed>(job(withOneCrl(tombstone), seedFormat = 2).build(now))
-        assertEquals(SyncFailure.SCHEMA_REJECTED, rejected.failure)
+        assertEquals(SyncStopReason.SCHEMA_REJECTED, rejected.stopReason)
     }
 
     @Test
@@ -496,7 +496,7 @@ internal class SeedWriterTest : SeedFixture() {
             out.writeBytes(previous)
             val server = Server().apply { signature = Server().apply { ts = this@SeedWriterTest.ts + 1 }.sign() }
             val failed = assertIs<SeedJobResult.Failed>(job(server).write(now, "2026.10.21", out))
-            assertEquals(SyncFailure.SIGNATURE_INVALID, failed.failure)
+            assertEquals(SyncStopReason.SIGNATURE_INVALID, failed.stopReason)
             assertContentEquals(previous, out.readBytes())
             assertEquals(listOf(out), dir.listDirectoryEntries())
         } finally {
@@ -532,27 +532,30 @@ internal class SeedWriterTest : SeedFixture() {
 
     @Test
     fun `each fetch and verification failure ends the job with its code`() {
-        fun failure(configure: Server.() -> Unit): SyncFailure? =
-            assertIs<SeedJobResult.Failed>(job(Server().apply(configure)).build(now)).failure
-        assertEquals(SyncFailure.CHANGESET_FETCH, failure { overrides[monitor] = { response(500) } })
-        assertEquals(SyncFailure.CHANGESET_FETCH, failure { overrides[changesetUrl] = { response(503) } })
+        fun failure(configure: Server.() -> Unit): SyncStopReason? =
+            assertIs<SeedJobResult.Failed>(job(Server().apply(configure)).build(now)).stopReason
+        assertEquals(SyncStopReason.CHANGESET_FETCH, failure { overrides[monitor] = { response(500) } })
+        assertEquals(SyncStopReason.CHANGESET_FETCH, failure { overrides[changesetUrl] = { response(503) } })
         assertEquals(
-            SyncFailure.SIGNATURE_INVALID,
+            SyncStopReason.SIGNATURE_INVALID,
             failure {
                 signature =
                     Server().apply { ts = this@SeedWriterTest.ts + 1 }.sign()
             },
         )
-        assertEquals(SyncFailure.X5U_FETCH, failure { overrides[x5u] = { response(404) } })
-        assertEquals(SyncFailure.ATTACHMENT_BASE, failure { overrides["$base/"] = { response(500) } })
+        assertEquals(SyncStopReason.X5U_FETCH, failure { overrides[x5u] = { response(404) } })
+        assertEquals(SyncStopReason.ATTACHMENT_BASE, failure { overrides["$base/"] = { response(500) } })
         assertEquals(
-            SyncFailure.ATTACHMENT_MISMATCH,
+            SyncStopReason.ATTACHMENT_MISMATCH,
             failure { bodies = mapOf(full.location to full.body, delta.location to full.body.copyOf(delta.body.size)) },
         )
-        assertEquals(SyncFailure.SCHEMA_REJECTED, failure { records = listOf("""{"id":"a","channel":7}""") })
-        assertEquals(SyncFailure.INDEX_INCONSISTENT, failure { records = listOf(delta.json()) })
-        assertEquals(SyncFailure.CHANGESET_FETCH, failure { overrides[changesetUrl] = { response(304, ByteArray(0)) } })
-        // A writer refusal has no SyncFailure: a filter the engine cannot decode passes the hash and fails buildIndex.
+        assertEquals(SyncStopReason.SCHEMA_REJECTED, failure { records = listOf("""{"id":"a","channel":7}""") })
+        assertEquals(SyncStopReason.INDEX_INCONSISTENT, failure { records = listOf(delta.json()) })
+        assertEquals(
+            SyncStopReason.CHANGESET_FETCH,
+            failure { overrides[changesetUrl] = { response(304, ByteArray(0)) } },
+        )
+        // A writer refusal has no SyncStopReason: a filter the engine cannot decode passes the hash and fails buildIndex.
         val junk = ByteArray(64) { 7 }
         val bad = Rec(delta.id, true, delta.effectiveTimestamp, delta.filename, junk, parent = full.id)
         val refused =
@@ -568,7 +571,7 @@ internal class SeedWriterTest : SeedFixture() {
                     ),
                 ).build(now),
             )
-        assertNull(refused.failure)
+        assertNull(refused.stopReason)
         assertTrue("index.bin cannot be built" in refused.detail, refused.detail)
     }
 

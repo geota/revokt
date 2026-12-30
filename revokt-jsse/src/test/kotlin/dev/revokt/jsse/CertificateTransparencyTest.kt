@@ -93,7 +93,7 @@ class CertificateTransparencyTest {
         val v = assertIs<Verdict.Rejected>(revokt.verdict())
         assertEquals(CtStatus.TLS_SCTS_NOT_OBSERVED to Rule.CT_UNVERIFIED, v.ct() to v.rejectingRule)
         assertFailsWith<CertificateException> { revokt.trustManager.checkServerTrusted(testChain, "UNKNOWN") }
-        assertEquals(1, revokt.status().rejects[Rule.CT_UNVERIFIED])
+        assertEquals(1, revokt.counters().rejects[Rule.CT_UNVERIFIED])
     }
 
     @Test

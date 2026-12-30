@@ -601,6 +601,37 @@ public final class dev/revokt/RevoktCertificateException : java/security/cert/Ce
 	public final fun getVerdict ()Ldev/revokt/Verdict$Rejected;
 }
 
+public final class dev/revokt/RevoktCounters {
+	public synthetic fun <init> (Ldev/revokt/RevoktCounters$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCandidatesDropped ()J
+	public final fun getChainSources ()Ljava/util/Map;
+	public final fun getDataWaitNanosTotal ()J
+	public final fun getDataWaitTimeouts ()J
+	public final fun getDataWaits ()J
+	public final fun getDroppedEvents ()J
+	public final fun getDroppedRejectedEvents ()J
+	public final fun getEvaluations ()J
+	public final fun getEvaluationsWhilePending ()Ljava/util/Map;
+	public final fun getExempted ()Ljava/util/Map;
+	public final fun getFallbackUsed ()J
+	public final fun getFired ()Ljava/util/Map;
+	public final fun getListenerFailures ()J
+	public final fun getNoData ()Ljava/util/Map;
+	public final fun getNoIssuer ()Ljava/util/Map;
+	public final fun getParseFailed ()Ljava/util/Map;
+	public final fun getRejects ()Ljava/util/Map;
+	public final fun getShadowWouldRejects ()Ljava/util/Map;
+	public final fun getStale ()Ljava/util/Map;
+	public final fun getStoreFailures ()J
+	public final fun getTrustManagerCount ()I
+	public final fun getUnevaluated ()Ljava/util/Map;
+	public final fun getVerifierErrors ()J
+	public final fun getWouldRejects ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class dev/revokt/RevoktEvent {
 	public synthetic fun <init> (Ldev/revokt/RevoktEvent$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -710,37 +741,6 @@ public final class dev/revokt/RevoktState {
 	public final fun getStorageFallback ()Z
 	public final fun getUnsupportedOids ()Ljava/util/Set;
 	public final fun getWarnings ()Ljava/util/List;
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class dev/revokt/RevoktStatus {
-	public synthetic fun <init> (Ldev/revokt/RevoktStatus$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCandidatesDropped ()J
-	public final fun getChainSources ()Ljava/util/Map;
-	public final fun getDroppedEvents ()J
-	public final fun getDroppedRejectedEvents ()J
-	public final fun getEvaluations ()J
-	public final fun getExempted ()Ljava/util/Map;
-	public final fun getFallbackUsed ()J
-	public final fun getFired ()Ljava/util/Map;
-	public final fun getListenerFailures ()J
-	public final fun getNoData ()Ljava/util/Map;
-	public final fun getNoIssuer ()Ljava/util/Map;
-	public final fun getParseFailed ()Ljava/util/Map;
-	public final fun getPendingEvaluations ()Ljava/util/Map;
-	public final fun getReadinessTimeouts ()J
-	public final fun getReadinessWaitNanosTotal ()J
-	public final fun getReadinessWaits ()J
-	public final fun getRejects ()Ljava/util/Map;
-	public final fun getShadowWouldRejects ()Ljava/util/Map;
-	public final fun getStale ()Ljava/util/Map;
-	public final fun getStoreFailures ()J
-	public final fun getTrustManagerCount ()I
-	public final fun getUnevaluated ()Ljava/util/Map;
-	public final fun getVerifierErrors ()J
-	public final fun getWouldRejects ()Ljava/util/Map;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -870,40 +870,6 @@ public final class dev/revokt/StalenessDurations {
 	public static final synthetic fun of-OxNrBVY (Ldev/revokt/Staleness$Companion;JLkotlin/time/Duration;)Ldev/revokt/Staleness;
 }
 
-public final class dev/revokt/SyncFailure : java/lang/Enum {
-	public static final field ATTACHMENT_BASE Ldev/revokt/SyncFailure;
-	public static final field ATTACHMENT_FETCH Ldev/revokt/SyncFailure;
-	public static final field ATTACHMENT_MISMATCH Ldev/revokt/SyncFailure;
-	public static final field ATTACHMENT_OVER_CAP Ldev/revokt/SyncFailure;
-	public static final field BACKOFF Ldev/revokt/SyncFailure;
-	public static final field CHANGESET_FETCH Ldev/revokt/SyncFailure;
-	public static final field CHANGESET_MALFORMED Ldev/revokt/SyncFailure;
-	public static final field CLOCK_SKEW Ldev/revokt/SyncFailure;
-	public static final field CRLSET_MALFORMED Ldev/revokt/SyncFailure;
-	public static final field CRX_FETCH Ldev/revokt/SyncFailure;
-	public static final field CRX_INVALID Ldev/revokt/SyncFailure;
-	public static final field ENGINE_FAILED Ldev/revokt/SyncFailure;
-	public static final field FILTER_UNREADABLE Ldev/revokt/SyncFailure;
-	public static final field FORMAT_UNSUPPORTED Ldev/revokt/SyncFailure;
-	public static final field INDEX_INCONSISTENT Ldev/revokt/SyncFailure;
-	public static final field INTERNAL_ERROR Ldev/revokt/SyncFailure;
-	public static final field NO_SIGNATURE Ldev/revokt/SyncFailure;
-	public static final field ROLLBACK_REFUSED Ldev/revokt/SyncFailure;
-	public static final field SCHEMA_REJECTED Ldev/revokt/SyncFailure;
-	public static final field SEED_UNREADABLE Ldev/revokt/SyncFailure;
-	public static final field SIGNATURE_INVALID Ldev/revokt/SyncFailure;
-	public static final field STORE_FAILED Ldev/revokt/SyncFailure;
-	public static final field TOO_MANY_RECORDS Ldev/revokt/SyncFailure;
-	public static final field UPDATE_CHECK Ldev/revokt/SyncFailure;
-	public static final field X5U_CHAIN Ldev/revokt/SyncFailure;
-	public static final field X5U_FETCH Ldev/revokt/SyncFailure;
-	public static final field X5U_URL Ldev/revokt/SyncFailure;
-	public static fun getEntries ()Lkotlin/enums/EnumEntries;
-	public final fun getOutcome ()Ldev/revokt/SyncOutcome;
-	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/SyncFailure;
-	public static fun values ()[Ldev/revokt/SyncFailure;
-}
-
 public final class dev/revokt/SyncOutcome : java/lang/Enum {
 	public static final field FAILED Ldev/revokt/SyncOutcome;
 	public static final field INSTALLED Ldev/revokt/SyncOutcome;
@@ -920,14 +886,48 @@ public final class dev/revokt/SyncResult {
 	public final fun getAtMillis ()J
 	public final fun getCause ()Ljava/lang/Throwable;
 	public final fun getDataset ()Ldev/revokt/Dataset;
-	public final fun getFailure ()Ldev/revokt/SyncFailure;
 	public final fun getHttpStatus ()Ljava/lang/Integer;
 	public final fun getInstalled ()Ljava/util/Map;
 	public final fun getOutcome ()Ldev/revokt/SyncOutcome;
 	public final fun getSourceId ()Ljava/lang/String;
+	public final fun getStopReason ()Ldev/revokt/SyncStopReason;
 	public final fun getWarnings ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class dev/revokt/SyncStopReason : java/lang/Enum {
+	public static final field ATTACHMENT_BASE Ldev/revokt/SyncStopReason;
+	public static final field ATTACHMENT_FETCH Ldev/revokt/SyncStopReason;
+	public static final field ATTACHMENT_MISMATCH Ldev/revokt/SyncStopReason;
+	public static final field ATTACHMENT_OVER_CAP Ldev/revokt/SyncStopReason;
+	public static final field BACKOFF Ldev/revokt/SyncStopReason;
+	public static final field CHANGESET_FETCH Ldev/revokt/SyncStopReason;
+	public static final field CHANGESET_MALFORMED Ldev/revokt/SyncStopReason;
+	public static final field CLOCK_SKEW Ldev/revokt/SyncStopReason;
+	public static final field CRLSET_MALFORMED Ldev/revokt/SyncStopReason;
+	public static final field CRX_FETCH Ldev/revokt/SyncStopReason;
+	public static final field CRX_INVALID Ldev/revokt/SyncStopReason;
+	public static final field ENGINE_FAILED Ldev/revokt/SyncStopReason;
+	public static final field FILTER_UNREADABLE Ldev/revokt/SyncStopReason;
+	public static final field FORMAT_UNSUPPORTED Ldev/revokt/SyncStopReason;
+	public static final field INDEX_INCONSISTENT Ldev/revokt/SyncStopReason;
+	public static final field INTERNAL_ERROR Ldev/revokt/SyncStopReason;
+	public static final field NO_SIGNATURE Ldev/revokt/SyncStopReason;
+	public static final field ROLLBACK_REFUSED Ldev/revokt/SyncStopReason;
+	public static final field SCHEMA_REJECTED Ldev/revokt/SyncStopReason;
+	public static final field SEED_UNREADABLE Ldev/revokt/SyncStopReason;
+	public static final field SIGNATURE_INVALID Ldev/revokt/SyncStopReason;
+	public static final field STORE_FAILED Ldev/revokt/SyncStopReason;
+	public static final field TOO_MANY_RECORDS Ldev/revokt/SyncStopReason;
+	public static final field UPDATE_CHECK Ldev/revokt/SyncStopReason;
+	public static final field X5U_CHAIN Ldev/revokt/SyncStopReason;
+	public static final field X5U_FETCH Ldev/revokt/SyncStopReason;
+	public static final field X5U_URL Ldev/revokt/SyncStopReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getOutcome ()Ldev/revokt/SyncOutcome;
+	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/SyncStopReason;
+	public static fun values ()[Ldev/revokt/SyncStopReason;
 }
 
 public final class dev/revokt/SystemAnchors {

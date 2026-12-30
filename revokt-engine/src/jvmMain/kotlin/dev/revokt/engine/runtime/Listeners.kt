@@ -46,7 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  */
 @RevoktInternalApi
 public class Listeners internal constructor(
-    private val counters: StatusCounters,
+    private val counters: LiveCounters,
     private val ringCapacity: Int = RevoktLimits.EVENT_RING_CAPACITY,
     private val sideCapacity: Int = RevoktLimits.REJECTED_QUEUE_CAPACITY,
 ) {

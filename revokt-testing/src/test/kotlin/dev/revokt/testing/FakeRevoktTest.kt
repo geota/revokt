@@ -113,7 +113,7 @@ class FakeRevoktTest {
         assertNull(revoktCause(failure))
         assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { it is CertificateException }, "$failure")
         assertEquals(emptyList(), events.all)
-        assertEquals(0, revokt.status().evaluations)
+        assertEquals(0, revokt.counters().evaluations)
     }
 
     @Test

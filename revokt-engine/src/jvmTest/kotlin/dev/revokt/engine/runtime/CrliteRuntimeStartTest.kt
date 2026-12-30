@@ -235,7 +235,7 @@ internal class CrliteRuntimeStartTest : SeedFixture() {
         assertFalse(runtime.storeReadUnresolved)
         assertTrue(store.generationNames().containsAll(names))
         assertEquals(listOf("the start task counted 9 store failures"), counted())
-        assertEquals(9, runtime.counters.storeFailureCount, "status() counts what the start task counted")
+        assertEquals(9, runtime.counters.storeFailureCount, "counters() counts what the start task counted")
     }
 
     @Test

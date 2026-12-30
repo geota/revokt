@@ -63,7 +63,7 @@ internal fun run(
         }
 
         is SeedJobResult.Failed -> {
-            System.err.println("seed: nothing written: ${result.failure ?: "refused"}: ${result.detail}")
+            System.err.println("seed: nothing written: ${result.stopReason ?: "refused"}: ${result.detail}")
             1
         }
     }

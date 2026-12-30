@@ -3,7 +3,7 @@
 
 package dev.revokt.engine.fetch
 
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 
 /**
  * What one [RemoteSettingsClient] call produced: never a throw (spec §3). Every result carries the server's honoured
@@ -36,17 +36,17 @@ internal sealed class ClientResult<out T> {
     }
 
     /**
-     * A `FAILED` call, as [failure]: the code of the fetch for a failure of the exchange itself (a throw, a timeout, a
+     * A `FAILED` call, as [stopReason]: the code of the fetch for a failure of the exchange itself (a throw, a timeout, a
      * status, an oversize body, a header or query value), else the check's own code. [detail] says which, for people.
      */
     class Failed(
-        val failure: SyncFailure,
+        val stopReason: SyncStopReason,
         val detail: String,
         override val httpStatus: Int? = null,
         val cause: Throwable? = null,
         override val backoffMillis: Long? = null,
     ) : ClientResult<Nothing>() {
-        override fun toString(): String = "Failed($failure, http=$httpStatus: $detail)"
+        override fun toString(): String = "Failed($stopReason, http=$httpStatus: $detail)"
     }
 
     internal companion object {

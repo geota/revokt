@@ -11,8 +11,8 @@ import dev.revokt.Enforcement
 import dev.revokt.Finding
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
+import dev.revokt.RevoktCounters
 import dev.revokt.RevoktInternalApi
-import dev.revokt.RevoktStatus
 import dev.revokt.Rule
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
@@ -22,8 +22,8 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.LongAdder
 
 /**
- * One `Revokt`'s counters behind `revokt.status()` (spec §4 `RevoktStatus`, §5.1 flow step 3a). Lock-free: each
- * counter is its own atomic, so a [status] snapshot is cheap and not atomic across counters.
+ * One `Revokt`'s counters behind `revokt.counters()` (spec §4 `RevoktCounters`, §5.1 flow step 3a). Lock-free: each
+ * counter is its own atomic, so a [snapshot] is cheap and not atomic across counters.
  *
  * - [apply] counts one verdict, once per trust-manager handshake that reached flow step 3, after step 3a and never
  *   inside an evaluation: `Evaluator.evaluate` counts nothing (B32). `rejects` advances under `ENFORCE` only and
@@ -34,13 +34,13 @@ import java.util.concurrent.atomic.LongAdder
  * - [storeFailures] adds the data path's store faults (spec §6.5), from `start()` on.
  * - [droppedEvent], [droppedRejectedEvent] and [listenerFailure] count the listener ring's drops and the listeners'
  *   throws ([Listeners], spec §5.1 "Listeners" and flow step 3b).
- * - [readinessWait] counts a flow step 0 wait (spec §5.1 "Readiness"), and [apply] counts `pendingEvaluations` per dataset
+ * - [dataWait] counts a flow step 0 wait (spec §5.1 "Readiness"), and [apply] counts `evaluationsWhilePending` per dataset
  *   a verdict found pending.
- * - [freeze], at `close()`, fixes every other counter at its value then: a [status] after it reads that value, whatever
+ * - [freeze], at `close()`, fixes every other counter at its value then: a [snapshot] after it reads that value, whatever
  *   a handshake still in flight applies later.
  */
 @RevoktInternalApi
-public class StatusCounters internal constructor() {
+public class LiveCounters internal constructor() {
     private val evaluations = LongAdder()
     private val rejects = AtomicLongArray(RULES.size)
     private val wouldRejects = AtomicLongArray(RULES.size)
@@ -59,13 +59,13 @@ public class StatusCounters internal constructor() {
     private val droppedEvents = LongAdder()
     private val droppedRejectedEvents = LongAdder()
     private val listenerFailures = LongAdder()
-    private val readinessWaits = LongAdder()
-    private val readinessTimeouts = LongAdder()
-    private val readinessWaitNanos = LongAdder()
-    private val pendingEvaluations = AtomicLongArray(DATASETS.size)
+    private val dataWaits = LongAdder()
+    private val dataWaitTimeouts = LongAdder()
+    private val dataWaitNanos = LongAdder()
+    private val evaluationsWhilePending = AtomicLongArray(DATASETS.size)
 
     /** Every counter but [unevaluated] and `trustManagerCount`, as [freeze] found them; null before. */
-    private val frozen = AtomicReference<RevoktStatus?>(null)
+    private val frozen = AtomicReference<RevoktCounters?>(null)
 
     /**
      * Counts [evaluation]'s verdict and its shadow verdict, applied under [enforcement] (spec §5.1 flow step 3a); `OFF`
@@ -95,7 +95,7 @@ public class StatusCounters internal constructor() {
         findings(verdict)
         dataStates(verdict)
         // noIssuer and parseFailed, by the reported reason: a path of that status always fires its rule, so each sums
-        // to its fired count. One array over every PathReason; RevoktStatus keeps each map to its status's reasons.
+        // to its fired count. One array over every PathReason; RevoktCounters keeps each map to its status's reasons.
         verdict.path.reason?.let { reasons.incrementAndGet(it.ordinal) }
         // Step 8's exit (B177) replaces an unkeyable leaf's status and keeps its rule, so its reason is counted here.
         if (Rule.PARSE_FAILED in verdict.firedRules && verdict.path.status != PathStatus.PARSE_FAILED) {
@@ -120,14 +120,14 @@ public class StatusCounters internal constructor() {
     }
 
     /**
-     * `noData` per data state that fired `NO_DATA`, `stale` per data state with its loud flag set, and `pendingEvaluations`
-     * per data state that was pending, so the verdict was computed without that dataset's data (spec §4 `RevoktStatus`).
+     * `noData` per data state that fired `NO_DATA`, `stale` per data state with its loud flag set, and `evaluationsWhilePending`
+     * per data state that was pending, so the verdict was computed without that dataset's data (spec §4 `RevoktCounters`).
      */
     private fun dataStates(verdict: Verdict) {
         for ((dataset, state) in verdict.dataStates) {
             if (Rule.NO_DATA in state.firedRules) noData.incrementAndGet(dataset.ordinal)
             if (state.stale) stale.incrementAndGet(dataset.ordinal)
-            if (state.pending) pendingEvaluations.incrementAndGet(dataset.ordinal)
+            if (state.pending) evaluationsWhilePending.incrementAndGet(dataset.ordinal)
         }
     }
 
@@ -160,13 +160,13 @@ public class StatusCounters internal constructor() {
      * One flow step 0 wait (spec §5.1 "Readiness"): a handshake that found the data not ready and waited [nanos] on the
      * readiness future, until it completed, until `dataDeadline` ([timedOut]), or until an interrupt.
      */
-    public fun readinessWait(
+    public fun dataWait(
         nanos: Long,
         timedOut: Boolean,
     ) {
-        readinessWaits.increment()
-        if (timedOut) readinessTimeouts.increment()
-        readinessWaitNanos.add(nanos.coerceAtLeast(0))
+        dataWaits.increment()
+        if (timedOut) dataWaitTimeouts.increment()
+        dataWaitNanos.add(nanos.coerceAtLeast(0))
     }
 
     /** The store faults counted so far. */
@@ -177,8 +177,8 @@ public class StatusCounters internal constructor() {
         if (frozen.get() == null) frozen.compareAndSet(null, live().build())
     }
 
-    /** The snapshot `revokt.status()` returns, with the instance's [trustManagerCount]. */
-    public fun status(trustManagerCount: Int): RevoktStatus =
+    /** The snapshot `revokt.counters()` returns, with the instance's [trustManagerCount]. */
+    public fun snapshot(trustManagerCount: Int): RevoktCounters =
         (frozen.get()?.newBuilder() ?: live())
             .also { b ->
                 b.unevaluated = UNEVALUATED.associateWith { unevaluated.get(it.ordinal) }
@@ -186,8 +186,8 @@ public class StatusCounters internal constructor() {
             }.build()
 
     /** The live counters, as a builder. */
-    private fun live(): RevoktStatus.Builder =
-        RevoktStatus.Builder().also { b ->
+    private fun live(): RevoktCounters.Builder =
+        RevoktCounters.Builder().also { b ->
             b.evaluations = evaluations.sum()
             b.rejects = RULES.associateWith { rejects.get(it.ordinal) }
             b.wouldRejects = RULES.associateWith { wouldRejects.get(it.ordinal) }
@@ -207,10 +207,10 @@ public class StatusCounters internal constructor() {
             b.droppedEvents = droppedEvents.sum()
             b.droppedRejectedEvents = droppedRejectedEvents.sum()
             b.listenerFailures = listenerFailures.sum()
-            b.readinessWaits = readinessWaits.sum()
-            b.readinessTimeouts = readinessTimeouts.sum()
-            b.readinessWaitNanosTotal = readinessWaitNanos.sum()
-            b.pendingEvaluations = DATASETS.associateWith { pendingEvaluations.get(it.ordinal) }
+            b.dataWaits = dataWaits.sum()
+            b.dataWaitTimeouts = dataWaitTimeouts.sum()
+            b.dataWaitNanosTotal = dataWaitNanos.sum()
+            b.evaluationsWhilePending = DATASETS.associateWith { evaluationsWhilePending.get(it.ordinal) }
         }
 
     private companion object {

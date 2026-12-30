@@ -41,11 +41,11 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * `resetState()`'s data side (spec §4 `resetState`, §6.5, §10's watermark residual, §5.1's due-time gate):
+ * `resetStoredData()`'s data side (spec §4 `resetStoredData`, §6.5, §10's watermark residual, §5.1's due-time gate):
  * [CrliteRuntime.reset] deletes every key but `store.version`, re-runs the start task's store step as a fresh loader
  * would while the published generation stays served, then swaps with `generationEpoch++`, or, when no local source
  * yields a generation, publishes the empty snapshot; an evaluation that read the old one finishes on it. The loader
- * task, the call forms, `close()` and the first sync are `ResetStateTest`'s (revokt-jsse).
+ * task, the call forms, `close()` and the first sync are `ResetStoredDataTest`'s (revokt-jsse).
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 internal class CrliteRuntimeResetTest : SeedFixture() {
@@ -105,7 +105,7 @@ internal class CrliteRuntimeResetTest : SeedFixture() {
 
     private fun CrliteRuntime.epoch(): Long = snapshot.snapshot.generationEpoch
 
-    private fun CrliteRuntime.storeFailures(): Long = counters.status(trustManagerCount = 0).storeFailures
+    private fun CrliteRuntime.storeFailures(): Long = counters.snapshot(trustManagerCount = 0).storeFailures
 
     private fun seedSource(): Counted = Seed().bytes().let { bytes -> Counted { bytes } }
 

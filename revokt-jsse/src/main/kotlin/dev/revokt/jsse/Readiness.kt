@@ -9,7 +9,7 @@ import dev.revokt.Outcome
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
-import dev.revokt.engine.runtime.StatusCounters
+import dev.revokt.engine.runtime.LiveCounters
 import java.security.cert.CertificateException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ScheduledExecutorService
@@ -21,7 +21,7 @@ import kotlin.time.TimeSource
 
 /**
  * One [Revokt]'s two readiness futures (spec §4 `readyFuture`, §5.1 "Readiness", flow step 0), on [timeSource], the
- * instance's monotonic time source, with `awaitData` [awaitDataMillis]; its waits count on [counters].
+ * instance's monotonic time source, with `initialDataWait` [initialDataWaitMillis]; its waits count on [counters].
  *
  * - `dataReady`, which flow step 0 waits on: completed normally, in `STARTED`, by the first publish after a generation
  *   snapshot that leaves no dataset but `CT_LOGS` `pending` was published ([published]; never before, so a handshake it
@@ -33,12 +33,12 @@ import kotlin.time.TimeSource
  */
 internal class Readiness(
     private val timeSource: TimeSource,
-    private val awaitDataMillis: Long,
-    private val counters: StatusCounters,
+    private val initialDataWaitMillis: Long,
+    private val counters: LiveCounters,
 ) {
     private val dataReady = CompletableFuture<Unit>()
 
-    /** `dataDeadline` (spec §5.1): the flip to `STARTED` plus `awaitData`, written before the flip; null before it. */
+    /** `dataDeadline` (spec §5.1): the flip to `STARTED` plus `initialDataWait`, written before the flip; null before it. */
     @Volatile
     private var dataDeadline: TimeMark? = null
 
@@ -59,8 +59,8 @@ internal class Readiness(
         at: TimeMark,
         loader: ScheduledExecutorService,
     ) {
-        dataDeadline = at + awaitDataMillis.milliseconds
-        loader.schedule({ dataReady.complete(Unit) }, awaitDataMillis, TimeUnit.MILLISECONDS)
+        dataDeadline = at + initialDataWaitMillis.milliseconds
+        loader.schedule({ dataReady.complete(Unit) }, initialDataWaitMillis, TimeUnit.MILLISECONDS)
     }
 
     /**
@@ -105,10 +105,10 @@ internal class Readiness(
      * under [policy], the handshake's one read of the policy pair: under [needsData], while `dataReady` is incomplete and
      * `dataDeadline` is ahead, a wait on `dataReady` for at most what remains of it. A timeout proceeds. An interrupt
      * restores the thread's flag and throws `CertificateException("interrupted")`, with no verdict. Each wait counts
-     * `readinessWaits` and its time, and a timeout `readinessTimeouts`.
+     * `dataWaits` and its time, and a timeout `dataWaitTimeouts`.
      */
     @Throws(CertificateException::class)
-    fun awaitData(policy: RevoktPolicy) {
+    fun waitForData(policy: RevoktPolicy) {
         if (!needsData(policy) || dataReady.isDone) return
         val deadline = checkNotNull(dataDeadline) { "flow step 0 in STARTED without dataDeadline" }
         val remaining = -deadline.elapsedNow()
@@ -126,7 +126,7 @@ internal class Readiness(
             Thread.currentThread().interrupt()
             throw CertificateException("interrupted", e)
         } finally {
-            counters.readinessWait(waited.elapsedNow().inWholeNanoseconds, timedOut)
+            counters.dataWait(waited.elapsedNow().inWholeNanoseconds, timedOut)
         }
     }
 

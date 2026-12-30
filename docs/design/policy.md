@@ -292,7 +292,7 @@ Otherwise another root can give another answer.
    ```
 
    `shadow.firedRules` also holds rules that are allowed or exempted, hence the filter. A newly accepted host is possible
-   (evaluation.md §7). `status()` counts lost events in `droppedEvents` and `droppedRejectedEvents`, for all listeners together.
+   (evaluation.md §7). `counters()` counts lost events in `droppedEvents` and `droppedRejectedEvents`, for all listeners together.
 
 **During**
 

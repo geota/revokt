@@ -15,11 +15,11 @@ import dev.revokt.PathStatus
 import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
 import dev.revokt.RevoktCertificateException
+import dev.revokt.RevoktCounters
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktListener
 import dev.revokt.RevoktPolicy
-import dev.revokt.RevoktStatus
 import dev.revokt.Rule
 import dev.revokt.SignatureVerifier
 import dev.revokt.UnevaluatedReason
@@ -43,12 +43,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * `revokt.status()` (spec §4 `RevoktStatus`, §5.1 flow step 3a and "Lifecycle", §8 "What `OBSERVE` yields"): the
- * `RevoktStatusTest` row of `test-plan.md` and the `Rule` model's [0.3] counter items, through the trust manager's
- * direct calls. The counting rules over built verdicts are `StatusCountersTest`'s (revokt-engine).
+ * `revokt.counters()` (spec §4 `RevoktCounters`, §5.1 flow step 3a and "Lifecycle", §8 "What `OBSERVE` yields"): the
+ * `RevoktCountersTest` row of `test-plan.md` and the `Rule` model's [0.3] counter items, through the trust manager's
+ * direct calls. The counting rules over built verdicts are `LiveCountersTest`'s (revokt-engine).
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-class RevoktStatusTest {
+class RevoktCountersTest {
     private val opened = ArrayList<Revokt>()
 
     @AfterTest
@@ -177,7 +177,7 @@ class RevoktStatusTest {
         trustManager.checkServerTrusted(certificates, "UNKNOWN")
 
     /** The counters `close()` freezes: all but `unevaluated` (and the `trustManagerCount` gauge). */
-    private fun RevoktStatus.frozenPart(): List<Any> =
+    private fun RevoktCounters.frozenPart(): List<Any> =
         listOf(
             evaluations,
             rejects,
@@ -197,9 +197,9 @@ class RevoktStatusTest {
             droppedEvents,
             droppedRejectedEvents,
             listenerFailures,
-            readinessWaits,
-            readinessTimeouts,
-            pendingEvaluations,
+            dataWaits,
+            dataWaitTimeouts,
+            evaluationsWhilePending,
         )
 
     @Test
@@ -207,12 +207,18 @@ class RevoktStatusTest {
         val revokt = builder().open()
         revokt.start()
         revokt.check()
-        val s = revokt.status()
+        val s = revokt.counters()
         assertEquals(1, s.evaluations)
         for (map in listOf(s.rejects, s.wouldRejects, s.shadowWouldRejects, s.fired, s.exempted)) {
             assertEquals(Rule.entries, map.keys.toList())
         }
-        for (map in listOf(s.noData, s.stale, s.pendingEvaluations)) assertEquals(Dataset.entries, map.keys.toList())
+        for (map in listOf(
+            s.noData,
+            s.stale,
+            s.evaluationsWhilePending,
+        )) {
+            assertEquals(Dataset.entries, map.keys.toList())
+        }
         assertEquals(PathReason.entries.filter { it.status == PathStatus.NO_ISSUER }, s.noIssuer.keys.toList())
         assertEquals(PathReason.entries.filter { it.status == PathStatus.PARSE_FAILED }, s.parseFailed.keys.toList())
         assertEquals(ChainSource.entries, s.chainSources.keys.toList())
@@ -230,7 +236,7 @@ class RevoktStatusTest {
             assertFailsWith<RevoktCertificateException> { enforced.check() }
             thrown++
         }
-        val e = enforced.status()
+        val e = enforced.counters()
         assertEquals(2, e.evaluations)
         assertEquals(mapOf(Rule.NO_ISSUER to 2L), e.rejects.filterValues { it > 0 })
         assertEquals(thrown.toLong(), e.rejects.values.sum(), "rejects sum to the rejections")
@@ -241,7 +247,7 @@ class RevoktStatusTest {
         val observed = refusing(Enforcement.OBSERVE).open()
         observed.start()
         observed.check()
-        val o = observed.status()
+        val o = observed.counters()
         assertEquals(1, o.evaluations)
         assertEquals(mapOf(Rule.NO_ISSUER to 1L), o.wouldRejects.filterValues { it > 0 })
         assertTrue(o.rejects.values.all { it == 0L }, "no rejects under OBSERVE")
@@ -252,16 +258,16 @@ class RevoktStatusTest {
     fun `unevaluated counts NOT_STARTED, CLOSED and OFF, each with evaluations unchanged`() {
         val revokt = refusing(Enforcement.ENFORCE).open()
         revokt.check()
-        val created = revokt.status()
+        val created = revokt.counters()
         assertEquals(1, created.unevaluated.getValue(UnevaluatedReason.NOT_STARTED))
         assertEquals(0, created.evaluations)
         revokt.start()
         assertFailsWith<RevoktCertificateException> { revokt.check() }
-        assertEquals(1, revokt.status().evaluations)
+        assertEquals(1, revokt.counters().evaluations)
         revokt.close()
         revokt.check()
         revokt.check()
-        val closed = revokt.status()
+        val closed = revokt.counters()
         assertEquals(2, closed.unevaluated.getValue(UnevaluatedReason.CLOSED))
         assertEquals(1, closed.unevaluated.getValue(UnevaluatedReason.NOT_STARTED))
         assertEquals(1, closed.evaluations)
@@ -269,8 +275,8 @@ class RevoktStatusTest {
         val off = refusing(Enforcement.OFF).open()
         off.start()
         off.check()
-        assertEquals(1, off.status().unevaluated.getValue(UnevaluatedReason.OFF))
-        assertEquals(0, off.status().evaluations)
+        assertEquals(1, off.counters().unevaluated.getValue(UnevaluatedReason.OFF))
+        assertEquals(0, off.counters().evaluations)
     }
 
     @Test
@@ -280,12 +286,12 @@ class RevoktStatusTest {
         revokt.check()
         revokt.check()
         revokt.close()
-        val atClose = revokt.status()
+        val atClose = revokt.counters()
         assertEquals(2, atClose.evaluations)
         assertEquals(2, atClose.wouldRejects.getValue(Rule.NO_ISSUER))
         revokt.check()
         revokt.close()
-        val later = revokt.status()
+        val later = revokt.counters()
         assertEquals(atClose.frozenPart(), later.frozenPart())
         assertEquals(1, later.unevaluated.getValue(UnevaluatedReason.CLOSED))
     }
@@ -318,11 +324,11 @@ class RevoktStatusTest {
         val handshake = thread(name = "revokt-status-in-flight") { manager.checkServerTrusted(chain, "UNKNOWN") }
         assertTrue(entered.await(10, TimeUnit.SECONDS), "the handshake reached the walk")
         revokt.close()
-        val atClose = revokt.status()
+        val atClose = revokt.counters()
         release.countDown()
         handshake.join(10_000)
         assertFalse(handshake.isAlive)
-        assertEquals(atClose.frozenPart(), revokt.status().frozenPart(), "frozen once close() returned")
+        assertEquals(atClose.frozenPart(), revokt.counters().frozenPart(), "frozen once close() returned")
     }
 
     @Test
@@ -338,7 +344,7 @@ class RevoktStatusTest {
         @Suppress("UNCHECKED_CAST")
         val nullIssuer = arrayOf(TestPki.loopback.certificate, null, TestPki.ca) as Array<X509Certificate>
         revokt.check(nullIssuer)
-        val s = revokt.status()
+        val s = revokt.counters()
         assertEquals(3, s.evaluations)
         assertEquals(2, s.fired.getValue(Rule.PARSE_FAILED))
         assertEquals(2, s.parseFailed.getValue(PathReason.STRUCTURE))
@@ -359,18 +365,18 @@ class RevoktStatusTest {
                 }
             },
         ) { it.run() }
-        val before = revokt.status()
+        val before = revokt.counters()
         revokt.evaluator.evaluate(
             EvaluationRequest
                 .Builder()
                 .presented(chain.map { it.encoded })
                 .build(),
         )
-        assertEquals(before, revokt.status())
+        assertEquals(before, revokt.counters())
         assertTrue(events.isEmpty())
         // Revokt.evaluate counts and emits as a handshake does (spec §4), and returns the reject.
         revokt.evaluate(chain.toList())
-        val after = revokt.status()
+        val after = revokt.counters()
         assertEquals(before.evaluations + 1, after.evaluations)
         assertEquals(1, after.rejects.getValue(Rule.NO_ISSUER))
         assertEquals(1, events.size)
@@ -379,11 +385,11 @@ class RevoktStatusTest {
     @Test
     fun `trustManagerCount counts the default trust manager once it exists`() {
         val revokt = builder().open()
-        assertEquals(0, revokt.status().trustManagerCount)
+        assertEquals(0, revokt.counters().trustManagerCount)
         revokt.trustManager
-        assertEquals(1, revokt.status().trustManagerCount)
+        assertEquals(1, revokt.counters().trustManagerCount)
         revokt.start()
         revokt.trustManager
-        assertEquals(1, revokt.status().trustManagerCount)
+        assertEquals(1, revokt.counters().trustManagerCount)
     }
 }

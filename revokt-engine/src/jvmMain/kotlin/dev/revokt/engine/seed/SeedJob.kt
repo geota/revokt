@@ -18,7 +18,7 @@ import dev.revokt.RevoktLogger
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.ChangesListing
 import dev.revokt.engine.fetch.ChangesetVerification
 import dev.revokt.engine.fetch.ChangesetVerifier
@@ -62,12 +62,12 @@ internal sealed interface SeedJobResult {
         override fun toString(): String = "Built($build${path?.let { " at $it" } ?: ""})"
     }
 
-    /** Nothing written: [failure] is the fetch's or the verification's `SyncFailure` (null for a writer refusal). */
+    /** Nothing written: [stopReason] is the fetch's or the verification's `SyncStopReason` (null for a writer refusal). */
     class Failed(
-        val failure: SyncFailure?,
+        val stopReason: SyncStopReason?,
         val detail: String,
     ) : SeedJobResult {
-        override fun toString(): String = "Failed(${failure ?: "SEED"}: $detail)"
+        override fun toString(): String = "Failed(${stopReason ?: "SEED"}: $detail)"
     }
 }
 
@@ -109,7 +109,7 @@ internal class SeedJob(
         val listing =
             when (val read = client.pollListing()) {
                 is ClientResult.Ok -> read
-                else -> return read.notOk().let { SeedJobResult.Failed(it.failure, it.detail) }
+                else -> return read.notOk().let { SeedJobResult.Failed(it.stopReason, it.detail) }
             }
         val verified = whole(client, listing, nowMillis).ok { return it }
         val oneCrl =
@@ -117,7 +117,7 @@ internal class SeedJob(
                 val part = whole(client.forDataset(Dataset.ONECRL), listing, nowMillis).ok { return it }
                 val read = OneCrlRecords.read(part.records)
                 if (read is OneCrlRecords.Read.Rejected) {
-                    return SeedJobResult.Failed(SyncFailure.SCHEMA_REJECTED, "onecrl: ${read.detail}")
+                    return SeedJobResult.Failed(SyncStopReason.SCHEMA_REJECTED, "onecrl: ${read.detail}")
                 }
                 part
             } else {
@@ -131,7 +131,7 @@ internal class SeedJob(
         val placed =
             when (val placement = placeFilters(filters, channel)) {
                 is Placement.Placed -> placement.filters
-                is IndexBuild.Refused -> return SeedJobResult.Failed(placement.failure, placement.detail)
+                is IndexBuild.Refused -> return SeedJobResult.Failed(placement.stopReason, placement.detail)
             }
         val byId = crlite.associateBy { it.id }
         val base = client.attachmentBase().ok { return it }
@@ -174,7 +174,7 @@ internal class SeedJob(
         val records = ContentSignature.merge(emptyList(), changeset.changes) ?: changeset.changes
         return when (val verification = ChangesetVerifier(client, verifier, nowMillis).verify(changeset, records)) {
             is ChangesetVerification.Verified -> ClientResult.Ok(verification, null, null)
-            is ChangesetVerification.Failed -> ClientResult.Failed(verification.failure, verification.detail)
+            is ChangesetVerification.Failed -> ClientResult.Failed(verification.stopReason, verification.detail)
         }
     }
 
@@ -182,7 +182,7 @@ internal class SeedJob(
     private fun ClientResult<*>.notOk(): ClientResult.Failed =
         when (this) {
             is ClientResult.Failed -> this
-            else -> ClientResult.Failed(SyncFailure.CHANGESET_FETCH, "304 to a request with no cursor")
+            else -> ClientResult.Failed(SyncStopReason.CHANGESET_FETCH, "304 to a request with no cursor")
         }
 
     /**
@@ -286,12 +286,12 @@ internal class SeedJob(
             }
 
             is ClientResult.Failed -> {
-                fail(SeedJobResult.Failed(failure, detail))
+                fail(SeedJobResult.Failed(stopReason, detail))
             }
 
             is ClientResult.Unchanged -> {
                 fail(
-                    SeedJobResult.Failed(SyncFailure.CHANGESET_FETCH, "304 to a request with no cursor"),
+                    SeedJobResult.Failed(SyncStopReason.CHANGESET_FETCH, "304 to a request with no cursor"),
                 )
             }
         }

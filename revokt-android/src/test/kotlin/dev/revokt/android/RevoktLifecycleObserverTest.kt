@@ -21,9 +21,9 @@ import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktStorage
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.jsse.Revokt
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -224,7 +224,7 @@ class RevoktLifecycleObserverTest {
         clock.millis += 60_000
         observer.onStart(owner)
         val skipped = revokt.gated()
-        assertEquals(SyncOutcome.SKIPPED to SyncFailure.BACKOFF, skipped?.outcome to skipped?.failure)
+        assertEquals(SyncOutcome.SKIPPED to SyncStopReason.BACKOFF, skipped?.outcome to skipped?.stopReason)
         assertEquals("nothing fetched", 1, feed.syncs.get())
     }
 

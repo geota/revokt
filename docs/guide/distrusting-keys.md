@@ -291,7 +291,7 @@ class NewRefusals(
 - `DISTRUST_CONDITION`: a certificate on the path matches your condition.
 - `DISTRUST_CONDITION_UNCHECKED`: revokt could not check the whole path. See [Limits](#limits).
 
-`revokt.status().shadowWouldRejects` has the totals for each rule. The host names are your users' data: report them with care.
+`revokt.counters().shadowWouldRejects` has the totals for each rule. The host names are your users' data: report them with care.
 
 ### 2. Then enforce
 

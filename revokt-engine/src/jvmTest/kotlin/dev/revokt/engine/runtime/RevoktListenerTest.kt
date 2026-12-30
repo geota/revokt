@@ -52,7 +52,7 @@ import kotlin.test.assertTrue
  */
 @Timeout(60)
 class RevoktListenerTest {
-    private val counters = StatusCounters()
+    private val counters = LiveCounters()
     private val listeners = Listeners(counters)
 
     /** An executor that queues each task until [run] runs them, so a test holds a listener's drain. */
@@ -148,8 +148,8 @@ class RevoktListenerTest {
         emit(accepted, 65)
         held.run()
         assertEquals((2L..65L).toList(), listener.sequences)
-        assertEquals(1, counters.status(0).droppedEvents)
-        assertEquals(0, counters.status(0).droppedRejectedEvents)
+        assertEquals(1, counters.snapshot(0).droppedEvents)
+        assertEquals(0, counters.snapshot(0).droppedRejectedEvents)
     }
 
     @Test
@@ -159,7 +159,7 @@ class RevoktListenerTest {
         emit(accepted, 66)
         held.run()
         assertEquals((3L..66L).toList(), listener.sequences)
-        assertEquals(2, counters.status(0).droppedEvents)
+        assertEquals(2, counters.snapshot(0).droppedEvents)
     }
 
     @Test
@@ -176,7 +176,7 @@ class RevoktListenerTest {
             listener.sequences,
             "the oldest Accepted one, sequence 2, is gone",
         )
-        assertEquals(1, counters.status(0).droppedEvents)
+        assertEquals(1, counters.snapshot(0).droppedEvents)
     }
 
     @Test
@@ -187,8 +187,8 @@ class RevoktListenerTest {
         assertEquals(64 to 1, listeners.held())
         held.run()
         assertEquals((1L..65L).toList(), listener.sequences)
-        assertEquals(0, counters.status(0).droppedEvents)
-        assertEquals(0, counters.status(0).droppedRejectedEvents)
+        assertEquals(0, counters.snapshot(0).droppedEvents)
+        assertEquals(0, counters.snapshot(0).droppedRejectedEvents)
     }
 
     @Test
@@ -199,7 +199,7 @@ class RevoktListenerTest {
         assertEquals(64 to 1, listeners.held())
         held.run()
         assertEquals((1L..65L).toList(), listener.sequences)
-        assertEquals(0, counters.status(0).droppedEvents)
+        assertEquals(0, counters.snapshot(0).droppedEvents)
     }
 
     @Test
@@ -211,7 +211,7 @@ class RevoktListenerTest {
         assertEquals(64 to 0, listeners.held())
         held.run()
         assertEquals((1L..64L).toList(), listener.sequences)
-        assertEquals(1, counters.status(0).droppedEvents)
+        assertEquals(1, counters.snapshot(0).droppedEvents)
     }
 
     @Test
@@ -222,8 +222,8 @@ class RevoktListenerTest {
         assertEquals(64 to 4_096, listeners.held())
         held.run()
         assertEquals((2L..4_161L).toList(), listener.sequences)
-        assertEquals(1, counters.status(0).droppedRejectedEvents)
-        assertEquals(0, counters.status(0).droppedEvents)
+        assertEquals(1, counters.snapshot(0).droppedRejectedEvents)
+        assertEquals(0, counters.snapshot(0).droppedEvents)
     }
 
     @Test
@@ -242,8 +242,8 @@ class RevoktListenerTest {
         assertEquals(0 to 0, listeners.held())
         held.run()
         assertTrue(listener.sequences.isEmpty())
-        assertEquals(0, counters.status(0).droppedEvents)
-        assertEquals(0, counters.status(0).droppedRejectedEvents)
+        assertEquals(0, counters.snapshot(0).droppedEvents)
+        assertEquals(0, counters.snapshot(0).droppedRejectedEvents)
     }
 
     @Test
@@ -256,7 +256,7 @@ class RevoktListenerTest {
         emit(accepted)
         held.run()
         assertEquals((1L..65L).toList(), listener.sequences)
-        assertEquals(0, counters.status(0).droppedEvents)
+        assertEquals(0, counters.snapshot(0).droppedEvents)
     }
 
     @Test
@@ -334,7 +334,7 @@ class RevoktListenerTest {
         emit(accepted, 4)
         held.run()
         assertEquals((1L..4L).toList(), seen)
-        assertEquals(2, counters.status(0).listenerFailures)
+        assertEquals(2, counters.snapshot(0).listenerFailures)
         assertEquals(0 to 0, listeners.held(), "the cursor did not stall")
     }
 
@@ -348,7 +348,7 @@ class RevoktListenerTest {
         }
         emit(rejected, 3)
         assertEquals(1, calls, "removed after the first refusal")
-        assertEquals(1, counters.status(0).listenerFailures)
+        assertEquals(1, counters.snapshot(0).listenerFailures)
         assertFalse(listeners.active)
         assertEquals(0 to 0, listeners.held())
     }
@@ -407,7 +407,7 @@ class RevoktListenerTest {
         drainer.execute { held.run() }
         listener.received.awaitOrFail()
         assertEquals((1L..65L).toList(), listener.sequences)
-        assertEquals(0, counters.status(0).droppedEvents)
+        assertEquals(0, counters.snapshot(0).droppedEvents)
     }
 
     @Test
@@ -446,7 +446,7 @@ class RevoktListenerTest {
         } finally {
             Thread.interrupted()
         }
-        assertEquals(1, counters.status(0).listenerFailures)
+        assertEquals(1, counters.snapshot(0).listenerFailures)
     }
 
     @Test
@@ -473,7 +473,7 @@ class RevoktListenerTest {
         assertEquals(1, held.queued, "the flag was cleared, so the next enqueue schedules a drain")
         held.run()
         assertEquals(listOf(1L, 2L, 2L, 3L, 4L), seen, "at least once after a fatal error")
-        assertEquals(0, counters.status(0).listenerFailures, "a fatal error is not counted")
+        assertEquals(0, counters.snapshot(0).listenerFailures, "a fatal error is not counted")
     }
 
     @Test
@@ -503,7 +503,7 @@ class RevoktListenerTest {
         }
         held.run()
         assertTrue(listener.sequences.isEmpty())
-        assertEquals(2, counters.status(0).listenerFailures)
+        assertEquals(2, counters.snapshot(0).listenerFailures)
         assertEquals(0 to 0, listeners.held())
     }
 
@@ -577,9 +577,9 @@ class RevoktListenerTest {
             (CertificateParser.parse(h.leaf.der) as CertificateParse.Parsed).certificate.rawSerial(),
             event.leafSerial,
         )
-        val status = counters.status(0)
-        assertEquals(1, status.wouldRejects.getValue(Rule.REVOKED))
-        assertEquals(0, status.rejects.getValue(Rule.REVOKED))
+        val snapshot = counters.snapshot(0)
+        assertEquals(1, snapshot.wouldRejects.getValue(Rule.REVOKED))
+        assertEquals(0, snapshot.rejects.getValue(Rule.REVOKED))
 
         // Under ENFORCE the same chain is enforced; the caller throws at step 4.
         handshakes.evaluate(
@@ -594,7 +594,7 @@ class RevoktListenerTest {
         held.run()
         assertTrue(listener.events.last().rejectedUnderEnforce)
         assertNull(listener.events.last().host)
-        assertEquals(1, counters.status(0).rejects.getValue(Rule.REVOKED))
+        assertEquals(1, counters.snapshot(0).rejects.getValue(Rule.REVOKED))
     }
 
     @Test
@@ -605,7 +605,7 @@ class RevoktListenerTest {
         val handshakes = rig.handshakes(counters, listeners)
         val chain = arrayOf(h.leaf.der, h.intermediate.der).map { der -> FakeX509Certificate({ der }) }.toTypedArray()
         handshakes.evaluate(chain, null, rig.indexed!!, Enforcement.OBSERVE)
-        assertEquals(1, counters.status(0).evaluations)
+        assertEquals(1, counters.snapshot(0).evaluations)
         assertEquals(0 to 0, listeners.held())
 
         val held = Held()

@@ -13,9 +13,9 @@ import dev.revokt.LogLevel
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktWarning
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.generation.DatasetGeneration
@@ -157,7 +157,7 @@ internal class CrlSetSync(
         return failures
     }
 
-    /** Forgets a start-time read that threw: `resetState()` deleted the store, so there is nothing left to re-read. */
+    /** Forgets a start-time read that threw: `resetStoredData()` deleted the store, so there is nothing left to re-read. */
     fun resolved() {
         unresolved = false
         unresolvedReReads = 0
@@ -179,13 +179,13 @@ internal class CrlSetSync(
         Attempt(nowMillis.also { fatal = null }).run().also {
             // Only this attempt's own success, written to updater.json, lets the due-time gate skip again (spec §5.1):
             // never a timestamp that merely equals now.
-            val failure = it.result.failure
-            val succeeded = failure == null || failure == SyncFailure.ROLLBACK_REFUSED
+            val stopReason = it.result.stopReason
+            val succeeded = stopReason == null || stopReason == SyncStopReason.ROLLBACK_REFUSED
             if (succeeded && it.updater != null) servedNoLive = false
         }
 
     /**
-     * Keeps every trigger due until a sync succeeds (spec §5.1): after a `resetState()` that failed or deleted the
+     * Keeps every trigger due until a sync succeeds (spec §5.1): after a `resetStoredData()` that failed or deleted the
      * store, whose healing sync the gate must not skip.
      */
     fun holdDue() {
@@ -258,13 +258,13 @@ internal class CrlSetSync(
                     storeFailures += takeCarried()
                     fatal = t
                     logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: INTERNAL_ERROR: the store re-read threw", t)
-                    return SyncRun(result(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, cause = t), storeFailures)
+                    return SyncRun(result(SyncOutcome.FAILED, SyncStopReason.INTERNAL_ERROR, cause = t), storeFailures)
                 }
             }
             if (unresolved) {
                 if (unresolvedReReads < Int.MAX_VALUE) unresolvedReReads++
                 logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: the store read is still unresolved")
-                return SyncRun(result(SyncOutcome.FAILED, SyncFailure.STORE_FAILED), storeFailures)
+                return SyncRun(result(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED), storeFailures)
             }
             unresolvedReReads = 0
             val loaded =
@@ -274,9 +274,9 @@ internal class CrlSetSync(
                     restoreInterrupt(t)
                     val fatal = isFatal(t)
                     if (!fatal) storeFailures++
-                    val failure = if (fatal) SyncFailure.INTERNAL_ERROR else SyncFailure.STORE_FAILED
-                    logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: $failure: reading updater.json threw", t)
-                    return SyncRun(result(SyncOutcome.FAILED, failure, cause = t), storeFailures)
+                    val stopReason = if (fatal) SyncStopReason.INTERNAL_ERROR else SyncStopReason.STORE_FAILED
+                    logger.safeLog(LogLevel.WARN, "$sourceId ${store.root}: $stopReason: reading updater.json threw", t)
+                    return SyncRun(result(SyncOutcome.FAILED, stopReason, cause = t), storeFailures)
                 }
             record = loaded.record
             storeFailures += loaded.storeFailures
@@ -293,7 +293,7 @@ internal class CrlSetSync(
         private fun steps(): SyncResult {
             val backoffUntil = UpdaterTransitions.nextAttemptAtMillis(record, sourceId, now)
             if (backoffUntil != null && backoffUntil > now) {
-                return end(SyncFailure.BACKOFF, "under backoff until $backoffUntil")
+                return end(SyncStopReason.BACKOFF, "under backoff until $backoffUntil")
             }
             storing = false
             val live = served()
@@ -310,11 +310,11 @@ internal class CrlSetSync(
             val read =
                 when (val r = store.read(bytes)) {
                     is CrlSetRead.Read -> r
-                    is CrlSetRead.Failed -> return end(r.failure.syncFailure, r.detail)
+                    is CrlSetRead.Failed -> return end(r.failure.stopReason, r.detail)
                 }
             val sequence = read.file.sequence
             return when (SyncRules.decide(sequence, record.watermarkMillis, live?.sequence)) {
-                SyncDecision.ROLLBACK_REFUSED -> end(SyncFailure.ROLLBACK_REFUSED, "Sequence $sequence rolls back")
+                SyncDecision.ROLLBACK_REFUSED -> end(SyncStopReason.ROLLBACK_REFUSED, "Sequence $sequence rolls back")
                 SyncDecision.INSTALL -> install(bytes, sequence, noneLoaded = live == null, repair = false, Before())
                 SyncDecision.UNCHANGED -> repair(checkNotNull(live), bytes)
             }
@@ -348,7 +348,7 @@ internal class CrlSetSync(
                         (record.sources[sourceId]?.lastVerifiedLastModified ?: Long.MIN_VALUE) < live.sequence
                 if (!behind) return end(null, "Sequence ${live.sequence} is live")
                 if (fetched == null && before.load(live.name) == null) {
-                    return end(SyncFailure.STORE_FAILED, "${live.name} does not load to repair updater.json from")
+                    return end(SyncStopReason.STORE_FAILED, "${live.name} does not load to repair updater.json from")
                 }
                 return end(null, "Sequence ${live.sequence} is live", verifiedAt = live.sequence)
             }
@@ -378,7 +378,7 @@ internal class CrlSetSync(
 
                 else -> {
                     end(
-                        SyncFailure.STORE_FAILED,
+                        SyncStopReason.STORE_FAILED,
                         "${live.name} does not load and a 204 carries no CRX to heal it with",
                     )
                 }
@@ -403,7 +403,7 @@ internal class CrlSetSync(
             val loaded = (store.load(name) as? StoreRead.Found)?.value?.takeIf { it.sequence == sequence }
             if (loaded == null) {
                 storeFailures++
-                return end(SyncFailure.STORE_FAILED, "$name does not load back")
+                return end(SyncStopReason.STORE_FAILED, "$name does not load back")
             }
             return flip(loaded, noneLoaded, repair, published = true, before, prunable)
         }
@@ -461,7 +461,7 @@ internal class CrlSetSync(
          * layout).
          */
         private fun cancel(): SyncResult =
-            result(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, cause = InstallCancelled())
+            result(SyncOutcome.FAILED, SyncStopReason.INTERNAL_ERROR, cause = InstallCancelled())
 
         /**
          * The pointer as it read before this sync wrote anything, and each generation it names (or another candidate)
@@ -535,7 +535,7 @@ internal class CrlSetSync(
             result.backoffMillis?.let { b -> backoff = maxOf(backoff ?: 0L, b) }
             return when (result) {
                 is ClientResult.Ok -> result.value
-                is ClientResult.Failed -> ended(end(result.failure, result.detail, result.cause))
+                is ClientResult.Failed -> ended(end(result.stopReason, result.detail, result.cause))
                 is ClientResult.Unchanged -> error("no CRLSet request is conditional")
             }
         }
@@ -554,18 +554,22 @@ internal class CrlSetSync(
             if (!committed && cancelled()) return cancel()
             val storeFailure = storing && !isFatal(t)
             if (storeFailure) storeFailures++
-            return end(if (storeFailure) SyncFailure.STORE_FAILED else SyncFailure.INTERNAL_ERROR, "the sync threw", t)
+            return end(
+                if (storeFailure) SyncStopReason.STORE_FAILED else SyncStopReason.INTERNAL_ERROR,
+                "the sync threw",
+                t,
+            )
         }
 
         /**
-         * Ends a sync that installed nothing: `UNCHANGED` when [failure] is null, else its outcome. `updater.json` is
+         * Ends a sync that installed nothing: `UNCHANGED` when [stopReason] is null, else its outcome. `updater.json` is
          * written with the attempt fields, the failure count and the backoff ([UpdaterTransitions.after]), and as the
          * install of [verifiedAt] when given (an `UNCHANGED` whose record was behind the live `Sequence`), a repair whose
          * write failing is `STORE_FAILED`.
          */
         @Suppress("TooGenericExceptionCaught") // §6.5: the failure path catches every throwable too.
         private fun end(
-            failure: SyncFailure?,
+            stopReason: SyncStopReason?,
             detail: String,
             cause: Throwable? = null,
             verifiedAt: Long? = null,
@@ -575,10 +579,10 @@ internal class CrlSetSync(
                 UpdaterTransitions.after(
                     record,
                     sourceId,
-                    failure,
+                    stopReason,
                     now,
                     signedTimestampMillis = verifiedAt,
-                    serverBackoffMillis = backoff.takeIf { failure != SyncFailure.BACKOFF },
+                    serverBackoffMillis = backoff.takeIf { stopReason != SyncStopReason.BACKOFF },
                 )
             try {
                 store.writeUpdater(next, now)
@@ -588,16 +592,16 @@ internal class CrlSetSync(
                 storeFailures++
                 logger.safeLog(LogLevel.WARN, "writing ${store.root}/updater.json failed", t)
                 // A repair that did not land is FAILED (store.md), its cursor and watermark left as they were.
-                if (verifiedAt != null) return end(SyncFailure.STORE_FAILED, "the updater.json repair failed", t)
+                if (verifiedAt != null) return end(SyncStopReason.STORE_FAILED, "the updater.json repair failed", t)
             }
-            val outcome = failure?.outcome ?: SyncOutcome.UNCHANGED
-            if (outcome == SyncOutcome.FAILED) logger.safeLog(LogLevel.WARN, "$sourceId: $failure: $detail", cause)
-            return result(outcome, failure, cause = cause)
+            val outcome = stopReason?.outcome ?: SyncOutcome.UNCHANGED
+            if (outcome == SyncOutcome.FAILED) logger.safeLog(LogLevel.WARN, "$sourceId: $stopReason: $detail", cause)
+            return result(outcome, stopReason, cause = cause)
         }
 
         fun result(
             outcome: SyncOutcome,
-            failure: SyncFailure?,
+            stopReason: SyncStopReason?,
             installed: Map<Dataset, String> = emptyMap(),
             cause: Throwable? = null,
         ): SyncResult =
@@ -607,9 +611,9 @@ internal class CrlSetSync(
                 .atMillis(now)
                 .installed(installed)
                 .sourceId(sourceId)
-                .dataset(Dataset.CRLSET.takeIf { failure != null })
-                .failure(failure)
-                .httpStatus(if (failure == SyncFailure.BACKOFF) null else lastStatus)
+                .dataset(Dataset.CRLSET.takeIf { stopReason != null })
+                .stopReason(stopReason)
+                .httpStatus(if (stopReason == SyncStopReason.BACKOFF) null else lastStatus)
                 .cause(cause)
                 .warnings(warnings)
                 .build()

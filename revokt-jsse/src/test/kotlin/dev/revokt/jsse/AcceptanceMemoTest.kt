@@ -481,7 +481,7 @@ class AcceptanceMemoTest {
         assertSame(retryList, manager.checkServerTrusted(chain, "RSA", HOST))
         held.runAll()
         assertEquals(2, events.size)
-        assertEquals(2L, revokt.status().evaluations)
+        assertEquals(2L, revokt.counters().evaluations)
     }
 
     /** An executor that queues each task until [runAll] runs them, on the test thread. */

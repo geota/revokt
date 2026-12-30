@@ -4,7 +4,7 @@
 # Roadmap
 
 **Current focus**: the rest of the backlog, which is what is left before 1.0: the follow-ups of the distrust dates (#646), a cleanup of
-the public API, a tested OCSP example for private CAs (#626), the Baseline Profile and `AWAIT_DATA` on devices ([0.3](#03-usable-in-apps), #387), and the rest of [Merkle Tree Certificates](#m5-merkle-tree-certificates). Certificate Transparency (M3), all of CEL,
+the public API, a tested OCSP example for private CAs (#626), the Baseline Profile and `INITIAL_DATA_WAIT` on devices ([0.3](#03-usable-in-apps), #387), and the rest of [Merkle Tree Certificates](#m5-merkle-tree-certificates). Certificate Transparency (M3), all of CEL,
 distrust dates (M4) and step A of M5 are built.
 
 > [!WARNING]
@@ -102,9 +102,9 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
 |---|---|---|---|
 | ✅ | Durable store | Filters kept on disk, crash-safe, locked between processes and content-addressed, loaded within §6.4's budget. ~~The C2SP mirror and the system cache as bootstrap-only sources~~ are cut by #218 | #287, #330, #340, #333, #372 |
 | ✅ | `RevoktTrustManager` and per-delegate trust managers | The trust manager a TLS client installs: it runs after the platform's, one per delegate for private CAs, with fresh evaluation, anchor refreshes and the acceptance memo Android's chain cleaner needs | #358, #368, #369, #370, #381, #431 |
-| ✅ | Lifecycle and readiness | `start()` and `close()` under one lock, the readiness future a handshake waits on for the first data, `resetState()` | #366, #367, #371, #449 |
+| ✅ | Lifecycle and readiness | `start()` and `close()` under one lock, the readiness future a handshake waits on for the first data, `resetStoredData()` | #366, #367, #371, #449 |
 | ✅ | Sync | Public `sync()`, the due-time gate every automatic sync shares, the seed re-checked without a fetching source | #356, #363, #426 |
-| ✅ | Operability | `state`, `status()`, events to listeners, `OBSERVE`, a `shadowPolicy` measured beside the enforced one, enforcement and policy replaced at runtime | #357, #359, #360, #361, #362 |
+| ✅ | Operability | `state`, `counters()`, events to listeners, `OBSERVE`, a `shadowPolicy` measured beside the enforced one, enforcement and policy replaced at runtime | #357, #359, #360, #361, #362 |
 | ✅ | Strict DER | A certificate that is not strict DER is rejected in every preset (`NOT_DER`), as webpki and Firefox do | #471 |
 | ✅ | OkHttp binding | `OkHttpClient.Builder.revokt(...)` and `OkHttpFetcher`; a fetcher behind revokt's own trust manager is refused | #364, #374, #365 |
 | ✅ | Self-lockout guards | `JdkHttpFetcher`, the OkHttp binding and the Ktor OkHttp engine refuse a socket factory revokt's `sslContext()` made | #432, #480 |
@@ -113,7 +113,7 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
 | ✅ | WorkManager | `revokt-android-work`: a periodic sync every 6 h | #383 |
 | ✅ | Android tests | The instrumented suite on API 28, 31, 34 and 36 from mirrored system images, the parser corpus on Android's `CertificateFactory`, the minified build with the shipped R8 rules; the large corpus on every image | #384, #385, #386, #389, #473, #472 |
 | ✅ | Android consumer floor | A consumer build that dexes, links and lints every artifact with AGP 8.10.0 | #388, #464 |
-| ⏳ | Baseline Profile | A Baseline Profile, and `AWAIT_DATA` measured on devices | #387 |
+| ⏳ | Baseline Profile | A Baseline Profile, and `INITIAL_DATA_WAIT` measured on devices | #387 |
 | ✅ | `revokt-testing` | `FakeRevokt`, the output-type test factories and the walker test kit, for consumers' tests | #390, #391, #392 |
 | ✅ | `revokt-bc` | An optional BouncyCastle `SignatureVerifier`: ML-DSA, SLH-DSA, the composite OIDs and the brainpool curves. Its release gating is open | #394; #422 |
 | ✅ | Quickstarts | The README's OkHttp, Android and Ktor quickstarts, compiled by the consumer builds | #395 |

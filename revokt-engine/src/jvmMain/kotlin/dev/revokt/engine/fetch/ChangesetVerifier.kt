@@ -8,7 +8,7 @@
 package dev.revokt.engine.fetch
 
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.json.JsonObject
 import dev.revokt.engine.parse.X5uPem
 import dev.revokt.engine.parse.X5uPemRead
@@ -27,8 +27,8 @@ import okio.ByteString
  * metadata and is verified afresh. An x5u failure never resets: the sync's verifier holds one x5u result per URL
  * (§7.1), so the retry would fail the same way.
  */
-internal val SyncFailure.resets: Boolean
-    get() = this == SyncFailure.NO_SIGNATURE || this == SyncFailure.SIGNATURE_INVALID
+internal val SyncStopReason.resets: Boolean
+    get() = this == SyncStopReason.NO_SIGNATURE || this == SyncStopReason.SIGNATURE_INVALID
 
 /**
  * What [ChangesetVerifier.verify] found. [backoffMillis] is the longest `Backoff` or `Retry-After` of the x5u fetches
@@ -58,12 +58,12 @@ internal sealed class ChangesetVerification {
     }
 
     /**
-     * Nothing verified: a `FAILED` sync with [failure]. For a failure of a tried entry, [index] is the last tried
+     * Nothing verified: a `FAILED` sync with [stopReason]. For a failure of a tried entry, [index] is the last tried
      * entry's (spec §7.1: its failure is the outcome) and, for an x5u fetch that failed (`X5U_URL`, `X5U_FETCH`),
      * [httpStatus] and [cause] are the fetch's; null otherwise.
      */
     class Failed(
-        val failure: SyncFailure,
+        val stopReason: SyncStopReason,
         val detail: String,
         val index: Int? = null,
         val httpStatus: Int? = null,
@@ -74,9 +74,9 @@ internal sealed class ChangesetVerification {
         fun of(
             index: Int?,
             backoff: Long?,
-        ): Failed = Failed(failure, detail, index, httpStatus, cause, backoff)
+        ): Failed = Failed(stopReason, detail, index, httpStatus, cause, backoff)
 
-        override fun toString(): String = "Failed($failure at ${index ?: "-"}: $detail)"
+        override fun toString(): String = "Failed($stopReason at ${index ?: "-"}: $detail)"
     }
 }
 
@@ -105,7 +105,7 @@ internal sealed class ChangesetVerification {
  * - **The failure.** When no tried entry verifies, the last tried entry's failure is the outcome (Firefox throws its
  *   first). A failed x5u fetch keeps the client's code, `X5U_URL` or `X5U_FETCH`; a validity failure is `CLOCK_SKEW`;
  *   a PEM or chain failure is `X5U_CHAIN`, and a content-signature failure `SIGNATURE_INVALID` (spec §4
- *   `SyncFailure`).
+ *   `SyncStopReason`).
  *
  * Nothing here throws but a fatal error, as in the client and the verifiers it calls.
  */
@@ -137,13 +137,13 @@ internal class ChangesetVerifier(
     ): ChangesetVerification {
         val entries = changeset.signatures
         if (entries.isEmpty()) {
-            return failed(SyncFailure.NO_SIGNATURE, "metadata.signatures is absent, not an array or empty")
+            return failed(SyncStopReason.NO_SIGNATURE, "metadata.signatures is absent, not an array or empty")
         }
         var backoff: Long? = null
         var last: ChangesetVerification.Failed? = null
         for ((index, entry) in entries.take(MAX_SIGNATURES).withIndex()) {
             if (entry == null) {
-                return failed(SyncFailure.NO_SIGNATURE, "metadata.signatures[$index] is null").of(index, backoff)
+                return failed(SyncStopReason.NO_SIGNATURE, "metadata.signatures[$index] is null").of(index, backoff)
             }
             val signature = entry.signature
             val url = entry.x5u
@@ -161,7 +161,7 @@ internal class ChangesetVerifier(
         }
         return last?.of(last.index, backoff)
             ?: failed(
-                SyncFailure.NO_SIGNATURE,
+                SyncStopReason.NO_SIGNATURE,
                 "no entry has a signature, an x5u and no mode or ${ContentSignature.MODE}",
             )
     }
@@ -194,7 +194,7 @@ internal class ChangesetVerifier(
             return ChangesetVerification.Verified(index, entry, records, timestamp, x5u.body, path, null)
         }
         val error = checked.verifierError?.let { ", $it" } ?: ""
-        return failed(SyncFailure.SIGNATURE_INVALID, "${checked.failure}$error").of(index, null)
+        return failed(SyncStopReason.SIGNATURE_INVALID, "${checked.failure}$error").of(index, null)
     }
 
     /** The x5u at [url], fetched, read as PEM, validated and checked at [nowMillis]; with the fetch's backoff. */
@@ -207,7 +207,7 @@ internal class ChangesetVerifier(
             is ClientResult.Failed -> {
                 val failure =
                     ChangesetVerification.Failed(
-                        fetched.failure,
+                        fetched.stopReason,
                         fetched.detail,
                         httpStatus = fetched.httpStatus,
                         cause = fetched.cause,
@@ -219,7 +219,7 @@ internal class ChangesetVerifier(
             is ClientResult.Unchanged -> {
                 val failure =
                     ChangesetVerification.Failed(
-                        SyncFailure.X5U_FETCH,
+                        SyncStopReason.X5U_FETCH,
                         "304 to an unconditional x5u fetch",
                         httpStatus = fetched.httpStatus,
                     )
@@ -231,12 +231,12 @@ internal class ChangesetVerifier(
         val ders =
             when (val read = X5uPem.read(body.toByteArray(), client.limits.maxX5uBytes)) {
                 is X5uPemRead.Certificates -> read.ders
-                is X5uPemRead.Failed -> return invalid(SyncFailure.X5U_CHAIN, "${read.reason}: ${read.detail}")
+                is X5uPemRead.Failed -> return invalid(SyncStopReason.X5U_CHAIN, "${read.reason}: ${read.detail}")
             }
         val path =
             when (val chain = validateX5uChain(ders, client.source.pinnedRootSpkis, verifier)) {
                 is X5uChainResult.Valid -> chain.path
-                is X5uChainResult.Failed -> return invalid(SyncFailure.X5U_CHAIN, chain.toString())
+                is X5uChainResult.Failed -> return invalid(SyncStopReason.X5U_CHAIN, chain.toString())
             }
         return when (val validity = checkValidity(path, nowMillis)) {
             is X5uValidity.Valid -> {
@@ -246,7 +246,7 @@ internal class ChangesetVerifier(
             is X5uValidity.ClockSkew -> {
                 val failure =
                     ChangesetVerification.Failed(
-                        SyncFailure.CLOCK_SKEW,
+                        SyncStopReason.CLOCK_SKEW,
                         "link ${validity.certIndex}: ${validity.detail}",
                     )
                 X5u.Invalid(failure)
@@ -259,14 +259,14 @@ internal class ChangesetVerifier(
         const val MAX_SIGNATURES = 4
 
         private fun failed(
-            failure: SyncFailure,
+            stopReason: SyncStopReason,
             detail: String,
-        ): ChangesetVerification.Failed = ChangesetVerification.Failed(failure, detail)
+        ): ChangesetVerification.Failed = ChangesetVerification.Failed(stopReason, detail)
 
         private fun invalid(
-            failure: SyncFailure,
+            stopReason: SyncStopReason,
             detail: String,
-        ): X5u = X5u.Invalid(failed(failure, detail))
+        ): X5u = X5u.Invalid(failed(stopReason, detail))
 
         private fun longest(
             a: Long?,

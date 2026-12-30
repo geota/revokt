@@ -50,15 +50,15 @@ import kotlin.concurrent.withLock
  *    3-arg overload's null-host retry.
  * 0. **Readiness**, on the waiting overloads only (the `Socket` and the 3-arg host overloads, §5.1 overload table),
  *    after step 1: under `needsData` (a required dataset, and `NO_DATA` or `NO_ISSUER` rejecting, from the policy pair
- *    read once here) the handshake waits for the data, at most until the flip to `STARTED` plus `awaitData`
- *    (`Readiness.awaitData`); an interrupt throws `CertificateException("interrupted")` with no verdict. The `SSLEngine`
+ *    read once here) the handshake waits for the data, at most until the flip to `STARTED` plus `initialDataWait`
+ *    (`Readiness.waitForData`); an interrupt throws `CertificateException("interrupted")` with no verdict. The `SSLEngine`
  *    and 2-arg overloads never wait: a dataset still `pending` does not fire `NO_DATA`.
  * 2. **One read each** of the enforcement, the anchor snapshot, the generation snapshot and the policy; host' from the
  *    3-arg host argument, the socket's `handshakeSession.peerHost` or the engine's `peerHost` (ASCII-folded, one
  *    trailing dot stripped; none for the 2-arg overload, or where reading it throws); the chain read as each
  *    certificate's `getEncoded()` (§5.3).
  * 3. **The verdict**: decision steps 1 to 8 inside the §5.5 catch boundary, a walk `NotFound` reported as
- *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain, then counted on `revokt.status()` under the
+ *    `NO_ISSUER(PLATFORM_ONLY)` since the platform accepted the chain, then counted on `revokt.counters()` under the
  *    enforcement read at step 2 (step 3a), and, while a listener is registered, enqueued as a
  *    `RevoktEvent` for the listeners' executors (step 3b), which never run a listener on this thread.
  * 4. **Under `ENFORCE`** a `Rejected` verdict throws [RevoktCertificateException]; under `OBSERVE` it returns.
@@ -330,7 +330,7 @@ public class RevoktTrustManager private constructor(
             val settings = if (lifecycle == RevoktLifecycle.STARTED) owner.settingsNow else null
             val skipped = skipped(lifecycle, settings?.enforcement)
             if (skipped != null) {
-                owner.counters.unevaluated(skipped)
+                owner.liveCounters.unevaluated(skipped)
                 error("no verdict: the platform accepted the chain, and revokt is $skipped")
             }
             val current = checkNotNull(settings)
@@ -371,13 +371,13 @@ public class RevoktTrustManager private constructor(
             val settings = if (lifecycle == RevoktLifecycle.STARTED) owner.settingsNow else null
             val skipped = skipped(lifecycle, settings?.enforcement)
             if (skipped != null) {
-                owner.counters.unevaluated(skipped)
+                owner.liveCounters.unevaluated(skipped)
             } else {
                 val current = checkNotNull(settings)
                 // The shadow policy, read beside the policy pair, before step 0's wait (spec §4 `shadowPolicy`).
                 val shadow = owner.shadowNow
                 // Flow step 0, under the policy pair read above, which steps 2 to 4 then use.
-                if (waits) owner.readiness.awaitData(current.policy.policy)
+                if (waits) owner.readiness.waitForData(current.policy.policy)
                 gate.probe(HandshakeGate.Point.AFTER_STEP_0)
                 evaluate(chain, host, current, shadow, platform)
             }

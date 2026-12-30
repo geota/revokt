@@ -4,9 +4,9 @@
 package dev.revokt.engine.update
 
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.store.SourceRecord
 import dev.revokt.engine.store.UpdaterRecord
 import kotlin.random.Random
@@ -25,8 +25,8 @@ class PollScheduleTest {
     private val rs = "remote-settings"
 
     private fun run(
-        failure: SyncFailure?,
-        outcome: SyncOutcome = failure?.outcome ?: SyncOutcome.UNCHANGED,
+        stopReason: SyncStopReason?,
+        outcome: SyncOutcome = stopReason?.outcome ?: SyncOutcome.UNCHANGED,
         backoffUntil: Long? = null,
         written: Boolean = true,
     ): SyncRun {
@@ -36,7 +36,7 @@ class PollScheduleTest {
                 .outcome(outcome)
                 .atMillis(now)
                 .sourceId(rs)
-                .failure(failure)
+                .stopReason(stopReason)
                 .build()
         val record = UpdaterRecord(sources = mapOf(rs to SourceRecord(backoffUntilMillis = backoffUntil)))
         return SyncRun(result, 0, if (written) record else null)
@@ -54,7 +54,7 @@ class PollScheduleTest {
         for (r in listOf(
             run(null, SyncOutcome.UNCHANGED),
             run(null, SyncOutcome.INSTALLED),
-            run(SyncFailure.ROLLBACK_REFUSED),
+            run(SyncStopReason.ROLLBACK_REFUSED),
         )) {
             assertEquals(now + 6 * hour + jitter(), next(r), "${r.result}")
         }
@@ -82,7 +82,7 @@ class PollScheduleTest {
     @Test
     fun `a FAILED sync waits its backoff exactly, with no jitter`() {
         for (wait in listOf(minute, 15 * minute, 30 * minute, 6 * hour, 24 * hour)) {
-            val failed = run(SyncFailure.CHANGESET_FETCH, backoffUntil = now + wait)
+            val failed = run(SyncStopReason.CHANGESET_FETCH, backoffUntil = now + wait)
             assertEquals(now + wait, next(failed, Random(1)))
             assertEquals(now + wait, next(failed, Random(2)))
         }
@@ -90,22 +90,22 @@ class PollScheduleTest {
 
     @Test
     fun `a sync SKIPPED under a backoff waits until the backoff ends`() {
-        assertEquals(now + 3 * hour, next(run(SyncFailure.BACKOFF, backoffUntil = now + 3 * hour)))
+        assertEquals(now + 3 * hour, next(run(SyncStopReason.BACKOFF, backoffUntil = now + 3 * hour)))
         // A record whose backoff is gone by then: due at once, which the delay floors at 60 s.
-        val due = next(run(SyncFailure.BACKOFF, backoffUntil = null))
+        val due = next(run(SyncStopReason.BACKOFF, backoffUntil = null))
         assertEquals(now, due)
         assertEquals(minute, PollSchedule.delayMillis(due, now))
     }
 
     @Test
     fun `a FAILED sync whose record holds no backoff retries in 15 min, never at once`() {
-        assertEquals(now + 15 * minute, next(run(SyncFailure.CHANGESET_FETCH, backoffUntil = null)))
+        assertEquals(now + 15 * minute, next(run(SyncStopReason.CHANGESET_FETCH, backoffUntil = null)))
     }
 
     @Test
     fun `a sync that wrote no updater json retries in 15 min`() {
         for (r in listOf(
-            run(SyncFailure.STORE_FAILED, written = false),
+            run(SyncStopReason.STORE_FAILED, written = false),
             run(null, SyncOutcome.UNCHANGED, written = false),
         )) {
             assertEquals(now + 15 * minute, next(r))

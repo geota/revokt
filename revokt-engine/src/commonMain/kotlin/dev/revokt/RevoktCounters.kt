@@ -6,7 +6,7 @@ package dev.revokt
 import dev.revokt.engine.policy.reasonsOf
 
 /**
- * A snapshot of one `Revokt`'s counters (spec §4 `revokt.status()`): cheap to take, and not atomic across counters.
+ * A snapshot of one `Revokt`'s counters (spec §4 `revokt.counters()`): cheap to take, and not atomic across counters.
  * [unevaluated] is monotonic since `build()` and the one group that still advances in `CREATED`, after `close()` and
  * under `OFF`; every other counter is monotonic since `start()` and frozen after `close()`. Every map is zero-filled
  * over its key set: the rule-keyed maps over `Rule.entries`, the dataset-keyed maps over `Dataset.entries`, [noIssuer]
@@ -15,9 +15,9 @@ import dev.revokt.engine.policy.reasonsOf
  *
  * Counters advance once per applied verdict (spec §5.1 flow step 3a), a handshake's or a `Revokt.evaluate` call's, never
  * inside `Evaluator.evaluate`, which counts nothing. An output type: a value with a private constructor and an internal
- * builder, equal by content except [readinessWaitNanosTotal], a timing field.
+ * builder, equal by content except [dataWaitNanosTotal], a timing field.
  */
-public class RevoktStatus private constructor(
+public class RevoktCounters private constructor(
     builder: Builder,
 ) {
     // The constructor takes its Builder, so the accessor Kotlin emits for the nested Builder keeps one signature as
@@ -95,20 +95,20 @@ public class RevoktStatus private constructor(
     public val unevaluated: Map<UnevaluatedReason, Long> = filled(builder.unevaluated, UnevaluatedReason.entries)
 
     /** Handshakes that waited at flow step 0. */
-    public val readinessWaits: Long = builder.readinessWaits
+    public val dataWaits: Long = builder.dataWaits
 
     /** Flow step 0 waits that timed out. */
-    public val readinessTimeouts: Long = builder.readinessTimeouts
+    public val dataWaitTimeouts: Long = builder.dataWaitTimeouts
 
     /** The total time handshakes waited at flow step 0. A timing field, so not part of equality, hashing or `toString`. */
-    public val readinessWaitNanosTotal: Long = builder.readinessWaitNanosTotal
+    public val dataWaitNanosTotal: Long = builder.dataWaitNanosTotal
 
     /**
      * Verdicts whose `dataStates` entry for the dataset was `pending`, accepted or rejected. One verdict can count for
      * several datasets. A handshake's verdict and a `Revokt.evaluate` call's count; `Evaluator.evaluate`'s and the shadow
      * policy's do not.
      */
-    public val pendingEvaluations: Map<Dataset, Long> = filled(builder.pendingEvaluations, Dataset.entries)
+    public val evaluationsWhilePending: Map<Dataset, Long> = filled(builder.evaluationsWhilePending, Dataset.entries)
 
     /** A builder holding this snapshot's values. */
     internal fun newBuilder(): Builder =
@@ -133,10 +133,10 @@ public class RevoktStatus private constructor(
             it.droppedRejectedEvents = droppedRejectedEvents
             it.listenerFailures = listenerFailures
             it.unevaluated = unevaluated
-            it.readinessWaits = readinessWaits
-            it.readinessTimeouts = readinessTimeouts
-            it.readinessWaitNanosTotal = readinessWaitNanosTotal
-            it.pendingEvaluations = pendingEvaluations
+            it.dataWaits = dataWaits
+            it.dataWaitTimeouts = dataWaitTimeouts
+            it.dataWaitNanosTotal = dataWaitNanosTotal
+            it.evaluationsWhilePending = evaluationsWhilePending
         }
 
     /**
@@ -165,20 +165,20 @@ public class RevoktStatus private constructor(
             "droppedRejectedEvents" to droppedRejectedEvents,
             "listenerFailures" to listenerFailures,
             "unevaluated" to unevaluated,
-            "readinessWaits" to readinessWaits,
-            "readinessTimeouts" to readinessTimeouts,
-            "pendingEvaluations" to pendingEvaluations,
+            "dataWaits" to dataWaits,
+            "dataWaitTimeouts" to dataWaitTimeouts,
+            "evaluationsWhilePending" to evaluationsWhilePending,
         )
 
-    override fun equals(other: Any?): Boolean = other is RevoktStatus && fields() == other.fields()
+    override fun equals(other: Any?): Boolean = other is RevoktCounters && fields() == other.fields()
 
     override fun hashCode(): Int = fields().hashCode()
 
     override fun toString(): String =
-        fields().joinToString(prefix = "RevoktStatus(", postfix = ")") { (name, value) -> "$name=$value" }
+        fields().joinToString(prefix = "RevoktCounters(", postfix = ")") { (name, value) -> "$name=$value" }
 
     /**
-     * Builds a [RevoktStatus] for the runtime and tests: every counter 0 and every map empty until set; [build] fills
+     * Builds a [RevoktCounters] for the runtime and tests: every counter 0 and every map empty until set; [build] fills
      * each map over its key set and copies it.
      */
     @RevoktInternalApi
@@ -203,12 +203,12 @@ public class RevoktStatus private constructor(
         public var droppedRejectedEvents: Long = 0
         public var listenerFailures: Long = 0
         public var unevaluated: Map<UnevaluatedReason, Long> = emptyMap()
-        public var readinessWaits: Long = 0
-        public var readinessTimeouts: Long = 0
-        public var readinessWaitNanosTotal: Long = 0
-        public var pendingEvaluations: Map<Dataset, Long> = emptyMap()
+        public var dataWaits: Long = 0
+        public var dataWaitTimeouts: Long = 0
+        public var dataWaitNanosTotal: Long = 0
+        public var evaluationsWhilePending: Map<Dataset, Long> = emptyMap()
 
-        public fun build(): RevoktStatus = RevoktStatus(this)
+        public fun build(): RevoktCounters = RevoktCounters(this)
     }
 
     private companion object {

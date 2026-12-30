@@ -5,7 +5,7 @@ package dev.revokt.engine.update
 
 import dev.revokt.ClubcardCorpus
 import dev.revokt.CrliteChannel
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.c2sp.C2spIndex
 import dev.revokt.engine.store.GenerationNames
 import dev.revokt.engine.update.UpdateFixtures.deltaRecord
@@ -141,7 +141,7 @@ class BuildIndexTest {
 
     /** `INDEX_INCONSISTENT` for the full-filter count: not exactly one full filter in the channel. */
     private fun IndexBuild.Refused.assertFullCount() {
-        assertEquals(SyncFailure.INDEX_INCONSISTENT, failure, detail)
+        assertEquals(SyncStopReason.INDEX_INCONSISTENT, stopReason, detail)
         assertTrue("full filters, not 1" in detail, detail)
     }
 
@@ -176,7 +176,7 @@ class BuildIndexTest {
             )
         for (records in cases) {
             val r = refused(buildIndex(records, CrliteChannel.COMPAT) { error("read ${it.id}") })
-            assertEquals(SyncFailure.INDEX_INCONSISTENT, r.failure, "$records")
+            assertEquals(SyncStopReason.INDEX_INCONSISTENT, r.stopReason, "$records")
             assertTrue(" map to " in r.detail || " is named " in r.detail, r.detail)
         }
     }
@@ -200,7 +200,7 @@ class BuildIndexTest {
         C2spIndex.read(built.index)
         val (over, overBodies) = records(17_474)
         val r = refused(UpdateFixtures.build(over, overBodies))
-        assertEquals(SyncFailure.INDEX_INCONSISTENT, r.failure)
+        assertEquals(SyncStopReason.INDEX_INCONSISTENT, r.stopReason)
         assertEquals("index.bin would be 1048636 bytes, over 1048576", r.detail)
     }
 
@@ -208,7 +208,7 @@ class BuildIndexTest {
     fun `a filter that does not decode is FILTER_UNREADABLE, with the decoder's error`() {
         val bodies = UpdateFixtures.bodies + (deltaRecord.filename to byteArrayOf(4, 0, 0))
         val r = refused(UpdateFixtures.build(listOf(fullRecord, deltaRecord), bodies))
-        assertEquals(SyncFailure.FILTER_UNREADABLE, r.failure)
+        assertEquals(SyncStopReason.FILTER_UNREADABLE, r.stopReason)
         assertNotNull(r.cause)
     }
 
@@ -237,7 +237,7 @@ class BuildIndexTest {
             val bodies = UpdateFixtures.bodies + (deltaRecord.filename to bad)
             val records = listOf(fullRecord, deltaRecord)
             val whole = refused(UpdateFixtures.build(records, bodies))
-            assertEquals(SyncFailure.FILTER_UNREADABLE, whole.failure)
+            assertEquals(SyncStopReason.FILTER_UNREADABLE, whole.stopReason)
             val coverage =
                 buildIndex(records, CrliteChannel.COMPAT, FilterRead.COVERAGE) { bodies.getValue(it.filename) }
             val intact = UpdateFixtures.built(records, UpdateFixtures.bodies + (deltaRecord.filename to good))
@@ -251,7 +251,7 @@ class BuildIndexTest {
                     bodies.getValue(it.filename)
                 },
             )
-        assertEquals(SyncFailure.FILTER_UNREADABLE, r.failure)
+        assertEquals(SyncStopReason.FILTER_UNREADABLE, r.stopReason)
         assertNotNull(r.cause)
     }
 

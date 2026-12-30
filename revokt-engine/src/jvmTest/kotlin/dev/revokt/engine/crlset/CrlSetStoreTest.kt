@@ -6,8 +6,8 @@ package dev.revokt.engine.crlset
 import dev.revokt.ChromeCrlSet
 import dev.revokt.Dataset
 import dev.revokt.Freshness
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.store.InMemoryStorage
 import dev.revokt.engine.store.Pointer
 import dev.revokt.engine.store.PointerJson
@@ -250,7 +250,7 @@ class CrlSetStoreTest {
         f.serve(crx101)
         storage.writeFails += "crlset/full/current"
         val failed = f.sync(now + 1_000).result
-        assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, failed.stopReason)
         assertEquals("101", f.live()!!.generationId, "published before the flip")
         assertEquals(Pointer(n100, null), pointer(f))
         assertEquals(100L, f.updater()!!.watermarkMillis)
@@ -276,7 +276,7 @@ class CrlSetStoreTest {
         val crx101 = CrlSetFixture.crx(101)
         f.serve(crx101)
         storage.writeFails += "crlset/full/updater.json"
-        assertEquals(SyncFailure.STORE_FAILED, f.sync(now + 1_000).result.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, f.sync(now + 1_000).result.stopReason)
         assertEquals(CrlSetFixture.sha256Hex(crx101), pointer(f).live)
         assertEquals(100L, f.updater()!!.watermarkMillis, "the failure record keeps the old watermark")
         f.check = {
@@ -310,7 +310,7 @@ class CrlSetStoreTest {
                 .response(204)
         }
         val run = f.sync(now + 8 * 3_600_000L)
-        assertEquals(SyncFailure.STORE_FAILED, run.result.failure, "${run.result}")
+        assertEquals(SyncStopReason.STORE_FAILED, run.result.stopReason, "${run.result}")
         assertEquals(100L, f.updater()!!.watermarkMillis)
     }
 
@@ -323,7 +323,7 @@ class CrlSetStoreTest {
         f.serve(CrlSetFixture.crx(101))
         storage.writeFails += "crlset/full/updater.json"
         val run = f.sync(now + 8 * 3_600_000L)
-        assertEquals(SyncFailure.STORE_FAILED, run.result.failure, "${run.result}")
+        assertEquals(SyncStopReason.STORE_FAILED, run.result.stopReason, "${run.result}")
         assertEquals(100L, f.updater()!!.watermarkMillis)
         // Without the fault the same sync repairs it.
         assertEquals(SyncOutcome.UNCHANGED, f.sync(now + 16 * 3_600_000L).result.outcome)
@@ -508,14 +508,14 @@ class CrlSetStoreTest {
         val crx101 = CrlSetFixture.crx(101)
         f.serve(crx101)
         storage.writeFails += "crlset/full/current"
-        assertEquals(SyncFailure.STORE_FAILED, f.sync(now + 1_000).result.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, f.sync(now + 1_000).result.stopReason)
         storage.inner.write(key(CrlSetFixture.sha256Hex(crx101)), ByteArray(5))
         f.check = {
             dev.revokt.engine.fetch
                 .response(204)
         }
         val refused = f.sync(now + 8 * 3_600_000L)
-        assertEquals(SyncFailure.STORE_FAILED, refused.result.failure, "${refused.result}")
+        assertEquals(SyncStopReason.STORE_FAILED, refused.result.stopReason, "${refused.result}")
         assertEquals(Pointer(n100, null), pointer(f))
         assertEquals(100L, f.updater()!!.watermarkMillis)
         // A 302 with a newer verified CRLSet installs normally.
@@ -587,7 +587,7 @@ class CrlSetStoreTest {
         f.serve(crx)
         val run = f.sync()
         storage.onRead = {}
-        assertEquals(SyncFailure.INTERNAL_ERROR, run.result.failure, "${run.result}")
+        assertEquals(SyncStopReason.INTERNAL_ERROR, run.result.stopReason, "${run.result}")
         assertTrue(run.result.cause is dev.revokt.engine.update.InstallCancelled)
         assertNull(storage.inner.read(key), "no staging write after the signal")
         assertTrue(f.store.pointer() !is StoreRead.Found)

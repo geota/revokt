@@ -55,7 +55,7 @@ passes by construction.
 - **`http` on Android.** Android's `HttpsURLConnection` answers a 407 from the VM-global `Authenticator.getDefault()`
   with no per-connection suppression (§10 residual 12), which is why the OkHttp fetcher is preferred.
 - **`cache(null)` on the OkHttp fetcher.** A consumer disk cache would serve the first ETag-less request, on a fresh
-  install or after `resetState()`, from its own max-age.
+  install or after `resetStoredData()`, from its own max-age.
 
 ## 5.1 Common flow
 
@@ -150,7 +150,7 @@ Firefox polls on one 24 h timer plus Push broadcasts, never two schedulers, and 
 packager. The gate needs its own stored time, `datasetLastSuccessAtMillis`: `lastVerifiedAtMillis` advances only on an
 install, so production's polls, which end `UNCHANGED` on a timestamp match, would never close the gate, and the attempt
 times also move on `SKIPPED` and `FAILED`, so a failure would close it. A trigger that is not due produces no
-`SyncResult`, so the gate adds no `SyncOutcome` or `SyncFailure`, and an explicit `sync()` is never gated because the
+`SyncResult`, so the gate adds no `SyncOutcome` or `SyncStopReason`, and an explicit `sync()` is never gated because the
 caller asked. A stored time after `now` leaves the trigger due so that a clock set back cannot hold the triggers off.
 The gate's interval is `POLL_INTERVAL` − 1 h because WorkManager may run the 6 h periodic worker up to its 1 h flex
 early; gated at the full interval, that run would skip and the next would be a period later, so an app whose process
@@ -221,7 +221,7 @@ each process's 6th to 15th, with the JIT on; interpreted is the median of 24 loa
 (`-Xusejit:false`). `compat` is the corpus's real full filter beside 52 synthetic deltas of the measured mean size;
 `default` is synthetic, a 6 MB full and 52 deltas of 242 KB: the shapes `StoreLoadTimeTest` measures on HotSpot.
 An emulator on a fast host, measured at min-api 26, is still a lower bound for the physical API 28 device the core's §6.4 measures
-`AWAIT_DATA_<CHANNEL>` on. Of each interpreted load, `prepare`'s decode is about 168 ms on `compat` and 296 ms on
+`INITIAL_DATA_WAIT_<CHANNEL>` on. Of each interpreted load, `prepare`'s decode is about 168 ms on `compat` and 296 ms on
 `default`, and steps 1 to 4 about 21 and 34 ms, of which re-hashing the generation file and every blob alone takes
 about 11 and 18 ms. Building `GenerationFiles` from the bytes step 3 hashed, without a second copy and hash, takes
 about 6 to 7 ms off Load on `compat` and 14 to 15 ms on `default` in every column, measured interleaved against the

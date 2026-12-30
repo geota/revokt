@@ -213,10 +213,10 @@ class RevoktOkHttpTest {
         second: OkHttpClient = client,
     ): Int {
         val server = twoHostServer()
-        val before = revokt.status().evaluations
+        val before = revokt.counters().evaluations
         assertEquals("ok", client.getHttp2("https://${TestPki.HOST_A}:${server.port}/a"))
         assertEquals("ok", second.getHttp2("https://${TestPki.HOST_B}:${server.port}/b"))
-        return (revokt.status().evaluations - before).toInt()
+        return (revokt.counters().evaluations - before).toInt()
     }
 
     @Test
@@ -227,10 +227,10 @@ class RevoktOkHttpTest {
         assertEquals("ok", client.getHttp2("https://${TestPki.HOST_A}:${server.port}/a"))
         val thrown = assertFailsWith<IOException> { client.get("https://${TestPki.HOST_B}:${server.port}/b") }
         assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
-        assertEquals(2L, revokt.status().evaluations)
+        assertEquals(2L, revokt.counters().evaluations)
         assertEquals(1, server.requestCount, "nothing is sent to the refused host")
         assertEquals("ok", client.get("https://${TestPki.HOST_A}:${server.port}/a"))
-        assertEquals(2L, revokt.status().evaluations, "the first host's connection is still in use")
+        assertEquals(2L, revokt.counters().evaluations, "the first host's connection is still in use")
     }
 
     @Test
@@ -279,8 +279,8 @@ class RevoktOkHttpTest {
         drainListeners()
         val event = events.single()
         assertEquals(Rule.NO_ISSUER, assertIs<Verdict.Rejected>(event.verdict).rejectingRule)
-        assertEquals(1L, revokt.status().wouldRejects.getValue(Rule.NO_ISSUER))
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().wouldRejects.getValue(Rule.NO_ISSUER))
+        assertEquals(1L, revokt.counters().evaluations)
     }
 
     @Test
@@ -292,7 +292,7 @@ class RevoktOkHttpTest {
         assertEquals("ok", client.get(url))
         client.connectionPool.evictAll()
         assertEquals("ok", client.get(url))
-        assertEquals(1L, revokt.status().evaluations, "the second connection resumed the first one's session")
+        assertEquals(1L, revokt.counters().evaluations, "the second connection resumed the first one's session")
         revokt.enforcement = Enforcement.ENFORCE
         assertEquals("ok", client.get(url), "the pooled connection is used until it closes")
         client.connectionPool.evictAll()
@@ -310,8 +310,8 @@ class RevoktOkHttpTest {
         assertEquals("ok", replaced.get("https://127.0.0.1:${server.port}/"))
         assertNull(replaced.revoktTrustManager())
         assertEquals(1, plain.serverChecks.size, "the later factory's trust manager handshook")
-        assertEquals(0L, revokt.status().evaluations)
-        UnevaluatedReason.entries.forEach { assertEquals(0L, revokt.status().unevaluated.getValue(it), "$it") }
+        assertEquals(0L, revokt.counters().evaluations)
+        UnevaluatedReason.entries.forEach { assertEquals(0L, revokt.counters().unevaluated.getValue(it), "$it") }
         // withRevokt is the terminal form: it wires the client another module configured.
         assertSame(revokt.trustManager, replaced.withRevokt(revokt).revoktTrustManager())
     }
@@ -439,13 +439,13 @@ class RevoktOkHttpTest {
         val second = OkHttpClient().withRevokt(revokt)
         assertSame(revokt.trustManager, first.revoktTrustManager())
         assertSame(revokt.trustManager, second.revoktTrustManager())
-        assertEquals(1, revokt.status().trustManagerCount)
+        assertEquals(1, revokt.counters().trustManagerCount)
         val delegate = delegate()
         val third = OkHttpClient.Builder().revokt(revokt, delegate).build()
         val fourth = OkHttpClient.Builder().revokt(revokt, delegate).build()
         assertSame(revokt.trustManager(delegate), third.revoktTrustManager())
         assertSame(third.revoktTrustManager(), fourth.revoktTrustManager())
-        assertEquals(2, revokt.status().trustManagerCount)
+        assertEquals(2, revokt.counters().trustManagerCount)
     }
 
     @Test
@@ -461,7 +461,7 @@ class RevoktOkHttpTest {
         }
         val requests = List(4) { assertNotNull(server.takeRequest(10, TimeUnit.SECONDS)) }
         assertEquals(listOf("/1" to 0, "/1" to 0, "/2" to 1, "/2" to 1), requests.map { it.path to it.sequenceNumber })
-        assertEquals(2L, revokt.status().evaluations, "one evaluation for each host")
+        assertEquals(2L, revokt.counters().evaluations, "one evaluation for each host")
         drainListeners()
         assertEquals(listOf<String?>(TestPki.HOST_A, TestPki.HOST_B), events.map { it.host })
     }
@@ -490,7 +490,7 @@ class RevoktOkHttpTest {
         assertFalse(first.isDone, "the first call was still waiting for its answer")
         release.countDown()
         assertEquals("ok", first.get(10, TimeUnit.SECONDS))
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
         assertEquals(1, client.connectionPool.connectionCount())
     }
 

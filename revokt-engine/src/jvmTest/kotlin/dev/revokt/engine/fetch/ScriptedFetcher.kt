@@ -8,7 +8,7 @@ import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.HttpFetcher
 import dev.revokt.MozillaRemoteSettings
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.json.Json
 import dev.revokt.engine.json.JsonObject
 import kotlinx.coroutines.CoroutineDispatcher
@@ -56,16 +56,16 @@ internal fun client(
 internal fun json(text: String): JsonObject = Json.parse(text.encodeToByteArray()) as JsonObject
 
 /**
- * The result as a [ClientResult.Failed] with [failure], whose detail holds [detail] when given: the detail is what
+ * The result as a [ClientResult.Failed] with [stopReason], whose detail holds [detail] when given: the detail is what
  * tells one failure of an exchange (a throw, a timeout, a status, an oversize body) from another under one fetch's
  * code.
  */
 internal fun ClientResult<*>.assertFailed(
-    failure: SyncFailure,
+    stopReason: SyncStopReason,
     detail: String? = null,
 ): ClientResult.Failed {
-    val failed = assertIs<ClientResult.Failed>(this, "expected $failure, got $this")
-    assertEquals(failure, failed.failure, failed.detail)
+    val failed = assertIs<ClientResult.Failed>(this, "expected $stopReason, got $this")
+    assertEquals(stopReason, failed.stopReason, failed.detail)
     if (detail != null) assertTrue(detail in failed.detail, "expected \"$detail\" in: ${failed.detail}")
     return failed
 }

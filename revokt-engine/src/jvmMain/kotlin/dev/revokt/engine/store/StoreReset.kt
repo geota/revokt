@@ -6,7 +6,7 @@
 package dev.revokt.engine.store
 
 /**
- * `resetState()`'s delete (spec §4): every key [StorageBackend.names] lists but `store.version`, which therefore stays,
+ * `resetStoredData()`'s delete (spec §4): every key [StorageBackend.names] lists but `store.version`, which therefore stays,
  * so the store is still a revokt store of this layout; `.lock` is never listed, and the backend refuses it. Each
  * dataset's pointer goes first, then the generation files, then the blobs, then the rest (`updater.json` among them), so
  * a crash part-way leaves no pointer naming a file that is gone and no generation file naming a blob that is gone (the

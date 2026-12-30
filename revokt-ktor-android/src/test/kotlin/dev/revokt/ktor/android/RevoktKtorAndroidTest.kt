@@ -183,7 +183,7 @@ class RevoktKtorAndroidTest {
         assertEquals(OK_TEXT, client.fetch(server.url("127.0.0.1", "/ok")))
         val thrown = assertFailsWith<IOException> { client.fetch(server.url("localhost", "/ok")) }
         assertEquals(Rule.DISTRUST_CONDITION to setOf(false), rejection(thrown))
-        assertEquals(2L, revokt.status().evaluations)
+        assertEquals(2L, revokt.counters().evaluations)
         assertEquals(1, server.hits("/ok"))
     }
 
@@ -207,26 +207,26 @@ class RevoktKtorAndroidTest {
         // JvmPlatformTrust reads the store when the default trust manager is first made, under the properties below.
         val revokt = withTestCaAsPlatformTrust(dir) { builder().build().also { track(it).trustManager } }
         revokt.start()
-        val before = revokt.status().trustManagerCount
+        val before = revokt.counters().trustManagerCount
         val client = track(HttpClient(Android) { revokt(revokt) })
         assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
-        assertEquals(before, revokt.status().trustManagerCount)
-        assertEquals(1L, revokt.status().evaluations, "revokt's trust manager decided the handshake")
+        assertEquals(before, revokt.counters().trustManagerCount)
+        assertEquals(1L, revokt.counters().evaluations, "revokt's trust manager decided the handshake")
     }
 
     @Test
     fun `an explicit delegate is one further trust manager, which decides the handshake`() {
         val revokt = builder().started()
-        val before = revokt.status().trustManagerCount
+        val before = revokt.counters().trustManagerCount
         val delegate = TestPki.recordingTrustManager()
         val client = track(HttpClient(Android) { revokt(revokt, delegate) })
-        assertEquals(before + 1, revokt.status().trustManagerCount)
+        assertEquals(before + 1, revokt.counters().trustManagerCount)
         assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
         assertEquals(1, delegate.serverChecks.size, "revokt's flow step 1 ran the delegate")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
         // A second client over the same delegate shares that instance.
         track(HttpClient(Android) { revokt(revokt, delegate) })
-        assertEquals(before + 1, revokt.status().trustManagerCount)
+        assertEquals(before + 1, revokt.counters().trustManagerCount)
     }
 
     @Test
@@ -243,7 +243,7 @@ class RevoktKtorAndroidTest {
             )
         assertEquals(OK_TEXT, earlier.fetch(server.url("/ok")))
         assertEquals(0, plain.serverChecks.size, "revokt's socket factory replaced the earlier one")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
 
         val later =
             track(
@@ -254,7 +254,7 @@ class RevoktKtorAndroidTest {
             )
         assertEquals(OK_TEXT, later.fetch(server.url("/ok")))
         assertEquals(1, plain.serverChecks.size, "the later block's socket factory handshook")
-        assertEquals(1L, revokt.status().evaluations, "revokt evaluated nothing for the later client")
+        assertEquals(1L, revokt.counters().evaluations, "revokt evaluated nothing for the later client")
     }
 
     @Test
@@ -282,7 +282,7 @@ class RevoktKtorAndroidTest {
         // Plain first: its connection sits in HttpURLConnection's pool when the wired client asks the same host.
         assertEquals(OK_TEXT, plainClient.fetch(server.url("/ok")))
         assertEquals(OK_TEXT, wired.fetch(server.url("/ok")))
-        assertEquals(1L, revokt.status().evaluations, "the wired client handshook, and revokt evaluated it")
+        assertEquals(1L, revokt.counters().evaluations, "the wired client handshook, and revokt evaluated it")
         // Then plain again over a pool holding both: it rides its own connection, never the wired one.
         assertEquals(OK_TEXT, plainClient.fetch(server.url("/ok")))
         val ports = synchronized(server.seen) { server.seen.map { it.clientPort } }
@@ -290,7 +290,7 @@ class RevoktKtorAndroidTest {
         assertTrue(ports[1] != ports[0], "the wired request opened a connection of its own: $ports")
         assertEquals(ports[0], ports[2], "the plain client reused its own connection, not the wired one: $ports")
         assertEquals(1, plain.serverChecks.size, "one plain handshake")
-        assertEquals(1L, revokt.status().evaluations)
+        assertEquals(1L, revokt.counters().evaluations)
     }
 
     @Test
@@ -318,7 +318,7 @@ class RevoktKtorAndroidTest {
         val revokt =
             track(
                 builder(Enforcement.OBSERVE, needsData)
-                    .awaitDataMillis(30_000)
+                    .initialDataWaitMillis(30_000)
                     .remoteSettings(MozillaRemoteSettings.DEFAULT)
                     .http(feed)
                     .build(),
@@ -332,11 +332,11 @@ class RevoktKtorAndroidTest {
         Thread.sleep(WAIT_PROBE_MILLIS)
         assertFalse(request.isDone, "the request waited for the held start task")
         assertEquals(0, server.hits("/ok"))
-        assertEquals(0L, revokt.status().evaluations)
+        assertEquals(0L, revokt.counters().evaluations)
         feed.release.countDown()
         assertEquals(OK_TEXT, request.get(10, TimeUnit.SECONDS))
-        assertEquals(1L, revokt.status().readinessWaits, "one wait at flow step 0")
-        assertEquals(0L, revokt.status().readinessTimeouts, "it ended with the start task, not at dataDeadline")
+        assertEquals(1L, revokt.counters().dataWaits, "one wait at flow step 0")
+        assertEquals(0L, revokt.counters().dataWaitTimeouts, "it ended with the start task, not at dataDeadline")
         starter.join(10_000)
     }
 
@@ -468,7 +468,7 @@ class RevoktKtorAndroidTest {
     }
 
     /**
-     * [Revokt.start] on its own thread, which joins the start task up to `awaitData`; returns once the instance is
+     * [Revokt.start] on its own thread, which joins the start task up to `initialDataWait`; returns once the instance is
      * `STARTED`, so a handshake on the caller's thread runs while the start task is held.
      */
     private fun Revokt.startInBackground(): Thread {

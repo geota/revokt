@@ -16,8 +16,8 @@ import dev.revokt.Verdict
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.runtime.Listeners
+import dev.revokt.engine.runtime.LiveCounters
 import dev.revokt.engine.runtime.PlatformChain
-import dev.revokt.engine.runtime.StatusCounters
 import dev.revokt.engine.walker.ExpectedWalk
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.testing.FixtureCert
@@ -114,7 +114,7 @@ internal enum class PlatformRoute {
             rig: EvaluatorRig,
             path: List<ByteArray>,
         ): Verdict {
-            val counters = StatusCounters()
+            val counters = LiveCounters()
             val certificates = path.map { der -> FakeX509Certificate({ der }) }
             return rig.handshakes(counters, Listeners(counters)).evaluate(
                 arrayOf(certificates[0]),

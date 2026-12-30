@@ -7,8 +7,8 @@ package dev.revokt.engine.update
 
 import dev.revokt.Dataset
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.fetch.json
 import dev.revokt.engine.fetch.ok
@@ -112,7 +112,7 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
         next(server, listOf(full, delta, delta2))
         server.signature = Server(records = listOf(full.json())).sign()
         val now = ts2 + hour
-        sync(server, now = now).assert(SyncFailure.SIGNATURE_INVALID)
+        sync(server, now = now).assert(SyncStopReason.SIGNATURE_INVALID)
         // One x5u fetch for both: the sync's verifier validated it once (§7.1, one result per URL per sync).
         assertEquals(
             listOf(monitor, server.sinceUrl(ts), x5u, server.changesetUrl),
@@ -128,7 +128,7 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
         val server = installedFirst()
         next(server, listOf(full, delta, delta2))
         server.overrides[server.sinceUrl(ts)] = { response(500) }
-        sync(server, now = ts2 + hour).assert(SyncFailure.CHANGESET_FETCH).also {
+        sync(server, now = ts2 + hour).assert(SyncStopReason.CHANGESET_FETCH).also {
             assertEquals(500, it.result.httpStatus)
         }
         assertEquals(listOf(monitor, server.sinceUrl(ts)), server.fetcher.requests.map { it.url })
@@ -140,7 +140,7 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
         server.overrides[server.sinceUrl(ts)] = { response(500) }
         // Each a poll interval apart, past the failure backoff the previous one left.
         val at = (1..4).map { ts + it * 7 * hour }
-        for (now in at.take(3)) sync(server, now = now).assert(SyncFailure.CHANGESET_FETCH)
+        for (now in at.take(3)) sync(server, now = now).assert(SyncStopReason.CHANGESET_FETCH)
         assertEquals(3, sourceRecord(at[2]).consecutiveFailures)
         server.overrides.remove(server.sinceUrl(ts))
         sync(server, now = at[3]).assert(SyncOutcome.UNCHANGED)
@@ -187,7 +187,7 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
         next(server, listOf(full2, delta2))
         server.overrides[attachments + delta2.location] = { response(404) }
         val before = storage.names()
-        sync(server, now = ts2 + hour).assert(SyncFailure.ATTACHMENT_FETCH)
+        sync(server, now = ts2 + hour).assert(SyncStopReason.ATTACHMENT_FETCH)
         assertEquals(before + store.blobKey(full2.body.toByteString().sha256()), storage.names())
         assertEquals(name1, liveName())
         server.overrides.clear()
@@ -210,7 +210,7 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
         val before = storage.names()
         val failures =
             listOf(ts2 + hour, ts2 + 3 * hour).sumOf { now ->
-                sync(server, now = now, engine = throwing).assert(SyncFailure.ENGINE_FAILED).storeFailures
+                sync(server, now = now, engine = throwing).assert(SyncStopReason.ENGINE_FAILED).storeFailures
             }
         assertEquals(2, failures, "each sync-time prepare throw counts a store failure")
         assertTrue(storage.names().containsAll(before), "nothing deleted")
@@ -226,7 +226,7 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
     fun `#201 - a retried flip whose stored delta rotted in between fetches it again in the heal-install`() {
         val server = Server()
         storage.failWrite = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
-        sync(server).assert(SyncFailure.STORE_FAILED)
+        sync(server).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         val key = store.blobKey(delta.body.toByteString().sha256())
         storage.inner.write(key, delta.body.copyOf().also { it[it.size - 1] = (it.last() + 1).toByte() })
@@ -266,7 +266,7 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
         val bodies = records.associate { it.location to it.body }
         val server = Server(records = records.map { it.json() }, bodies = bodies)
         val throwing = UpdateFixtures.TestEngine().apply { onPrepare = { throw IllegalArgumentException("corrupt") } }
-        sync(server, engine = throwing).assert(SyncFailure.ENGINE_FAILED)
+        sync(server, engine = throwing).assert(SyncStopReason.ENGINE_FAILED)
         val orphan = store.generationNames().single()
         assertNull(liveName())
         val key = store.blobKey(delta.body.toByteString().sha256())
@@ -292,7 +292,7 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
         // The second generation flips, then its updater json write fails: the pointer names it, the cursor stays ts.
         next(server, listOf(full, delta, delta2))
         storage.failWrite = { if (it.endsWith("updater.json")) IllegalStateException("updater") else null }
-        sync(server, now = ts2 + hour).assert(SyncFailure.STORE_FAILED)
+        sync(server, now = ts2 + hour).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         assertEquals("$ts2/${delta2.id}", stored(liveName()).generationId)
         assertEquals(ts, sourceRecord(ts2 + hour).lastVerifiedLastModified)
@@ -349,23 +349,23 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
 
     @Test
     fun `a _since changeset whose x5u fetch fails is X5U_FETCH without a reset`() =
-        neverResets(SyncFailure.X5U_FETCH) { it.overrides[x5u] = { response(500) } }
+        neverResets(SyncStopReason.X5U_FETCH) { it.overrides[x5u] = { response(500) } }
 
     @Test
     fun `a _since changeset whose x5u is not PEM is X5U_CHAIN without a reset`() =
-        neverResets(SyncFailure.X5U_CHAIN, "FRAMING") { it.pem = "not a PEM chain" }
+        neverResets(SyncStopReason.X5U_CHAIN, "FRAMING") { it.pem = "not a PEM chain" }
 
     @Test
     fun `a _since changeset whose x5u chain fails is X5U_CHAIN without a reset`() =
-        neverResets(SyncFailure.X5U_CHAIN) { it.pem = pem(served.take(2)) }
+        neverResets(SyncStopReason.X5U_CHAIN) { it.pem = pem(served.take(2)) }
 
     @Test
     fun `a _since changeset whose x5u is outside its validity is CLOCK_SKEW without a reset`() =
-        neverResets(SyncFailure.CLOCK_SKEW, now = millis("2051-01-01T00:00:00Z")) {}
+        neverResets(SyncStopReason.CLOCK_SKEW, now = millis("2051-01-01T00:00:00Z")) {}
 
     /**
      * A `_since` changeset signed with [signatures] as its `metadata.signatures` fails with a failure whose detail
-     * holds [failure], and the sync fetches the whole collection once, which verifies and installs.
+     * holds [stopReason], and the sync fetches the whole collection once, which verifies and installs.
      */
     private fun resetsOnce(
         failure: String,
@@ -389,12 +389,12 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
     }
 
     /**
-     * A `_since` changeset whose x5u fails after [arm] ends the sync with [failure], logged with [detail] when given:
+     * A `_since` changeset whose x5u fails after [arm] ends the sync with [stopReason], logged with [detail] when given:
      * the whole collection is never fetched (the sync's verifier would reuse the failed x5u, §7.1), and nothing
      * advances.
      */
     private fun neverResets(
-        failure: SyncFailure,
+        stopReason: SyncStopReason,
         detail: String? = null,
         now: Long = ts2 + hour,
         arm: (Server) -> Unit,
@@ -403,11 +403,11 @@ internal class CrliteDeltaSyncTest : CrliteDeltaFixture() {
         next(server, listOf(full, delta, delta2))
         arm(server)
         val run = sync(server, now = now)
-        assertEquals(SyncOutcome.FAILED to failure, run.result.outcome to run.result.failure, "${run.result}")
+        assertEquals(SyncOutcome.FAILED to stopReason, run.result.outcome to run.result.stopReason, "${run.result}")
         if (detail !=
             null
         ) {
-            assertTrue(recording.messages.any { "$failure: $detail" in it.second }, "${recording.messages}")
+            assertTrue(recording.messages.any { "$stopReason: $detail" in it.second }, "${recording.messages}")
         }
         assertEquals(listOf(monitor, server.sinceUrl(ts), x5u), server.fetcher.requests.map { it.url })
         assertFalse(recording.messages.any { "fetching the whole collection" in it.second })
