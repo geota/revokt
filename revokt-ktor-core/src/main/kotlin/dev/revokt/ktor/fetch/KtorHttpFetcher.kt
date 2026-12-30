@@ -96,6 +96,7 @@ public class KtorHttpFetcher internal constructor(
         refusal()?.let { throw IllegalArgumentException(it) }
     }
 
+    @Throws(IOException::class)
     override fun fetch(request: FetchRequest): FetchResponse {
         // build() refuses these clients, but a fetcher wrapped in another HttpFetcher reaches build() unchecked.
         refusal()?.let { throw IOException(it) }

@@ -112,6 +112,7 @@ public class RevoktTrustManager internal constructor(
     /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
     internal val platformDelegate: X509TrustManager get() = delegate
 
+    @Throws(CertificateException::class)
     override fun checkServerTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
@@ -120,6 +121,7 @@ public class RevoktTrustManager internal constructor(
         afterPlatform(chain, null, waits = false)
     }
 
+    @Throws(CertificateException::class)
     override fun checkServerTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
@@ -140,6 +142,7 @@ public class RevoktTrustManager internal constructor(
         afterPlatform(chain, host, waits = true, platform = stepFour(owner.config, delegate, chain))
     }
 
+    @Throws(CertificateException::class)
     override fun checkServerTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
@@ -231,11 +234,13 @@ public class RevoktTrustManager internal constructor(
         hostname2: String?,
     ): Boolean = owner.config.platformTrust.isSameTrustConfiguration(delegate, hostname1, hostname2)
 
+    @Throws(CertificateException::class)
     override fun checkClientTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
     ): Unit = delegate.checkClientTrusted(chain, authType)
 
+    @Throws(CertificateException::class)
     override fun checkClientTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
@@ -245,6 +250,7 @@ public class RevoktTrustManager internal constructor(
         if (e != null) e.checkClientTrusted(chain, authType, socket) else delegate.checkClientTrusted(chain, authType)
     }
 
+    @Throws(CertificateException::class)
     override fun checkClientTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,

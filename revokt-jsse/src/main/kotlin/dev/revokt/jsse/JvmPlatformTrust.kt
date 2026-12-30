@@ -12,6 +12,7 @@ import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.security.KeyStore
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509ExtendedTrustManager
@@ -56,12 +57,14 @@ public class JvmPlatformTrust : PlatformTrust {
 
     override fun requiresExtendedDelegate(): Boolean = true
 
+    @Throws(CertificateException::class)
     override fun verifiedChain(
         delegate: X509TrustManager,
         chain: Array<X509Certificate>,
         host: String?,
     ): List<X509Certificate>? = null
 
+    @Throws(CertificateException::class)
     override fun cleanedChain(
         delegate: X509TrustManager,
         chain: Array<X509Certificate>,

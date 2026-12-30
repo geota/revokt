@@ -16,6 +16,7 @@ import dev.revokt.jsse.fetch.HttpsUrlConnectionFetch
 import dev.revokt.jsse.fetch.JdkOnly
 import dev.revokt.jsse.fetch.ProxyOnlyAuthenticator
 import dev.revokt.jsse.fetch.RefusingHostnameVerifier
+import java.io.IOException
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocketFactory
 
@@ -76,6 +77,7 @@ public class JdkHttpFetcher internal constructor(
         }
     }
 
+    @Throws(IOException::class)
     override fun fetch(request: FetchRequest): FetchResponse =
         HttpsUrlConnectionFetch.fetch(
             request,

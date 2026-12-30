@@ -571,11 +571,6 @@ public abstract interface class dev/revokt/PlatformTrust {
 	public abstract fun verifiedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
 }
 
-public final class dev/revokt/PlatformTrust$DefaultImpls {
-	public static fun canonicalSubject (Ldev/revokt/PlatformTrust;[B)Ljava/lang/String;
-	public static fun systemAnchors (Ldev/revokt/PlatformTrust;)Ldev/revokt/SystemAnchors;
-}
-
 public final class dev/revokt/PolicyDiagnostic {
 	public synthetic fun <init> (Ldev/revokt/PolicyDiagnostic$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -650,10 +645,6 @@ public final class dev/revokt/RevoktLimits {
 public abstract interface class dev/revokt/RevoktListener {
 	public fun onStateChanged (Ldev/revokt/RevoktState;)V
 	public abstract fun onVerdict (Ldev/revokt/RevoktEvent;)V
-}
-
-public final class dev/revokt/RevoktListener$DefaultImpls {
-	public static fun onStateChanged (Ldev/revokt/RevoktListener;Ldev/revokt/RevoktState;)V
 }
 
 public abstract interface class dev/revokt/RevoktLogger {

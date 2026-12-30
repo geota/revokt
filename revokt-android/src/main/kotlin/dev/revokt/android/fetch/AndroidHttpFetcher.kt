@@ -14,6 +14,7 @@ import dev.revokt.HttpFetcher
 import dev.revokt.RevoktInternalApi
 import dev.revokt.android.fetch.HostVerifier
 import dev.revokt.jsse.fetch.HttpsUrlConnectionFetch
+import java.io.IOException
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocketFactory
 
@@ -48,6 +49,7 @@ public class AndroidHttpFetcher internal constructor(
     /** A fetcher over the platform's default TLS. */
     public constructor() : this(HttpsURLConnection::getDefaultSSLSocketFactory)
 
+    @Throws(IOException::class)
     override fun fetch(request: FetchRequest): FetchResponse =
         HttpsUrlConnectionFetch.fetch(
             request,

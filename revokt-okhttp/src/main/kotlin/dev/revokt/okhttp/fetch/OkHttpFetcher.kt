@@ -109,6 +109,7 @@ public class OkHttpFetcher(
         }
     }
 
+    @Throws(IOException::class)
     override fun fetch(request: FetchRequest): FetchResponse {
         // build() refuses this fetcher, but one wrapped in another HttpFetcher reaches build() unchecked.
         if (!defaultVerifier) {

@@ -33,6 +33,7 @@ public interface PlatformTrust {
      * server sent: revokt does not verify it again, and takes the last certificate for the root wherever it can
      * (`trust-managers.md` "What a delegate returns").
      */
+    @Throws(CertificateException::class)
     public fun verifiedChain(
         delegate: X509TrustManager,
         chain: Array<X509Certificate>,
