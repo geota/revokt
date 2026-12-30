@@ -325,7 +325,8 @@ Name constraints follow Firefox's mozilla::pkix ([name-constraints.md](../spec/n
 `pkixnames.cpp` at `cac25a6`): directoryName and rfc822Name subtrees are evaluated, the subject's emailAddress attributes stand in
 for a missing subjectAltName, and a serverAuth leaf's CN-ID is checked when its subjectAltName has no dNSName or
 iPAddress. Where revokt is stricter than Firefox:
-- the 250,000-comparison bound, which pkix does not have;
+- the 250,000-comparison bound, which pkix does not have; revokt counts only comparisons of a name with a subtree of its form, where
+  webpki counts every subtree it reads;
 - an iPAddress subtree whose mask is not ones then zeros fails, as in webpki, where pkix applies the mask as
   written;
 - a subjectAltName that revokt's reader refuses (an empty one, or a dNSName that is not ASCII) fails under any

@@ -425,6 +425,7 @@ internal class WalkerFuzzRun(
                 keys.isEmpty() || (keys.size == 1 && decision.detail.usedFallback && keys[0].hex() in refKeys),
             ) { "P2: PATH_BUDGET_EXCEEDED with keys $keys" }
         }
+        noPathRevoked(d)
         // P5: the fallback runs once on a walk without a path within FALLBACK_MAX_PRESENTED, else never.
         val pathless = walk !is Walk.Found || walk.path.terminal == TerminalKind.PRELOAD
         val expected = if (pathless && world.presented.size <= RevoktLimits.FALLBACK_MAX_PRESENTED) 1 else 0
@@ -432,6 +433,27 @@ internal class WalkerFuzzRun(
         // P7: no ENGINE_ERROR, which DEFAULT would allow.
         ensure(Rule.ENGINE_ERROR !in d.verdict.firedRules) { "P7: ENGINE_ERROR in ${d.verdict}" }
         ensure(d.verdict.findings.none { it is Finding.EngineError }) { "P7: an EngineError finding: ${d.verdict}" }
+    }
+
+    /**
+     * P2 with no path (§5.1 step 7 "With no path"): `REVOKED` fires exactly when the honest key is revoked, is another
+     * presented certificate's and signed the leaf. A verifier that throws may leave that unsaid, never the reverse.
+     */
+    private fun noPathRevoked(d: Decided) {
+        if (d.decision.path.status != PathStatus.NO_ISSUER) return
+        val presented = certs(world.presented)
+        val leaf = presented.first()
+        val sym = SymVerifier(world.ok, world.unsupported)
+        val issued =
+            presented.drop(1).any {
+                it.spkiHash.hex() == world.honestKey &&
+                    sym.verify(leaf.tbsSigAlg, it.spki, leaf.tbs, leaf.sig) == VerifyResult.VERIFIED
+            }
+        val want = input.revoked && issued
+        val fired = Rule.REVOKED in d.verdict.firedRules
+        ensure(fired == want || (want && input.throwKind != ThrowKind.NONE)) {
+            "P2: no path, the honest key revoked ${input.revoked}, presented and verifying $issued: ${d.verdict}"
+        }
     }
 
     /**

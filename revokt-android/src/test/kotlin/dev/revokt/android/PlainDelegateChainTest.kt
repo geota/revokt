@@ -98,8 +98,8 @@ class PlainDelegateChainTest {
     /**
      * The differential: revokt's return equals OkHttp 5.5.1's (the cleaner B45 follows), and OkHttp 4.12's unless
      * [okhttp4] is false, or both throw (a `CertificateException` here, `SSLPeerUnverifiedException` there, with the same
-     * message). By default 4.12 takes part exactly when every certificate that could sign is a CA, since its only
-     * difference is OkHttp 5's basic-constraints check.
+     * message). By default 4.12 takes part exactly when every certificate that could sign is a CA. Its only difference is
+     * OkHttp 5's basic-constraints check, which a CA fails too when its limit is below the path; no chain of CAs given here has one.
      */
     private fun assertSameAsOkHttp(
         anchors: List<X509Certificate>,
@@ -292,8 +292,47 @@ class PlainDelegateChainTest {
         val presented = listOf(leafOfEndEntity.x509, endEntity.x509)
         assertThrows(CertificateException::class.java) { cleaned(listOf(root.x509), presented) }
         assertSameAsOkHttp(listOf(root.x509), presented, "end-entity signer")
-        // OkHttp 4.12, which has no basic-constraints check, follows it: the one row where the two OkHttp lines differ.
+        // OkHttp 4.12, which has no basic-constraints check, follows it. The two OkHttp lines differ here and under a limited root.
         assertEquals(listOf(leafOfEndEntity.x509, endEntity.x509, root.x509), okhttp(listOf(root.x509), presented))
+    }
+
+    /**
+     * OkHttp 5 holds the root to its own `basicConstraints` when it tests its self-signature, and appends it again and
+     * again when that fails. revokt stops at the root, as OkHttp 4.12 does.
+     */
+    @Test
+    fun `differential - a root whose basicConstraints are below the path ends it once, as OkHttp 4 ends it`() {
+        val limited = pki.root("Limited Root", pathLen = 0)
+        // The root's new key, certified by its old one under the same name.
+        val rollover = pki.issue("Limited Root", limited, ca = true)
+        val sub = pki.issue("Intermediate", limited, ca = true)
+        val plain = pki.root("Root Without Constraints", ca = false)
+        val rows =
+            listOf(
+                "a key rollover" to listOf(pki.issue("leaf.example", rollover, ca = false), rollover, limited),
+                "an intermediate" to listOf(pki.issue("leaf.example", sub, ca = false), sub, limited),
+                "no basicConstraints" to listOf(pki.issue("leaf.example", plain, ca = false), plain),
+            )
+        for ((label, path) in rows) {
+            val expected = path.map { it.x509 }
+            val anchors = expected.takeLast(1)
+            for (presented in listOf(expected.dropLast(1), expected)) {
+                assertEquals(label, expected, okhttp(anchors, presented))
+                val refused =
+                    assertThrows(SSLPeerUnverifiedException::class.java) { OkHttp5.clean(anchors, presented, HOST) }
+                assertTrue(label, refused.message.orEmpty().startsWith("Certificate chain too long"))
+                assertEquals(label, expected, cleaned(anchors, presented))
+            }
+        }
+    }
+
+    @Test
+    fun `a presented certificate past its own basicConstraints is still not followed, whatever the root says`() {
+        val limited = pki.root("Limited Root", pathLen = 0)
+        val endEntity = pki.issue("Intermediate", limited, ca = false)
+        val presented = listOf(pki.issue("leaf.example", endEntity, ca = false).x509, endEntity.x509)
+        assertThrows(CertificateException::class.java) { cleaned(listOf(limited.x509), presented) }
+        assertSameAsOkHttp(listOf(limited.x509), presented, "end-entity signer under a limited root")
     }
 
     @Test

@@ -703,7 +703,8 @@ Appendix A of the spec: what was verified against live sources and reference cod
     (`check_signed_chain_name_constraints`, `verify_cert.rs` 282–300; `check_name_constraints`, `subject_name/mod.rs`
     32–200): dNSName in the name-constraint role (`dns_name.rs` 238–360, the CVE-2025-61727 wildcard rule), iPAddress
     by mask (`ip_address.rs` 110–180), directoryName and URI subtrees failing closed, any other shared form a
-    violation; the comparisons of one build are bounded at 250,000 (`verify_cert.rs` 353). pkix checks nameConstraints
+    violation; the comparisons of one build are bounded at 250,000 (`verify_cert.rs` 353), and a subtree of another form than the
+    name's is charged before it is skipped (`subject_name/mod.rs`, `check_presented_id_conforms_to_constraints`). pkix checks nameConstraints
     before the issuer's other checks (`pkixbuild.cpp` 173–186). From revision 61 revokt follows pkix's
     `pkixnames.cpp`, read 2026-11-19 at `cac25a6`, for the forms and the names presented, and keeps webpki's
     comparison bound and iPAddress mask check:

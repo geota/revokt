@@ -92,10 +92,10 @@ internal class Cert private constructor(
     val nameConstraints: NameConstraints? by lazy { NameConstraints.of(p) }
 
     /** The names it presents to a name constraint above it, read on first use; null when unreadable. */
-    val presentedNames: List<PresentedName>? by lazy { PresentedName.of(p, commonName = false) }
+    val presentedNames: PresentedNames? by lazy { PresentedNames.of(p, commonName = false) }
 
     /** The same as the leaf of a serverAuth request, its CN-ID included ([PresentedName.of]). */
-    val presentedNamesAsServerLeaf: List<PresentedName>? by lazy { PresentedName.of(p, commonName = true) }
+    val presentedNamesAsServerLeaf: PresentedNames? by lazy { PresentedNames.of(p, commonName = true) }
     val isCa: Boolean get() = issuer.isCa
 
     /** Whether [millis] is in the validity period, both ends included (RFC 5280 §4.1.2.5); false when one is unread. */

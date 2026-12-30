@@ -98,7 +98,7 @@ internal object WalkerFixturesJ {
         val disabled =
             Want(
                 PathStatus.NO_ISSUER,
-                Verdicts.NO_ISSUER,
+                Verdicts.NO_ISSUER_HONEST,
                 PathReason.UNSUPPORTED_ALGORITHM,
                 NoIssuerReason.UNANCHORED,
                 notUsed = FallbackReason.DISABLED,

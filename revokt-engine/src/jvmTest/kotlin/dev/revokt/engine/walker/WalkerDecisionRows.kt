@@ -176,7 +176,7 @@ internal object WalkerDecisionRows {
     /**
      * (ac): the walk is `NotFound(NO_CANDIDATE)`, so only the PKIX fallback reaches the honest issuer (§10 residual 1):
      * the harness fallback runs a custom delegate's canonicaliser and finds it, `REVOKED`; disabled it is
-     * `NO_ISSUER(NO_CANDIDATE)`. With the related, anchored attacker CA ahead: `Found` through it alone on both paths
+     * `NO_ISSUER(NO_CANDIDATE)`, and `REVOKED` by the presented issuer's key. With the related, anchored attacker CA ahead: `Found` through it alone on both paths
      * (§10 residuals 1 and 15).
      */
     fun ac(): List<DecisionRow> {
@@ -191,7 +191,8 @@ internal object WalkerDecisionRows {
                     usedFallback = true,
                     path = honestPath.toList(),
                 ),
-                disabled = noIssuer(NoIssuerReason.NO_CANDIDATE, FallbackReason.DISABLED),
+                disabled =
+                    noIssuer(NoIssuerReason.NO_CANDIDATE, FallbackReason.DISABLED, Verdicts.NO_ISSUER_HONEST),
                 fallback = customDelegate(plain),
             ),
             DecisionRow(decoy, found("L", "S", "R", verdict = Verdicts.OTHER_KEY), fallback = customDelegate(decoy)),
@@ -267,7 +268,7 @@ internal object WalkerDecisionRows {
     fun aj(): List<DecisionRow> =
         WalkerFixturesS1ToAj.aj().map { f ->
             val reason = f.walk.reason ?: error("$f: (aj) is NotFound")
-            DecisionRow(f, noIssuer(reason), honest = "U1")
+            DecisionRow(f, noIssuer(reason, verdict = Verdicts.NO_ISSUER_HONEST), honest = "U1")
         }
 
     /**

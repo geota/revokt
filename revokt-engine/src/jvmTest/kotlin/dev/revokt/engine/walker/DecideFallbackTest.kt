@@ -327,6 +327,21 @@ class DecideFallbackTest {
     }
 
     @Test
+    fun `a fallback path whose names fill the name-constraint budget and no more is used`() {
+        val names = List(500) { WalkerFixturesAs.dns("n$it.example") }
+        with(
+            Honest(
+                leafExtensions = listOf(WalkerFixturesAs.san(*names.toTypedArray())),
+                intermediateExtensions = listOf(WalkerFixturesAs.nameConstraints(permitted = names)),
+            ),
+        ) {
+            val alone = fixture("fb-budget", presented = listOf(leaf), walk = notFound(NoIssuerReason.NO_CANDIDATE))
+            val d = WalkerHarness.decide(alone, FakeFallback.finds(leaf, intermediate, root))
+            assertEquals(PathStatus.FOUND, d.path.status)
+        }
+    }
+
+    @Test
     fun `UNSUPPORTED_ALGORITHM needs the leaf's own unsupported OID against a related candidate, off the bindings`() {
         with(Honest()) {
             val leafU =

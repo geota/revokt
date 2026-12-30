@@ -33,13 +33,15 @@ internal class RealPki {
     private val stranger: KeyPair = newKeys()
     private var serial = 0x1000
 
-    /** A self-signed CA named `CN=[cn]`. */
+    /** A self-signed certificate named `CN=[cn]`: a CA, of [pathLen] when given, or with no basicConstraints unless [ca]. */
     fun root(
         cn: String,
         keys: KeyPair = newKeys(),
+        ca: Boolean = true,
+        pathLen: Int? = null,
     ): Issued {
         val name = name(cn)
-        return Issued(certificate(name, name, keys, keys, ca = true, serial++), keys, name)
+        return Issued(certificate(name, name, keys, keys, if (ca) limits(pathLen) else null, serial++), keys, name)
     }
 
     /** A certificate `CN=[cn]` signed by [issuer] (its issuer field [issuer]'s subject), a CA when [ca]. */
@@ -50,7 +52,11 @@ internal class RealPki {
         keys: KeyPair = newKeys(),
     ): Issued {
         val name = name(cn)
-        return Issued(certificate(name, issuer.name, keys, issuer.keys, ca, serial++), keys, name)
+        return Issued(
+            certificate(name, issuer.name, keys, issuer.keys, if (ca) limits() else null, serial++),
+            keys,
+            name,
+        )
     }
 
     /** A certificate for [subject] with [subjectKeys], signed by [issuer] under [issuer]'s name. */
@@ -59,7 +65,7 @@ internal class RealPki {
         issuer: Issued,
     ): Issued =
         Issued(
-            certificate(subject.name, issuer.name, subject.keys, issuer.keys, true, serial++),
+            certificate(subject.name, issuer.name, subject.keys, issuer.keys, limits(), serial++),
             subject.keys,
             subject.name,
         )
@@ -71,7 +77,15 @@ internal class RealPki {
     private fun real(spec: CertSpec): ByteArray {
         val subjectKeys = keyOf(spec.key)
         val signer = spec.signer?.let(::keyOf) ?: stranger
-        return certificate(spec.subject.der(), spec.issuer.der(), subjectKeys, signer, spec.ca, spec.serial, spec)
+        return certificate(
+            spec.subject.der(),
+            spec.issuer.der(),
+            subjectKeys,
+            signer,
+            if (spec.ca) limits() else null,
+            spec.serial,
+            spec,
+        )
     }
 
     private fun keyOf(key: SymKey): KeyPair = keys.getOrPut(key, ::newKeys)
@@ -96,26 +110,24 @@ internal class RealPki {
         /** A Name with one CN, as SymName writes it. */
         fun name(cn: String): ByteArray = SymName(cn).der()
 
+        /** A CA's BasicConstraints, with [pathLen] when given. */
+        private fun limits(pathLen: Int? = null): ByteArray =
+            seq(tlv(0x01, byteArrayOf(-1)), pathLen?.let { tlv(0x02, byteArrayOf(it.toByte())) } ?: ByteArray(0))
+
         private fun certificate(
             subject: ByteArray,
             issuer: ByteArray,
             subjectKeys: KeyPair,
             signerKeys: KeyPair,
-            ca: Boolean,
+            basicConstraints: ByteArray?,
             serial: Int,
             spec: CertSpec? = null,
         ): ByteArray {
             val spki = subjectKeys.public.encoded
             val extensions =
                 buildList {
-                    if (ca) {
-                        add(
-                            seq(
-                                oid("2.5.29.19"),
-                                tlv(0x01, byteArrayOf(-1)),
-                                tlv(0x04, seq(tlv(0x01, byteArrayOf(-1)))),
-                            ),
-                        )
+                    if (basicConstraints != null) {
+                        add(seq(oid("2.5.29.19"), tlv(0x01, byteArrayOf(-1)), tlv(0x04, basicConstraints)))
                     }
                     if (spec?.keyIdentifiers == true) {
                         add(seq(oid("2.5.29.14"), tlv(0x04, tlv(0x04, keyId(spki)))))

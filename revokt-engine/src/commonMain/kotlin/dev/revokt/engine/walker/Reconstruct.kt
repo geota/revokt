@@ -120,7 +120,7 @@ internal fun enumerate(
 /**
  * One walk's work budget (spec §5.1 limits), as webpki's `Budget`: [explore] charges one exploration against
  * [RevoktLimits.MAX_EXPLORED], and [comparisons] charges one name-constraint comparison against
- * [NameConstraints.MAX_COMPARISONS], a separate unit, as webpki counts it. A false answer means the walk is spent.
+ * [NameConstraints.MAX_COMPARISONS], a separate unit, as in webpki. A false answer means the walk is spent.
  */
 private class WalkBudget {
     var explored = 0

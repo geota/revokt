@@ -508,7 +508,10 @@ tests; **live checks** are informational.
   that cannot be split, is over `MAX_CERT_BYTES` or whose read throws → a hit for any listed anchor; at most `MAX_EXPLORED` verifications, a repeated certificate verified once, and past them a certificate the parser rejects → a hit for a listed anchor whose
   key family fits; a private CA with small serials signing in any of those ways → no `CRLSET`; the property (`NoPathPropertyTest`): while a listed I is presented, or a listed A issued the chain, no sub-CA, leaf or other certificate its key
   holder adds makes the verdict an accept, for each dataset and preset, one to three unlisted certificates out of date for the
-  listed one's name and key under another anchor included; **(id1)** (onecrl.md §4 "In date"; `InDateLayerTest`) leaf → I → A with I listed, and I_x, I's name and key,
+  listed one's name and key under another anchor included; **(np8)** (§5.1 step 7 "With no path"; `NoPathCrliteTest`) leaf → X as in (np1), the leaf `REVOKED` under X's key → `Rejected(REVOKED)` in both presets,
+  `rules = {REVOKED, NO_ISSUER}`, the one `Finding.Crlite` X's, wherever X stands in the presented chain; any other answer, `REVOKED` under a presented key that did not sign the leaf, or an undecided signature → `NO_ISSUER` alone and no
+  `Finding.Crlite`; the verifier called no more than by the walk until a key answers `REVOKED`, then once per such key, a repeated leaf never asked about, and a found path asks one key only; a query that throws after a confirmed hit → `REVOKED` and `ENGINE_ERROR`, the hit kept; L1/L2's bound spent and a listed anchor's link to the leaf undecided → the same hits in a shadow with a condition; the property: whichever certificates of the issuer's name and key are presented, a revoked leaf is rejected,
+  and a leaf that is not is never `REVOKED`; **(id1)** (onecrl.md §4 "In date"; `InDateLayerTest`) leaf → I → A with I listed, and I_x, I's name and key,
   expired or not yet valid, issued by the anchor B and not listed, before I or after it → the rule, with the path through I;
   I_x in date, both ends included → accepted; **(id2)** (id1) with nothing listed → accepted, the path through I
   reported; **(id3)** leaf → I_x → B alone with nothing listed → accepted, status, path and key as if in date, `REVOKED` for
@@ -535,7 +538,7 @@ tests; **live checks** are informational.
   on the leaf's issuer field (K5), the leaf carrying a keyIdentifier AKI that matches no candidate, not the
   issuer-and-serial form (K8; revision 56, the maintainer's decision), and four unrelated junk ahead → walker-harness
   `NotFound(NO_CANDIDATE)`: an unrelated certificate is no candidate, so only the PKIX fallback can reach the honest
-  issuer (§10 residual 1); with a related, anchored attacker CA ahead → `Found` through it alone (§10 residuals 1 and
+  issuer (§10 residual 1), and with the fallback disabled `NO_ISSUER`, with `REVOKED` beside it when the presented issuer's key says so ((np8), as in (j) and (aj)); with a related, anchored attacker CA ahead → `Found` through it alone (§10 residuals 1 and
   15); (ad) leaf,
   honest issuer unrelated by encoding, six same-name mutually cross-signing junk certificates ahead →
   `Budget`, `candidatesExplored = 256`, `usedFallback = true`,
@@ -612,7 +615,7 @@ tests; **live checks** are informational.
   (`PkixNamesTest`), and a fallback path is checked with the same forms; a sub-CA name-constrained to `attacker.example`
   certifying a recovered key → `UNANCHORED`; an anchor's nameConstraints refusing the leaf → `UNANCHORED`; a wildcard
   `*.leaf.example` → `Found` under permitted `leaf.example`, refused under `a.leaf.example`; a leaf subjectAltName that
-  does not read → `ALL_CANDIDATES_INVALID`; 500 names against 501 subtrees → `Budget`; 300 names
+  does not read → `ALL_CANDIDATES_INVALID`; 500 names, each in one of 500 subtrees of its own → `Found`, the subject compared with none; 500 names against 501 subtrees → `Budget`; 300 names
   against two candidates of 501 subtrees each, neither past 250,000 alone → `Budget`, each
   `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`.
   (at) (M2, §7.4 "The walk") the leaf presented alone, its issuer I only in the preload, I under snapshot root R →
@@ -1037,7 +1040,9 @@ tests; **live checks** are informational.
     each other, the 3-arg return equals the list OkHttp 5.5.1's `BasicCertificateChainCleaner(BasicTrustRootIndex(anchors))
     .clean(chain, host)` returns, and OkHttp 4.12's where no presented signer is an end entity, or both throw (a
     `CertificateException` here, `SSLPeerUnverifiedException` there); a presented end-entity certificate that signs the
-    leaf is not followed, as OkHttp 5 refuses it (4.12 follows it);
+    leaf is not followed, as OkHttp 5 refuses it (4.12 follows it); an accepted root of `pathLenConstraint` 0 over its own
+    key rollover certificate or an intermediate, and one without basicConstraints → the path with the root once, as 4.12
+    (OkHttp 5 throws "Certificate chain too long");
     `verifiedChain` over a plain delegate → null, and over an extended one (a fake declaring the 3-arg method) → its
     list; `isSameTrustConfiguration` over a plain delegate → `false`; a `getAcceptedIssuers()` that throws at a call
     before the snapshot → `CertificateException`; an accepted anchor that is not self-signed → the path ends at it; a
@@ -1539,7 +1544,8 @@ anchor). Properties:
   refPreloadKeys`, and its terminal is the first whose search ended (B143): no related preload certificate off the path,
   other than a loop or one that is not strict DER, that may issue there verifies it, unless the path holds
   `MAX_DEPTH + 1` certificates; a `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
-  (a `Budget` walk stops before its first path, so it carries no key).
+  (a `Budget` walk stops before its first path, so it carries no key); a `NO_ISSUER` decision fires `REVOKED` exactly when the honest key is revoked, is
+  the key of a presented certificate other than the leaf, and verifies the leaf (§5.1 step 7 "With no path"), a verifier that throws excepted.
 - **P3 never-improve** (attacker mutations only, under `DEFAULT`, with the CRLite stub always
   holding data; honest is the world with its world mutations only): honest `Rejected ⇒` mutated `Rejected` with
   `rejectingRule ∈ {REVOKED, PATH_BUDGET_EXCEEDED, NOT_DER}`; if no limit was hit, `(mutated is Rejected, mutated.rejectingRule) ==

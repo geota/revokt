@@ -61,7 +61,7 @@ flowchart LR
 ```
 
 1. **The platform decides acceptance first, and revokt only adds rejections.** In the default policy revokt never
-   rejects because of its own failures, with these stated exceptions: a chain stuffed beyond any honest chain's size,
+   rejects because of its own failures, with these stated exceptions: a chain that takes more work to check than a fixed limit,
    missing data you configured revokt to have, and a certificate that is not strict DER (`NOT_DER`), which webpki and
    Firefox reject too; an operator can set that rule to allow. If you add a condition on keys, a chain it could not be
    asked about in full is rejected as well.

@@ -57,6 +57,7 @@ public object WalkerRowsAs {
                 wildcardInside(),
                 wildcardOutside(),
                 exhausted(),
+                ownSubtrees(),
                 unreadableSan(),
                 sharedBudget(),
             ) +
@@ -207,6 +208,25 @@ public object WalkerRowsAs {
             "the comparison budget shared by two candidates",
             presented = listOf(h.leaf, j, h.intermediate),
             walk = budget().copy(verifications = 1, candidatesExplored = 2),
+        )
+    }
+
+    /**
+     * An honest chain with 500 leaf names, each in a permitted subtree of its own: 250,000 comparisons, all the budget has.
+     * The leaf's subject, a directoryName, is compared with none of them, so the walk still finds the path.
+     */
+    private fun ownSubtrees(): RecordedFixture {
+        val names = List(500) { dns("n$it.example") }
+        val h =
+            Honest(
+                leafExtensions = listOf(san(names)),
+                intermediateExtensions = listOf(nameConstraints(permitted = names)),
+            )
+        return h.fixture(
+            "as",
+            "500 names, each in a subtree of its own",
+            presented = listOf(h.leaf, h.intermediate),
+            walk = found(h.path).copy(verifications = 2, candidatesExplored = 2),
         )
     }
 

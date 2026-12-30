@@ -54,7 +54,8 @@ public abstract class Finding private constructor() {
         /**
          * The SHA-256 of every distinct leaf-issuer SPKI evaluated: walker keys in candidate order, then the fallback
          * key if new; the first is the reported path's. When `Rule.MTC_UNCHECKED` fires CRLite was asked about none of
-         * them, and no [Crlite] finding names one. Fresh copies.
+         * them, and no [Crlite] finding names one. Empty on `NO_ISSUER`, also when CRLite answered `REVOKED` under a
+         * presented key: the [Crlite] finding carries that key. Fresh copies.
          */
         public val issuerSpkiSha256s: List<ByteArray> get() = issuerSpkis.map { it.toByteArray() }
 
@@ -132,7 +133,7 @@ public abstract class Finding private constructor() {
         /** The end of the answering generation's coverage; null when the engine cannot tell (§3.2). */
         public val coverageEndMillis: Long? = builder.coverageEndMillis
 
-        /** The SHA-256 of the issuer SPKI the query was for, one of `Finding.Path.issuerSpkiSha256s`. A fresh copy. */
+        /** The SHA-256 of the issuer SPKI the query was for, one of `Finding.Path.issuerSpkiSha256s`, or a presented key on `NO_ISSUER`. A fresh copy. */
         public val issuerSpkiSha256: ByteArray? get() = issuerSpki?.toByteArray()
 
         /** A builder holding this finding's values. */

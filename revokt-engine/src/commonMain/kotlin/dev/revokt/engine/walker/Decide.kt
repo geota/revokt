@@ -807,12 +807,15 @@ private class Decider(
             }
         val names =
             parsed.mapIndexed { j, p ->
-                PresentedName.of(p, commonName = j == 0 && context.requiredEku == RequiredEku.SERVER_AUTH)
+                // Read and grouped only once an issuer above has constraints.
+                lazy(LazyThreadSafetyMode.NONE) {
+                    PresentedNames.of(p, commonName = j == 0 && context.requiredEku == RequiredEku.SERVER_AUTH)
+                }
             }
         for (i in 1 until parsed.size) {
             val nc = NameConstraints.of(parsed[i]) ?: continue
             for (j in 0 until i) {
-                if (nc.check(names[j], budget) != NameConstraints.Result.CONFORMS) return null
+                if (nc.check(names[j].value, budget) != NameConstraints.Result.CONFORMS) return null
             }
         }
         return parsed

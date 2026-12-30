@@ -34,6 +34,14 @@ internal interface Unpathed<C : PathMatchCertificate> {
      * read to say.
      */
     fun issuedPresented(anchor: C): Boolean
+
+    /**
+     * The distinct keys of the presented certificates other than the leaf and its copies that [revoked] holds for and that
+     * signed the leaf, in presented order (spec §5.1 step 7 "With no path"). Lazy: a key is given out before the next is
+     * asked about, so a later throw of [revoked] takes nothing back. A key is verified only once [revoked] held for it, and
+     * an undecided link is none: any key in a filter answers something for any serial.
+     */
+    fun leafIssuers(revoked: (ByteString) -> Boolean): Sequence<ByteString>
 }
 
 /**
@@ -93,6 +101,27 @@ internal class PresentedUnpathed(
         presented.any { mayHaveIssued(it, anchor) } ||
             rejected.any { it == null || issued(it, anchor) { true } }
 
+    override fun leafIssuers(revoked: (ByteString) -> Boolean): Sequence<ByteString> {
+        val leaf = presented.first()
+        val child = Child(leaf.bytesHash, SignedBytes(leaf.tbsSigAlg, leaf.tbs, leaf.sig))
+        return presented
+            .asSequence()
+            .filter { it.bytesHash != leaf.bytesHash }
+            .distinctBy { it.spkiHash }
+            .filter { revoked(it.spkiHash) && signedLeaf(child, it) }
+            .map { it.spkiHash }
+    }
+
+    /**
+     * Whether [parent]'s key verifies the [leaf]. What the L1/L2 layer verified is read, and nothing is added to it: a
+     * shadow runs that layer again over the same links, and must find those past its bound undecided as before. The bound
+     * is not this one's, since the presented certificates are few.
+     */
+    private fun signedLeaf(
+        leaf: Child,
+        parent: Cert,
+    ): Boolean = (verified[leaf.hash to parent.spkiHash] ?: evaluate(leaf, parent)) == VerifyResult.VERIFIED
+
     /** Whether [parent]'s key signed [child]; when that is undecided, whether it can have and they are [related]. */
     private fun issued(
         child: Child,
@@ -116,11 +145,16 @@ internal class PresentedUnpathed(
         val link = child.hash to parent.spkiHash
         verified[link]?.let { return it }
         if (verified.size == RevoktLimits.MAX_EXPLORED) return VerifyResult.UNSUPPORTED
+        return evaluate(child, parent).also { verified[link] = it }
+    }
+
+    private fun evaluate(
+        child: Child,
+        parent: Cert,
+    ): VerifyResult {
         val signed = child.signed
         val classified = verifier.verifyClassified(signed.algorithm, parent.spki, signed.tbs, signed.signature)
-        val result = if (classified.error == null) classified.result else VerifyResult.UNSUPPORTED
-        verified[link] = result
-        return result
+        return if (classified.error == null) classified.result else VerifyResult.UNSUPPORTED
     }
 
     /** A certificate as a link's lower end: its bytes' [hash] and what it says was [signed]. */
@@ -153,4 +187,7 @@ internal class VerifiedUnpathed(
     ): Boolean = rest.zipWithNext().any { (c, next) -> c === child && next === parent }
 
     override fun issuedPresented(anchor: PathMatchCertificate): Boolean = false
+
+    /** None: a leaf the parser rejects has no serial to ask about. */
+    override fun leafIssuers(revoked: (ByteString) -> Boolean): Sequence<ByteString> = emptySequence()
 }

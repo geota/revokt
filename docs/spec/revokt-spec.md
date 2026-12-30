@@ -43,7 +43,8 @@ Not normative: [core-rationale.md §1](../design/core-rationale.md#1-problem-and
    never rejects because of its own failures (`NO_ISSUER`, `PARSE_FAILED`,
    `ENGINE_ERROR` in `DEFAULT`). **Three stated exceptions**: `PATH_BUDGET_EXCEEDED` rejects in
    `DEFAULT`; it is reachable only by a chain carrying more same-name or same-key-identifier
-   candidates for one certificate, or more verifying junk overall, than any honest chain has (§5.1).
+   candidates for one certificate, or more verifying junk overall, than any honest chain has (§5.1), or by one whose names and name
+   constraints need more than 250,000 comparisons, which an honest chain could (§10 residual 4).
    And `NO_DATA` rejects in `DEFAULT`, only after the consumer has promised local data and
    `validate()`/`start()` have confirmed it is loadable (§4; an unreadable sole seed fails `start()`). And `NOT_DER`
    rejects a chain that is not strict DER, as webpki and Firefox do (§9.2). A policy with a distrust condition (§4.1) opts
@@ -434,7 +435,7 @@ sealed interface Verdict {
     val rejectingRule: Rule?                             // Rejected: first fired, non-exempted REJECT rule in Rule.PRECEDENCE. Accepted: null
     val findings: List<Finding>; val elapsedNanos: Long   // generationEpoch is a Long incremented at every generation publish, @RevoktInternalApi (evaluation diagnostic; not stable across processes) and, like elapsedNanos, not part of equality, hashing or toString
     val path: Finding.Path                               // non-null; status NOT_WALKED when the engine did not reach the walk (catch boundary)
-    val crlite: Finding.Crlite?                          // the first Finding.Crlite with result REVOKED in issuerSpkiSha256s order; else the finding for issuerSpkiSha256s[0]; else null
+    val crlite: Finding.Crlite?                          // the first Finding.Crlite with result REVOKED in issuerSpkiSha256s order, on NO_ISSUER in presented order; else the finding for issuerSpkiSha256s[0]; else null
     val dataStates: Map<Dataset, Finding.DataState>      // an entry for every required dataset and every dataset consulted; generationId == null ⇔ no generation; Rule.NO_DATA fires only when the dataset is required and not pending. Computed before the catch boundary: present on every verdict, ENGINE_ERROR included
     class Accepted private constructor(…) : Verdict { class Builder { … } }
     class Rejected private constructor(…) : Verdict { override val rejectingRule: Rule; class Builder { … } }   // non-null narrowing; Java getRejectingRule() is @NotNull on Rejected
@@ -442,7 +443,7 @@ sealed interface Verdict {
 abstract class Finding private constructor() {   // not sealed, since a subtype may be added in a minor: a `when` expression needs `else`, and a `when` statement without one passes over the subtypes it does not name; the private constructor keeps every other subtype out
     class Path : Finding() { val status: PathStatus; val source: ChainSource
         val reason: PathReason?                          // non-null ⇔ status ∈ {NO_ISSUER, PARSE_FAILED, PATH_BUDGET_EXCEEDED}, and reason.status == status; the reported reason, after decide's UNSUPPORTED_ALGORITHM label or PLATFORM_ONLY promotion
-        val issuerSpkiSha256s: List<ByteArray>           // the leaf-issuer keys evaluated, first the reported path's: in M1 at most one, the key of the walk's first path, of step 2's anchor leaf or a PLATFORM chain, else of the fallback path; M2's re-walk adds the keys of the paths it completes, each distinct key once; empty for a PRODUCER_UNKEYABLE leaf, whose paths (M2, §5.1 step 3) are tested by L1/L2 and never queried; kept, and not queried, on an MTC path (M5, §5.1)
+        val issuerSpkiSha256s: List<ByteArray>           // the leaf-issuer keys evaluated, first the reported path's: in M1 at most one, the key of the walk's first path, of step 2's anchor leaf or a PLATFORM chain, else of the fallback path; M2's re-walk adds the keys of the paths it completes, each distinct key once; empty on NO_ISSUER, whose REVOKED Finding.Crlite names its key itself (§5.1 step 7 "With no path"); empty for a PRODUCER_UNKEYABLE leaf, whose paths (M2, §5.1 step 3) are tested by L1/L2 and never queried; kept, and not queried, on an MTC path (M5, §5.1)
         val anchorCertSha256: ByteArray? }                   // SHA-256 of the reported path's anchor DER; null when the reported path is empty or (M2) terminalKind == PRELOAD
     // The rest of how the walk reached the path is not public: each evaluation writes one DEBUG line (RevoktLogger) naming these fields, and the tests read them from the decision:
     //   walkerReason: NoIssuerReason? — the walker's own reason before any UNSUPPORTED_ALGORITHM label or PLATFORM_ONLY promotion; set on every walk NotFound, whatever the reported status (so a fallback Found after UNANCHORED still carries it), null otherwise
@@ -534,7 +535,7 @@ budget, CT, distrust or `STRICT` rejection is never triaged as a revocation.
 
 **Key aggregation (L3, M1)** at step 8: if any evaluated key is `REVOKED`, `REVOKED` fires; otherwise
 every evaluated key's non-answer or `ENGINE_ERROR` fires (conservative; only adversarial chains have
-a second verifying key). On `Budget`, only `REVOKED` fires from CRLite. **Path aggregation (L1/L2 at
+a second verifying key). On `Budget` and on `NO_ISSUER` (§5.1 step 7 "With no path"), only `REVOKED` fires from CRLite. **Path aggregation (L1/L2 at
 M2, [onecrl.md §4](onecrl.md#4-the-l1l2-path-layer); L5 at M4)**: the path-level evidence rules
 (`DENYLIST`, `ONECRL`, `CRLSET`, `DISTRUST_CONDITION` as §4.1 "On a path" says, `DISTRUST_AFTER` as §4.2 says) fire only when **every** found path, after the
 exhaustive re-walk, carries a hit of one of them (Chrome's builder discards a path that fails and keeps searching;
@@ -1141,8 +1142,9 @@ release wrote keeps its answers in later ones (`ExemptionGoldenTest`). The forma
 | `INITIAL_DATA_WAIT_COMPAT`, `INITIAL_DATA_WAIT_DEFAULT` | measured (§6.4's `INITIAL_DATA_WAIT_<CHANNEL>` rule) on Android; a fixed 2 s on the JVM (§11) | readiness deadline per channel |
 
 The name-constraint comparisons of one walk, and of one fallback path, are bounded at 250,000, webpki's
-`name_constraint_comparisons`: one per name and subtree compared, and one more per AVA pair a directoryName comparison
-compares (fixture (as), "the comparison budget shared by two candidates"; `DecideFallbackTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
+`name_constraint_comparisons`: one per name and subtree of its form, and one more per AVA pair a directoryName comparison
+compares (fixture (as), "the comparison budget shared by two candidates"; `DecideFallbackTest`). A name is never compared with a subtree of
+another form, a pair that has zero comparison charges (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
 budget, as webpki counts it: spending it ends the walk `Budget(EXPLORATION_BUDGET)`, as `MAX_EXPLORED` does.
 
 **Flow**
@@ -1191,8 +1193,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
        if any, as the reported path; `PARSE_FAILED` comes before `NO_ISSUER`, so `DEFAULT` still allows a gap leaf with
        no hit, and `STRICT` still rejects it;
      - where it would be `PATH_BUDGET_EXCEEDED` (the presented cut, a walk `Budget`, `FALLBACK_LIMIT`) or `NOT_DER`
-       (step 6), it is that, as for any leaf. Goal 3's exception holds whatever the leaf's keyability: only junk reaches
-       the budget. L1/L2 test nothing on these two statuses, which both presets reject.
+       (step 6), it is that, as for any leaf. Goal 3's exception holds whatever the leaf's keyability. L1/L2 test nothing on these two statuses, which both presets reject.
 
      Step 7 queries no key for it, and the leaf stays "never queried". An L1/L2 hit fires its evidence rule, which
      comes before `PARSE_FAILED` in `Rule.PRECEDENCE`. In M1 nothing reads the paths, so the leaf stops here.
@@ -1278,6 +1279,13 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    snapshot (read at flow step 2) before decision step 1, outside the catch boundary (a throwing consumer `Clock`: below), and are merged into every verdict whatever
    the path status or any exception. Then evaluate CRLite once per distinct leaf-issuer key (none for a `PRODUCER_UNKEYABLE` leaf, whose paths only L1, L2 and CT (§5.7) read, and none on an MTC path, step 3); `REVOKED` wins; every evaluated key
    gets a `Finding.Crlite`; on `Budget` only `REVOKED` fires a rule, other results are findings only.
+   **With no path** (`NoPathCrliteTest`, fixture (np8); `NoPathPropertyTest`; `NoPathEvidenceTest`; B320): on `NO_ISSUER` no path names the leaf's issuer, so CRLite is asked about the leaf under each
+   distinct key of the other presented certificates the parser reads, and a `REVOKED` counts when that key verifies the leaf's signature: `REVOKED` fires beside `NO_ISSUER`, with a
+   `Finding.Crlite` for the key. Every other answer, and `REVOKED` under a key that did not sign the leaf or where the verifier cannot say, is no finding and fires nothing, so a
+   chain is rejected for this only when its leaf is revoked, but for a false `REVOKED` under a second encoding of its issuer's key (§10 residual 14), as on a found path. The status, its reason and the empty `issuerSpkiSha256s` do not change. The filter is asked first, and a signature is verified only after a
+   `REVOKED`: at most 7 more queries and 7 more verifications (`FALLBACK_MAX_PRESENTED` less the leaf), no verification while nothing answers `REVOKED`, and neither when a path is found. The leaf's own bytes, presented again, are skipped.
+   A returned `ENGINE_ERROR`, which the built-in engine makes of an exception in a filter, is such an "other answer" and dropped. A `query` that throws is the boundary's error, as below: no exemption and no shadow runs, and the hits confirmed
+   before it stand. A verifier that throws leaves its link undecided, keeps the thread's interrupt, and gives no `VerifierError` and no count in `verifierErrors`. What is verified here is not added to what L1 and L2 verified, so it changes no answer of a shadow that runs them again.
 8. Rules fire from the path status, [M5] an MTC path (step 3), the CRLite results, the policy's distrust condition (§4.1 "On a path"), the distrust dates (§4.2), the CT answer for the reported path [M3] (§5.7, asked after step 7), the L1/L2 path evidence [M2] (onecrl.md §4; on `NO_ISSUER` or
    `PARSE_FAILED` with no path, over the presented certificates and the anchors that issued one, the status unchanged), the `DataState`s
    and an exemption that throws; outcomes from the policy; exemptions for fired exemptable `REJECT` rules;
@@ -2029,7 +2037,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `ENGINE_ERROR` | unevaluable | allow | reject | reject: `FATAL_ERROR_LIBRARY_FAILURE` | n/a | reject: a hard error, and rustls-upki fails closed | boundary, engine result, exemption throw |
 | `PARSE_FAILED` | unevaluable (goal 3) | allow | reject | n/a (no keyability notion; mozilla::pkix defers an end-entity error while OneCRL tests every issuer candidate) | n/a | n/a | decision step 3; [M2] a `PRODUCER_UNKEYABLE` leaf is still walked, so an L1/L2 hit on its paths fires the evidence rule ahead of it (§5.1 step 3, B139), and with no path so does one on any presented certificate (onecrl.md §4) |
 | `NOT_DER` | unevaluable | reject | reject | n/a | n/a | n/a | decision steps 3, 6, 8 |
-| `NO_ISSUER` | unevaluable (goal 3) | allow | reject (exemptable; **empty path**: `anchorCertIn` never matches; reason on `Finding.Path`, including `UNSUPPORTED_ALGORITHM` and `PLATFORM_ONLY`) | n/a | n/a | n/a | decision step 6; [M2] an L1/L2 hit on any presented certificate fires the evidence rule ahead of it (onecrl.md §4) |
+| `NO_ISSUER` | unevaluable (goal 3) | allow | reject (exemptable; **empty path**: `anchorCertIn` never matches; reason on `Finding.Path`, including `UNSUPPORTED_ALGORITHM` and `PLATFORM_ONLY`) | n/a | n/a | n/a | decision step 6; a leaf CRLite answers `REVOKED` for under a presented key that signed it fires `REVOKED` ahead of it (§5.1 step 7); [M2] an L1/L2 hit on any presented certificate fires the evidence rule ahead of it (onecrl.md §4) |
 | `NOT_ENROLLED` | non-answer | allow | reject (exemptable) | → OCSP | n/a | collapsed into `NOT_COVERED` (allow) | CRLite; with an `INTERMEDIATES` generation, only for a key among the preload keys (§7.4) |
 | `NO_SCTS` | non-answer | allow | reject (exemptable) | → OCSP | n/a | allow | CRLite |
 | `NOT_COVERED` | non-answer | allow | allow | → OCSP | n/a | allow | CRLite (the coverage gap: a certificate issued after the live filter's coverage `high` is unchecked by every preset; §10) |
@@ -2132,6 +2140,9 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      every depth, about 256 snapshot anchors named like a node's issuer push a presented issuer past the budget; the
      trust store controls that, not the server, as in Firefox, where roots come first. A server can spend the budget
      with junk ahead of its own issuer, which rejects its own chain.
+     The 250,000 name-constraint comparisons can reject one honest chain with no junk at all: one leaf with 501 dNSNames under an issuer
+     with 500 dNSName subtrees needs 250,500 (fixture (as), "the comparison budget"). webpki has the same bound and mozilla::pkix has none.
+     Such a chain is unknown in the Web PKI and possible in a private one, which can split its names or merge its subtrees.
   5. CRLite's (issuer key, serial) model: a certificate revoked under one issuer key and re-presented
      under a cross-issuing key with a different serial is a data-model limit, not a walker defect.
   6. The named Android residual (§5.2), including any app whose NSC carries a `<domain-config>`, where `RootTrustManager` rejects a null host: the plain-delegate binding and any path where the
@@ -2212,7 +2223,8 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
         leaves its SCTs past coverage `high`, which gives `NOT_COVERED`. Firefox shares this residual.
       - **Two SPKI encodings**: two enrolled issuer certificates carry one key with different SPKI encodings, for
         example RSA with and without NULL parameters. A query under the encoding Mozilla did not key falls outside the
-        universe.
+        universe, and its answer can be a false `REVOKED`. That holds on a found path, and with no path for a presented key
+        that signed the leaf (§5.1 step 7 "With no path"), since a signature verifies under both encodings.
   15. **Constrained sub-CA.** The holder of an unconstrained CA key under a real anchor, which is any public CA, can
      certify a recovered key, and the walker then reports only that benign key whenever its path comes first in
      candidate order, the store's anchors and then the presented order, which the server controls: with the honest
@@ -2229,11 +2241,12 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      presented first), under §5.1 "Why this is sound"; neither RFC 5280 self-issued exemption applies (from
      `pathLenConstraint`, and from the name constraints on a self-issued intermediate).
      **What a refusal means for the verdict.** A `NotFound` caused by these rules is `NO_ISSUER`, which `DEFAULT`
-     allows with no CRLite check and `STRICT` rejects (§8); [M2] L1 and L2 still test every presented certificate, so a
-     key holder cannot use a sub-CA these rules refuse to hide its own listed one (`NoPathEvidenceTest`). So a revoked leaf under a self-issued key-rollover CA that relies on
+     allows and `STRICT` rejects (§8); [M2] L1 and L2 still test every presented certificate, so a
+     key holder cannot use a sub-CA these rules refuse to hide its own listed one (`NoPathEvidenceTest`). CRLite is asked under each presented key too (§5.1 step 7 "With no path"), so a revoked leaf under a self-issued key-rollover CA that relies on
      the RFC 5280 exemption, under an EKU-limited issuer, or under an issuer whose nameConstraints refuse it (an
-     excluded directoryName subtree refuses every certificate), is accepted under `DEFAULT` without a CRLite
-     check; the same holds for a fallback path that spends the comparison bound. The walker test chains of
+     excluded directoryName subtree refuses every certificate), is rejected when that issuer is presented and the leaf's signature verifies under its key; the same holds after a
+     fallback path that spends the comparison bound. Still accepted under `DEFAULT` with its revocation unseen: a leaf whose issuer is not presented, an anchor
+     that is left out included, or is a certificate the parser rejects, and one whose signature the verifier refuses and the platform accepts. The walker test chains of
      github.com, letsencrypt.org, www.google.com and www.mozilla.org stay `Found` under the JDK verifier
      (`HonestCorpusWalkTest`). On the bindings the platform validates the chain first (step 1). How mozilla::pkix and
      webpki compare, where revokt's name constraints are stricter than Firefox's, and what was surveyed: [core-rationale.md §10](../design/core-rationale.md#10-security-considerations).

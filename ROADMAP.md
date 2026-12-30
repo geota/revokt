@@ -3,9 +3,9 @@
 
 # Roadmap
 
-**Current focus**: the rest of the backlog, which is what is left before 1.0: the follow-ups of the distrust dates (#646), a cleanup of
-the public API, a tested OCSP example for private CAs (#626), the Baseline Profile and `INITIAL_DATA_WAIT` on devices ([0.3](#03-usable-in-apps), #387), and the rest of [Merkle Tree Certificates](#m5-merkle-tree-certificates). Certificate Transparency (M3), all of CEL,
-distrust dates (M4) and step A of M5 are built.
+**Current focus**: what is left of the backlog before 1.0: one release step for the distrust dates (#646), the Baseline Profile and
+`INITIAL_DATA_WAIT` on devices ([0.3](#03-usable-in-apps), #387), and the rest of [Merkle Tree Certificates](#m5-merkle-tree-certificates), which waits for published data. Certificate Transparency (M3), all of CEL,
+distrust dates (M4), step A of M5 and the names of the public API are built.
 
 > [!WARNING]
 > revokt is pre-release and not production ready. Nothing is published yet, and the public API may change in any

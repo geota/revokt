@@ -19,27 +19,40 @@ import dev.revokt.engine.parse.Span
  * its tag number alone, since no constraint of those forms is evaluated.
  */
 internal sealed interface PresentedName {
+    /** The tag number of its GeneralName form. A constraint of one form says nothing of a name of another. */
+    val form: Int
+
     class Dns(
         val id: ByteArray,
-    ) : PresentedName
+    ) : PresentedName {
+        override val form: Int get() = DNS_FORM
+    }
 
     class Ip(
         val address: ByteArray,
-    ) : PresentedName
+    ) : PresentedName {
+        override val form: Int get() = IP_FORM
+    }
 
     class Rfc822(
         val address: ByteArray,
-    ) : PresentedName
+    ) : PresentedName {
+        override val form: Int get() = RFC822_FORM
+    }
 
     /** A Name, as its complete `SEQUENCE` TLV. */
     class Directory(
         val name: ByteArray,
-    ) : PresentedName
+    ) : PresentedName {
+        override val form: Int get() = DIRECTORY_FORM
+    }
 
-    data object Uri : PresentedName
+    data object Uri : PresentedName {
+        override val form: Int get() = URI_FORM
+    }
 
     data class Unsupported(
-        val tagNumber: Int,
+        override val form: Int,
     ) : PresentedName
 
     companion object {
@@ -96,6 +109,28 @@ internal sealed interface PresentedName {
         private const val IP_ADDRESS = 0x87
         private const val REGISTERED_ID = 0x88
         private const val TAG_NUMBER = 0x1f
+        private const val RFC822_FORM = RFC822_NAME and TAG_NUMBER
+        private const val DNS_FORM = DNS_NAME and TAG_NUMBER
+        private const val DIRECTORY_FORM = DIRECTORY_NAME and TAG_NUMBER
+        private const val URI_FORM = URI and TAG_NUMBER
+        private const val IP_FORM = IP_ADDRESS and TAG_NUMBER
+    }
+}
+
+/** The names a certificate presents, by [PresentedName.form], those of one form in their order. */
+internal class PresentedNames(
+    names: List<PresentedName>,
+) {
+    private val byForm = names.groupBy { it.form }
+
+    fun of(form: Int): List<PresentedName> = byForm[form].orEmpty()
+
+    companion object {
+        /** [PresentedName.of]. */
+        fun of(
+            p: ParsedCertificate,
+            commonName: Boolean,
+        ): PresentedNames? = PresentedName.of(p, commonName)?.let(::PresentedNames)
     }
 }
 
@@ -123,102 +158,78 @@ internal fun interface ComparisonBudget {
  * - **URI and any other form** present in both the name and a subtree: a violation (937–943).
  * - A comparison error (a malformed name or constraint, a bad mask) is a violation.
  *
- * Every (name, subtree) comparison consumes one unit of the [ComparisonBudget], and a directoryName comparison one more
- * per AVA pair it compares; when it is spent the answer is [Result.EXHAUSTED].
+ * Every comparison of a name with a subtree of its form consumes one unit of the [ComparisonBudget], and a directoryName
+ * comparison one more per AVA pair it compares; when it is spent the answer is [Result.EXHAUSTED]. Names and subtrees are
+ * held by form, so a pair of two forms is not even visited: it needs no charge to stay bounded (B321).
  */
 internal class NameConstraints private constructor(
-    private val permitted: List<Base>?,
-    private val excluded: List<Base>?,
+    /** The bases of each list by [PresentedName.form], in their order; a form with none is absent. */
+    private val permitted: Map<Int, List<PresentedName>>,
+    private val excluded: Map<Int, List<PresentedName>>,
 ) {
-    /** One subtree's base: its form's identifier octet and content as encoded. */
-    private class Base(
-        val tag: Int,
-        val content: ByteArray,
-    )
+    private val forms = permitted.keys + excluded.keys
 
     enum class Result { CONFORMS, VIOLATION, EXHAUSTED }
 
-    /** Whether every one of [names] conforms; a null list (an unreadable subjectAltName) never does. */
+    /** Whether every one of [names] conforms; null (an unreadable subjectAltName) never does. */
     fun check(
-        names: List<PresentedName>?,
+        names: PresentedNames?,
         budget: ComparisonBudget,
     ): Result {
-        if (names == null) return Result.VIOLATION
-        for (name in names) {
-            val r = conforms(name, budget)
-            if (r != Result.CONFORMS) return r
+        if (names == null || this === UNREADABLE) return Result.VIOLATION
+        for (form in forms) {
+            for (name in names.of(form)) {
+                val r = conforms(name, form, budget)
+                if (r != Result.CONFORMS) return r
+            }
         }
         return Result.CONFORMS
     }
 
     private fun conforms(
         name: PresentedName,
+        form: Int,
         budget: ComparisonBudget,
     ): Result {
-        if (permitted != null) {
-            val r = within(name, permitted, budget)
-            if (r != Result.CONFORMS) return r
-        }
-        return if (excluded == null) Result.CONFORMS else outside(name, excluded, budget)
+        val r = within(name, permitted[form].orEmpty(), budget)
+        return if (r != Result.CONFORMS) r else outside(name, excluded[form].orEmpty(), budget)
     }
 
-    /** One permitted list: a subtree of [name]'s form must match when the list holds any. */
+    /** The permitted [subtrees] of [name]'s form: one must match when there is any. */
     private fun within(
         name: PresentedName,
-        subtrees: List<Base>,
+        subtrees: List<PresentedName>,
         budget: ComparisonBudget,
     ): Result {
         var matched = false
-        var mismatched = false
         for (base in subtrees) {
             if (!budget.consume()) return Result.EXHAUSTED
-            when (matches(name, base, Role.PERMITTED, budget)) {
-                null -> {}
-
-                NameMatch.ERROR -> {
-                    return Result.VIOLATION
-                }
-
-                NameMatch.EXHAUSTED -> {
-                    return Result.EXHAUSTED
-                }
-
-                NameMatch.YES -> {
-                    matched = true
-                }
-
-                NameMatch.NO -> {
-                    mismatched = true
-                }
+            when (matches(name, base, excluded = false, budget)) {
+                NameMatch.ERROR -> return Result.VIOLATION
+                NameMatch.EXHAUSTED -> return Result.EXHAUSTED
+                NameMatch.YES -> matched = true
+                NameMatch.NO -> Unit
             }
         }
-        return if (mismatched && !matched) Result.VIOLATION else Result.CONFORMS
+        return if (subtrees.isEmpty() || matched) Result.CONFORMS else Result.VIOLATION
     }
 
-    /** One excluded list: no subtree may match [name]. */
+    /** The excluded [subtrees] of [name]'s form: none may match. */
     private fun outside(
         name: PresentedName,
-        subtrees: List<Base>,
+        subtrees: List<PresentedName>,
         budget: ComparisonBudget,
     ): Result {
         for (base in subtrees) {
             if (!budget.consume()) return Result.EXHAUSTED
-            when (matches(name, base, Role.EXCLUDED, budget)) {
-                NameMatch.EXHAUSTED -> {
-                    return Result.EXHAUSTED
-                }
-
-                NameMatch.ERROR, NameMatch.YES -> {
-                    return Result.VIOLATION
-                }
-
-                NameMatch.NO, null -> {}
+            when (matches(name, base, excluded = true, budget)) {
+                NameMatch.EXHAUSTED -> return Result.EXHAUSTED
+                NameMatch.ERROR, NameMatch.YES -> return Result.VIOLATION
+                NameMatch.NO -> Unit
             }
         }
         return Result.CONFORMS
     }
-
-    private enum class Role { PERMITTED, EXCLUDED }
 
     /** A comparison's answer, null being an error. */
     private fun match(b: Boolean?): NameMatch =
@@ -228,57 +239,38 @@ internal class NameConstraints private constructor(
             null -> NameMatch.ERROR
         }
 
-    /** null when [base] is of another form than [name], which is skipped. */
+    /** [name] against [base], of the same form and so of the same class. */
     private fun matches(
         name: PresentedName,
-        base: Base,
-        role: Role,
+        base: PresentedName,
+        excluded: Boolean,
         budget: ComparisonBudget,
-    ): NameMatch? {
-        val baseName = PresentedName.general(base.tag, base.content) ?: return NameMatch.ERROR
-        val excluded = role == Role.EXCLUDED
-        return when (name) {
+    ): NameMatch =
+        when (name) {
             is PresentedName.Dns -> {
-                (baseName as? PresentedName.Dns)?.let { match(DnsNameConstraint.matches(name.id, it.id, excluded)) }
+                match(DnsNameConstraint.matches(name.id, (base as PresentedName.Dns).id, excluded))
             }
 
             is PresentedName.Ip -> {
-                (baseName as? PresentedName.Ip)?.let { match(ipMatches(name.address, it.address)) }
+                match(ipMatches(name.address, (base as PresentedName.Ip).address))
             }
 
-            is PresentedName.Rfc822, is PresentedName.Directory -> {
-                mailboxOrName(name, baseName, excluded, budget)
-            }
-
-            PresentedName.Uri -> {
-                if (baseName == PresentedName.Uri) NameMatch.ERROR else null
-            }
-
-            is PresentedName.Unsupported -> {
-                if (baseName == name) NameMatch.ERROR else null
-            }
-        }
-    }
-
-    /** The rfc822Name and directoryName forms of [matches]. */
-    private fun mailboxOrName(
-        name: PresentedName,
-        baseName: PresentedName,
-        excluded: Boolean,
-        budget: ComparisonBudget,
-    ): NameMatch? =
-        when {
-            name is PresentedName.Rfc822 && baseName is PresentedName.Rfc822 -> {
-                match(Rfc822NameConstraint.matches(name.address, baseName.address, excluded))
+            is PresentedName.Rfc822 -> {
+                match(Rfc822NameConstraint.matches(name.address, (base as PresentedName.Rfc822).address, excluded))
             }
 
             // pkix refuses every name under an excluded directoryName (1427–1431).
-            name is PresentedName.Directory && baseName is PresentedName.Directory -> {
-                if (excluded) NameMatch.YES else DirectoryNameConstraint.permits(name.name, baseName.name, budget)
+            is PresentedName.Directory -> {
+                if (excluded) {
+                    NameMatch.YES
+                } else {
+                    DirectoryNameConstraint.permits(name.name, (base as PresentedName.Directory).name, budget)
+                }
             }
 
-            else -> {
-                null
+            // No constraint of these forms is evaluated.
+            PresentedName.Uri, is PresentedName.Unsupported -> {
+                NameMatch.ERROR
             }
         }
 
@@ -332,7 +324,7 @@ internal class NameConstraints private constructor(
                 if (ctx.nonMinimal.isNotEmpty() || (permitted == null && excluded == null)) {
                     null
                 } else {
-                    NameConstraints(permitted, excluded)
+                    NameConstraints(permitted.orEmpty(), excluded.orEmpty())
                 }
             } catch (_: DerException) {
                 null
@@ -341,18 +333,16 @@ internal class NameConstraints private constructor(
         private fun subtrees(
             b: ByteArray,
             r: DerReader,
-        ): List<Base>? {
+        ): Map<Int, List<PresentedName>>? {
             if (!r.hasMore()) return null
-            val out = ArrayList<Base>()
+            val out = ArrayList<PresentedName>()
             while (r.hasMore()) {
                 val subtree = r.child(r.read(SEQUENCE, SITE))
                 val base = subtree.readAny(SITE)
                 if (subtree.hasMore()) return null
-                val content = base.content.bytes(b)
-                if (PresentedName.general(base.tag, content) == null) return null
-                out += Base(base.tag, content)
+                out += PresentedName.general(base.tag, base.content.bytes(b)) ?: return null
             }
-            return out
+            return out.groupBy { it.form }
         }
 
         /** webpki's `ip_address::presented_id_matches_constraint`: null on a malformed name or constraint. */
@@ -408,7 +398,7 @@ internal class NameConstraints private constructor(
         private val NAME_CONSTRAINTS_CONTENT = byteArrayOf(0x55, 0x1d, 0x1e)
 
         /** A nameConstraints extension that cannot be read: it admits no name. */
-        val UNREADABLE: NameConstraints = NameConstraints(listOf(Base(-1, ByteArray(0))), null)
+        val UNREADABLE: NameConstraints = NameConstraints(emptyMap(), emptyMap())
     }
 }
 
