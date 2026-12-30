@@ -20,8 +20,10 @@ import dev.revokt.engine.crlset.TestCrlSet
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.WalkerFixture
+import dev.revokt.engine.walker.bytesHash
 import dev.revokt.engine.walker.keyHash
 import dev.revokt.testing.FixtureCert
+import dev.revokt.testing.FixtureOids
 import dev.revokt.testing.WalkerRowsAs
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
@@ -218,6 +220,64 @@ class NoPathCrliteTest : NoPathFixtures() {
                 assertEquals(asked, engine.queries.size)
             }
         }
+    }
+
+    @Test
+    fun `walker (np8) a query that throws after a confirmed REVOKED leaves it standing`() {
+        for (policy in presets) {
+            val engine =
+                StubEngine { if (it == refused.keyHash) CrliteQueryResult.REVOKED else error("a later query throws") }
+            val run = run(engine, ders(leaf, refused, stray), policy)
+            val v = assertIs<Verdict.Rejected>(run.evaluate().verdict)
+            assertEquals(listOf(refused, stray).map { it.keyHash }, keysAsked(engine))
+            assertEquals(Rule.REVOKED, v.rule)
+            assertEquals(setOf(Rule.REVOKED, Rule.ENGINE_ERROR, Rule.NO_ISSUER), v.rules)
+            assertEquals(refused.keyHash, assertNotNull(v.crlite).issuerSpkiSha256?.toByteString())
+            assertEquals(1, engineErrors(v).size)
+        }
+    }
+
+    @Test
+    fun `walker (np8) what step 7 verifies changes no L1 or L2 answer of a shadow with a condition`() {
+        // A listed anchor with the name of the leaf's issuer, past the bound: whether it signed the leaf is undecided.
+        val rsa = { h.w.key(FixtureOids.RSA_KEY) }
+        val anchor = h.w.root("A", "Refused under R", rsa())
+        val issuer = h.w.cert("X", anchor.subject, h.root.subject, rsa(), h.root.key, extensions = listOf(codeSigning))
+        val below =
+            h.w.cert(
+                "L",
+                h.w.name("leaf.example"),
+                issuer.subject,
+                h.w.leafKey(),
+                issuer.key,
+                sigOid = FixtureOids.SHA256_RSA,
+            )
+        // The anchor's key in a certificate that is not listed: step 7 asks about it, and verifies the leaf under it.
+        val copy = h.w.cert("C", h.w.name("Copy"), h.w.name("Nobody"), anchor.key)
+        val unrelated = List(RevoktLimits.MAX_EXPLORED) { h.w.root("U$it", "Unrelated $it", rsa()) }
+        val snapshot =
+            GenerationSnapshot(
+                EPOCH,
+                mapOf(
+                    Dataset.CRLITE to generation().served(),
+                    Dataset.DENYLIST to
+                        generation().copy(pathEvidence = listing(*unrelated.toTypedArray(), anchor)),
+                ),
+            )
+        val engine = engine(copy)
+        val run =
+            run(engine, ders(below, issuer, copy), snapshot = snapshot, anchors = unrelated + anchor)
+        val e = run.evaluate(keepAnswers = true)
+        assertTrue(copy.keyHash in keysAsked(engine))
+        assertEquals(listOf(anchor.bytesHash), hits(e.verdict).map { it.certSha256.toByteString() })
+        val conditioned =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .distrustWhen(Conditions.blocking(stray))
+                .build()
+        val shadow = assertNotNull(e.shadow(conditioned.form))
+        assertEquals(hits(e.verdict), hits(shadow))
+        assertTrue(Rule.DENYLIST in shadow.rules)
     }
 
     @Test
