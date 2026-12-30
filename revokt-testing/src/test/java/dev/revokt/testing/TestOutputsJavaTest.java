@@ -165,9 +165,9 @@ class TestOutputsJavaTest {
                 .droppedRejectedEvents(1L)
                 .listenerFailures(1L)
                 .unevaluated(Map.of(UnevaluatedReason.values()[0], 1L))
-                .readinessWaits(1L)
-                .readinessTimeouts(1L)
-                .readinessWaitNanosTotal(1L)
+                .dataWaits(1L)
+                .dataWaitTimeouts(1L)
+                .dataWaitNanosTotal(1L)
                 .pendingEvaluations(Map.of(Dataset.CRLITE, 1L))
                 .build();
         assertEquals(1L, status.getRejects().get(Rule.REVOKED));

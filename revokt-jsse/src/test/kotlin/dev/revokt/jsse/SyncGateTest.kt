@@ -234,7 +234,7 @@ class SyncGateTest {
                 release.await()
             })
         clock.millis = s + hour
-        val revokt = open(builder(engine).awaitDataMillis(0))
+        val revokt = open(builder(engine).initialDataWaitMillis(0))
         revokt.start()
         check(entered.await(10, TimeUnit.SECONDS)) { "the start task did not load the stored generation" }
         return HeldRestart(revokt, release)

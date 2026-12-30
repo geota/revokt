@@ -213,7 +213,7 @@ class RevoktEvaluateTest {
         val revokt =
             builder(Enforcement.OBSERVE, policy)
                 .seed(seed.source)
-                .awaitDataMillis(30_000)
+                .initialDataWaitMillis(30_000)
                 .open()
         val starter = thread(name = "evaluate-start") { revokt.start() }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
@@ -222,7 +222,7 @@ class RevoktEvaluateTest {
             Thread.onSpinWait()
         }
         assertNotNull(revokt.evaluate(chain))
-        assertEquals(0, revokt.status().readinessWaits, "no step 0")
+        assertEquals(0, revokt.status().dataWaits, "no step 0")
         assertEquals(1, revokt.status().evaluations)
         held.countDown()
         starter.join(30_000)

@@ -197,8 +197,8 @@ class RevoktStatusTest {
             droppedEvents,
             droppedRejectedEvents,
             listenerFailures,
-            readinessWaits,
-            readinessTimeouts,
+            dataWaits,
+            dataWaitTimeouts,
             pendingEvaluations,
         )
 

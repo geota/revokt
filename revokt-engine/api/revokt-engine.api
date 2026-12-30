@@ -719,6 +719,9 @@ public final class dev/revokt/RevoktStatus {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getCandidatesDropped ()J
 	public final fun getChainSources ()Ljava/util/Map;
+	public final fun getDataWaitNanosTotal ()J
+	public final fun getDataWaitTimeouts ()J
+	public final fun getDataWaits ()J
 	public final fun getDroppedEvents ()J
 	public final fun getDroppedRejectedEvents ()J
 	public final fun getEvaluations ()J
@@ -730,9 +733,6 @@ public final class dev/revokt/RevoktStatus {
 	public final fun getNoIssuer ()Ljava/util/Map;
 	public final fun getParseFailed ()Ljava/util/Map;
 	public final fun getPendingEvaluations ()Ljava/util/Map;
-	public final fun getReadinessTimeouts ()J
-	public final fun getReadinessWaitNanosTotal ()J
-	public final fun getReadinessWaits ()J
 	public final fun getRejects ()Ljava/util/Map;
 	public final fun getShadowWouldRejects ()Ljava/util/Map;
 	public final fun getStale ()Ljava/util/Map;

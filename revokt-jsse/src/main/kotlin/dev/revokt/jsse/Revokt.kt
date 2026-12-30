@@ -243,7 +243,7 @@ public class Revokt private constructor(
     private val closed = CountDownLatch(1)
 
     /** The readiness futures and flow step 0 (spec §4 `readyFuture`, §5.1 "Readiness"). */
-    internal val readiness = Readiness(config.timeSource, config.awaitDataMillis, runtime.counters)
+    internal val readiness = Readiness(config.timeSource, config.initialDataWaitMillis, runtime.counters)
 
     /**
      * A future that completes once `RevoktState.ready` first becomes true (spec §4 `readyFuture`), with no deadline of
@@ -449,7 +449,7 @@ public class Revokt private constructor(
      * handshake that reached flow step 3 (`rejects` under `ENFORCE` only, `wouldRejects` under `OBSERVE` only), and the store failures
      * the data path counted, and the listener ring's drops and the listeners' throws ([addListener]). [evaluator] counts
      * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
-     * `readinessWaits`, `readinessTimeouts` and `readinessWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
+     * `dataWaits`, `dataWaitTimeouts` and `dataWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
      * internal sibling, spec §5.1 "Readiness"), and `pendingEvaluations` the verdicts computed while a dataset was pending.
      * `trustManagerCount` is the live trust managers ([trustManager]),
      * read without the factory lock.
@@ -627,7 +627,7 @@ public class Revokt private constructor(
      *
      * A `start()` that throws leaves the instance `CREATED`, holding nothing, and may be called again; one that throws
      * after its loader started (only an `Error` can) leaves the store to the loader, and [close] releases it; a `start()`
-     * before that [close] throws [IllegalStateException]. Then `start()` publishes [state] and waits for that task up to `awaitData` (a bounded wait on the task, not a readiness future).
+     * before that [close] throws [IllegalStateException]. Then `start()` publishes [state] and waits for that task up to `initialDataWait` (a bounded wait on the task, not a readiness future).
      * It returns nothing: the start diagnostics are on [state] (spec §4), `validate()`'s `WARNING`s then the S
      * diagnostics (`SEED_PAST_REJECT_THRESHOLD` once a seed generation is live, `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP`,
      * `RULE_FLIPPED_THIS_MINOR`) on `diagnostics`, and the runtime warnings (`STORE_*`, `SEED_UNREADABLE` where it does
@@ -1235,12 +1235,12 @@ public class Revokt private constructor(
         val oneCrl: Boolean,
     )
 
-    /** [start]'s wait for the start task: up to `awaitData` from the flip, measured on the configured time source. */
+    /** [start]'s wait for the start task: up to `initialDataWait` from the flip, measured on the configured time source. */
     private fun join(
         done: CountDownLatch,
         flipped: TimeMark,
     ) {
-        val remaining = config.awaitDataMillis - flipped.elapsedNow().inWholeMilliseconds
+        val remaining = config.initialDataWaitMillis - flipped.elapsedNow().inWholeMilliseconds
         if (remaining <= 0) return
         try {
             done.await(remaining, TimeUnit.MILLISECONDS)
@@ -1464,7 +1464,7 @@ public class Revokt private constructor(
         @get:JvmSynthetic @set:JvmSynthetic
         public var shadowPolicy: RevoktPolicy? = null
 
-        internal var awaitDataMillis: Long = AWAIT_DATA_MILLIS
+        internal var initialDataWaitMillis: Long = INITIAL_DATA_WAIT_MILLIS
             private set
 
         /**
@@ -1563,25 +1563,25 @@ public class Revokt private constructor(
          * sub-millisecond one included, and for one beyond `Long` milliseconds; the Kotlin `kotlin.time.Duration` form
          * takes the same rule, so `Duration.INFINITE` throws too.
          */
-        public fun awaitData(d: java.time.Duration): Builder {
-            require(!d.isNegative) { "awaitData is non-negative, got $d" }
-            return awaitDataMillis(
+        public fun initialDataWait(d: java.time.Duration): Builder {
+            require(!d.isNegative) { "initialDataWait is non-negative, got $d" }
+            return initialDataWaitMillis(
                 try {
                     d.toMillis()
                 } catch (
                     // The message says why; the ArithmeticException adds nothing.
                     @Suppress("SwallowedException") e: ArithmeticException,
                 ) {
-                    throw IllegalArgumentException("awaitData does not fit in Long milliseconds: $d")
+                    throw IllegalArgumentException("initialDataWait does not fit in Long milliseconds: $d")
                 },
             )
         }
 
-        /** [awaitData] in milliseconds; a negative value throws [IllegalArgumentException]. */
-        public fun awaitDataMillis(millis: Long): Builder =
+        /** [initialDataWait] in milliseconds; a negative value throws [IllegalArgumentException]. */
+        public fun initialDataWaitMillis(millis: Long): Builder =
             apply {
-                require(millis >= 0) { "awaitData is non-negative, got $millis ms" }
-                awaitDataMillis = millis
+                require(millis >= 0) { "initialDataWait is non-negative, got $millis ms" }
+                initialDataWaitMillis = millis
             }
 
         /** Where fetches run, from an `Executor` (Kotlin: the `ioDispatcher` property); it must not run tasks inline. */
@@ -1751,8 +1751,8 @@ public class Revokt private constructor(
     }
 }
 
-/** Spec §5.1 limits table: `AWAIT_DATA_<CHANNEL>` is a fixed 2 s on the JVM (measured on Android, 0.3). */
-internal const val AWAIT_DATA_MILLIS: Long = 2_000L
+/** Spec §5.1 limits table: `INITIAL_DATA_WAIT_<CHANNEL>` is a fixed 2 s on the JVM (measured on Android, 0.3). */
+internal const val INITIAL_DATA_WAIT_MILLIS: Long = 2_000L
 
 /**
  * Runs [wait] until it returns without being interrupted, then restores the interrupt it absorbed: [Revokt.close] keeps

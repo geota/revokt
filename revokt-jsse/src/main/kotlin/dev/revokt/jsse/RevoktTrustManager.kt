@@ -50,8 +50,8 @@ import kotlin.concurrent.withLock
  *    3-arg overload's null-host retry.
  * 0. **Readiness**, on the waiting overloads only (the `Socket` and the 3-arg host overloads, §5.1 overload table),
  *    after step 1: under `needsData` (a required dataset, and `NO_DATA` or `NO_ISSUER` rejecting, from the policy pair
- *    read once here) the handshake waits for the data, at most until the flip to `STARTED` plus `awaitData`
- *    (`Readiness.awaitData`); an interrupt throws `CertificateException("interrupted")` with no verdict. The `SSLEngine`
+ *    read once here) the handshake waits for the data, at most until the flip to `STARTED` plus `initialDataWait`
+ *    (`Readiness.waitForData`); an interrupt throws `CertificateException("interrupted")` with no verdict. The `SSLEngine`
  *    and 2-arg overloads never wait: a dataset still `pending` does not fire `NO_DATA`.
  * 2. **One read each** of the enforcement, the anchor snapshot, the generation snapshot and the policy; host' from the
  *    3-arg host argument, the socket's `handshakeSession.peerHost` or the engine's `peerHost` (ASCII-folded, one
@@ -377,7 +377,7 @@ public class RevoktTrustManager private constructor(
                 // The shadow policy, read beside the policy pair, before step 0's wait (spec §4 `shadowPolicy`).
                 val shadow = owner.shadowNow
                 // Flow step 0, under the policy pair read above, which steps 2 to 4 then use.
-                if (waits) owner.readiness.awaitData(current.policy.policy)
+                if (waits) owner.readiness.waitForData(current.policy.policy)
                 gate.probe(HandshakeGate.Point.AFTER_STEP_0)
                 evaluate(chain, host, current, shadow, platform)
             }

@@ -14,13 +14,13 @@ package dev.revokt.jsse
 public fun Revokt(block: Revokt.Builder.() -> Unit): Revokt = Revokt.builder().apply(block).build()
 
 /**
- * [Revokt.Builder.awaitData] over a `kotlin.time.Duration`, under the same rule as the `java.time` form: whole
+ * [Revokt.Builder.initialDataWait] over a `kotlin.time.Duration`, under the same rule as the `java.time` form: whole
  * milliseconds, truncated toward zero; any negative duration, a sub-millisecond one included, and an infinite one throw
  * [IllegalArgumentException].
  */
 @JvmSynthetic
-public fun Revokt.Builder.awaitData(d: kotlin.time.Duration): Revokt.Builder {
-    require(!d.isNegative()) { "awaitData is non-negative, got $d" }
-    require(d.isFinite()) { "awaitData is a deadline, so it is finite, got $d" }
-    return awaitDataMillis(d.inWholeMilliseconds)
+public fun Revokt.Builder.initialDataWait(d: kotlin.time.Duration): Revokt.Builder {
+    require(!d.isNegative()) { "initialDataWait is non-negative, got $d" }
+    require(d.isFinite()) { "initialDataWait is a deadline, so it is finite, got $d" }
+    return initialDataWaitMillis(d.inWholeMilliseconds)
 }

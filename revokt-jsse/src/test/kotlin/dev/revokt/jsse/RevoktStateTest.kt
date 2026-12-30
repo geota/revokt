@@ -157,7 +157,7 @@ class RevoktStateTest {
                 .seed(seed.source)
                 .enforcement(Enforcement.OBSERVE)
                 .policy(noneRequired)
-                .awaitDataMillis(0)
+                .initialDataWaitMillis(0)
                 .open()
         try {
             revokt.start()
@@ -178,7 +178,7 @@ class RevoktStateTest {
     fun `ready stays false while a required dataset has no generation, and start returns on the task's final state`() {
         val revokt = bare().seed(ScriptedSeed({ headerSeed() }).source).enforcement(Enforcement.OBSERVE).open()
         revokt.start()
-        // The start task ended within awaitData, so its final publish is on state when start() returns.
+        // The start task ended within initialDataWait, so its final publish is on state when start() returns.
         val state = revokt.state.value
         assertFalse(
             state.dataStates.values
@@ -204,7 +204,7 @@ class RevoktStateTest {
                 .remoteSettings(remoteSettings())
                 .enforcement(Enforcement.OBSERVE)
                 .http(fetch)
-                .awaitDataMillis(0)
+                .initialDataWaitMillis(0)
                 .also { it.pollTimer = Delays() }
                 .open()
         try {

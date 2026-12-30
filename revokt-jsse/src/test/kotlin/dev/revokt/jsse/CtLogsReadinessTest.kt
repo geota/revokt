@@ -73,7 +73,7 @@ class CtLogsReadinessTest {
             .http(feed)
             .enforcement(Enforcement.OBSERVE)
             .policy(waits)
-            .awaitDataMillis(30_000)
+            .initialDataWaitMillis(30_000)
             .storage(JvmStorage.directory(dir))
             .also {
                 it.platformTrust = ReadinessTrust()
@@ -93,7 +93,7 @@ class CtLogsReadinessTest {
         assertTrue(feed.entered.await(10, TimeUnit.SECONDS), "the first sync did not reach ct-logs")
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as Socket?)
         val status = revokt.status()
-        assertEquals(0, status.readinessWaits)
+        assertEquals(0, status.dataWaits)
         val pendingEvaluations = status.pendingEvaluations.filterValues { it > 0 }
         assertEquals(mapOf(Dataset.CT_LOGS to 1L), pendingEvaluations)
         val pending =

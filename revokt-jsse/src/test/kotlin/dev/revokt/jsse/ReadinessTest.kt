@@ -122,9 +122,9 @@ class ReadinessTest {
     private fun builder(
         enforcement: Enforcement = Enforcement.OBSERVE,
         policy: RevoktPolicy = RevoktPolicy.DEFAULT,
-        awaitDataMillis: Long = 30_000,
+        initialDataWaitMillis: Long = 30_000,
     ): Revokt.Builder =
-        bare().enforcement(enforcement).policy(policy).awaitDataMillis(awaitDataMillis).also {
+        bare().enforcement(enforcement).policy(policy).initialDataWaitMillis(initialDataWaitMillis).also {
             it.platformTrust = ReadinessTrust()
             it.revocationEngine(StubEngine())
         }
@@ -132,7 +132,7 @@ class ReadinessTest {
     private fun Revokt.Builder.open(): Revokt = build().also { opened += it }
 
     /**
-     * [start] on its own thread, which joins the start task up to `awaitData`; returns once the instance is `STARTED`,
+     * [start] on its own thread, which joins the start task up to `initialDataWait`; returns once the instance is `STARTED`,
      * so a handshake on the caller's thread runs during that join.
      */
     private fun Revokt.startInBackground(): Thread {
@@ -190,8 +190,7 @@ class ReadinessTest {
         }
     }
 
-    private fun RevoktStatus.waits() =
-        Triple(readinessWaits, readinessTimeouts, pendingEvaluations.getValue(Dataset.CRLITE))
+    private fun RevoktStatus.waits() = Triple(dataWaits, dataWaitTimeouts, pendingEvaluations.getValue(Dataset.CRLITE))
 
     @Test
     fun `ReadinessTest no wait under OFF or with needsData false`() {
@@ -213,7 +212,7 @@ class ReadinessTest {
             revokt.socketCheck()
             revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", "localhost")
             val status = revokt.status()
-            assertEquals(0, status.readinessWaits, "$enforcement $policy")
+            assertEquals(0, status.dataWaits, "$enforcement $policy")
             if (enforcement == Enforcement.OFF) {
                 assertEquals(2, status.unevaluated.getValue(UnevaluatedReason.OFF))
             } else {
@@ -248,10 +247,10 @@ class ReadinessTest {
             assertEquals(1, status.evaluations)
             // The verdict reads the snapshot that ended pending (spec §5.1 "Readiness"): not pending-allowed.
             assertEquals(Triple(1L, 0L, 0L), status.waits(), "$enforcement")
-            assertTrue(status.readinessWaitNanosTotal > 0)
+            assertTrue(status.dataWaitNanosTotal > 0)
             // Once the data is ready, a handshake does not wait.
             revokt.socketCheck()
-            assertEquals(1, revokt.status().readinessWaits)
+            assertEquals(1, revokt.status().dataWaits)
             starter.join()
         }
     }
@@ -293,7 +292,7 @@ class ReadinessTest {
         val seen = ArrayList<RevoktLifecycle>()
         var instance: Revokt? = null
         val time = TestTimeSource()
-        // A mark whose deadline arithmetic records the lifecycle: dataDeadline = mark + awaitData.
+        // A mark whose deadline arithmetic records the lifecycle: dataDeadline = mark + initialDataWait.
         val recording =
             object : TimeSource {
                 override fun markNow(): TimeMark {
@@ -381,7 +380,7 @@ class ReadinessTest {
     fun `ReadinessTest with no seed and the first sync's fetch held on the loader it proceeds at dataDeadline`() {
         val feed = HeldFeed().also { holds += it.release }
         val revokt =
-            builder(policy = noIssuerRejects, awaitDataMillis = 2_000)
+            builder(policy = noIssuerRejects, initialDataWaitMillis = 2_000)
                 .remoteSettings(remoteSettings())
                 .http(feed)
                 .also { it.pollTimer = PollTimer { _, _, _ -> null } }
@@ -431,8 +430,8 @@ class ReadinessTest {
         assertEquals(true, handshake.interrupted.get(), "the interrupt flag is restored")
         val status = revokt.status()
         assertEquals(0, status.evaluations, "no verdict")
-        assertEquals(1, status.readinessWaits)
-        assertEquals(0, status.readinessTimeouts)
+        assertEquals(1, status.dataWaits)
+        assertEquals(0, status.dataWaitTimeouts)
         held.countDown()
         starter.join()
     }
@@ -518,7 +517,7 @@ class ReadinessTest {
     fun `data-path (h) close before ready fails readyFuture with an ISE and awaitReady with CancellationException`() {
         for (started in listOf(false, true)) {
             val (seed, held) = heldSeed()
-            val revokt = builder().seed(seed.source).awaitDataMillis(0).open()
+            val revokt = builder().seed(seed.source).initialDataWaitMillis(0).open()
             val pending = revokt.readyFuture()
             val viaTrustManager = revokt.trustManager.readyFuture()
             if (started) revokt.start()
@@ -603,21 +602,21 @@ class ReadinessTest {
     }
 
     @Test
-    fun `data-path (h) a trust manager made before start has its snapshot then, and waits what remains of awaitData`() {
+    fun `data-path (h) a trust manager made before start has its snapshot then, and waits the rest of the time`() {
         val time = TestTimeSource()
         val (seed, held) = heldSeed()
         val revokt =
-            builder(policy = noIssuerRejects, awaitDataMillis = 400)
+            builder(policy = noIssuerRejects, initialDataWaitMillis = 400)
                 .seed(seed.source)
                 .also { it.timeSource = time }
                 .open()
         val manager = revokt.trustManager
         assertNull(manager.anchors, "no snapshot in CREATED")
-        // start() joins the held start task up to awaitData from the flip (real time here: the fake source stands still).
+        // start() joins the held start task up to initialDataWait from the flip (real time here: the fake source stands still).
         revokt.start()
         assertNotNull(manager.anchors, "the snapshot is in place when start() returns")
         assertSame(manager, revokt.trustManager)
-        // Half of awaitData has passed on the instance's time source: the handshake waits the rest, then proceeds.
+        // Half of initialDataWait has passed on the instance's time source: the handshake waits the rest, then proceeds.
         time += 200.milliseconds
         val started = System.nanoTime()
         manager.checkServerTrusted(chain, "UNKNOWN", null as Socket?)
@@ -631,7 +630,7 @@ class ReadinessTest {
                 .rule(Rule.NO_DATA, Outcome.ALLOW)
                 .build()
         manager.checkServerTrusted(chain, "UNKNOWN", null as Socket?)
-        assertEquals(1, revokt.status().readinessWaits)
+        assertEquals(1, revokt.status().dataWaits)
         held.countDown()
     }
 
@@ -723,7 +722,7 @@ class ReadinessTest {
             }
         val time = TestTimeSource()
         val revokt =
-            builder(awaitDataMillis = 2_000)
+            builder(initialDataWaitMillis = 2_000)
                 .seed(seed.source)
                 .also { it.timeSource = time }
                 .open()

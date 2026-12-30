@@ -558,14 +558,13 @@ public object TestOutputs {
         public fun unevaluated(unevaluated: Map<UnevaluatedReason, Long>): RevoktStatusBuilder =
             apply { builder.unevaluated = unevaluated.toMap() }
 
-        public fun readinessWaits(readinessWaits: Long): RevoktStatusBuilder =
-            apply { builder.readinessWaits = readinessWaits }
+        public fun dataWaits(dataWaits: Long): RevoktStatusBuilder = apply { builder.dataWaits = dataWaits }
 
-        public fun readinessTimeouts(readinessTimeouts: Long): RevoktStatusBuilder =
-            apply { builder.readinessTimeouts = readinessTimeouts }
+        public fun dataWaitTimeouts(dataWaitTimeouts: Long): RevoktStatusBuilder =
+            apply { builder.dataWaitTimeouts = dataWaitTimeouts }
 
-        public fun readinessWaitNanosTotal(readinessWaitNanosTotal: Long): RevoktStatusBuilder =
-            apply { builder.readinessWaitNanosTotal = readinessWaitNanosTotal }
+        public fun dataWaitNanosTotal(dataWaitNanosTotal: Long): RevoktStatusBuilder =
+            apply { builder.dataWaitNanosTotal = dataWaitNanosTotal }
 
         public fun pendingEvaluations(pendingEvaluations: Map<Dataset, Long>): RevoktStatusBuilder =
             apply { builder.pendingEvaluations = pendingEvaluations.toMap() }

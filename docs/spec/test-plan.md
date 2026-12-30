@@ -247,8 +247,8 @@ tests; **live checks** are informational.
   platform verdict, `evaluations` frozen, no events; `close()` before ready → `readyFuture()` fails with
   `IllegalStateException`; `ready` is false in `CREATED` even with `requiredDatasets` empty; a
   `trustManager(d)` instance created before `start()` has its snapshot when `start()` returns on both platforms, and
-  its first handshake waits for data only, under `needsData`, up to the flip to `STARTED` + `awaitData` (on the
-  JVM `start()` has already joined the loader up to `awaitData`, so the handshake wait is what
+  its first handshake waits for data only, under `needsData`, up to the flip to `STARTED` + `initialDataWait` (on the
+  JVM `start()` has already joined the loader up to `initialDataWait`, so the handshake wait is what
   remains of it); `trustManager(d)` in `STARTED` with `d.getAcceptedIssuers()` throwing, and with it
   returning an empty array → `IllegalStateException`, `trustManagerCount` unchanged, `sslContext(d)`
   propagates it, a later call with a good delegate succeeds (JVM, and Android instrumented with a
@@ -1175,7 +1175,7 @@ tests; **live checks** are informational.
     each in the debug APK, and none of CEL's), links them through R8 in the minified release build, and passes lint with
     `NewApi` fatal; its unit test `DistrustConditionJsonTest` compiles a condition and an exemption with the published `revokt-cel` and
     compares them with the JSON the app's sources hold (§4.1, §4.3).
-  - `AwaitDataBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `AWAIT_DATA_<CHANNEL>`
+  - `InitialDataWaitBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `INITIAL_DATA_WAIT_<CHANNEL>`
     measured including the `start()` anchor build.
 - **M2: intermediate preloading** ([intermediates.md](intermediates.md); 0.4 gates, beside walker fixtures (at) to
   (aw) and data-path fixtures (i) and (j)):

@@ -278,7 +278,7 @@ class RevoktKtorCioTest {
         val revokt =
             track(
                 builder(Enforcement.OBSERVE, needsData)
-                    .awaitDataMillis(30_000)
+                    .initialDataWaitMillis(30_000)
                     .remoteSettings(MozillaRemoteSettings.DEFAULT)
                     .http(feed)
                     .build(),
@@ -288,7 +288,7 @@ class RevoktKtorCioTest {
         val starter = revokt.startInBackground()
         assertTrue(feed.entered.await(10, TimeUnit.SECONDS), "the start task's first sync is fetching")
         assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
-        assertEquals(0L, revokt.status().readinessWaits, "the 2-arg overload never waits")
+        assertEquals(0L, revokt.status().dataWaits, "the 2-arg overload never waits")
         assertEquals(1L, revokt.status().evaluations)
         assertTrue(starter.isAlive, "the start task was still held during the request")
         feed.release.countDown()
@@ -416,7 +416,7 @@ class RevoktKtorCioTest {
     }
 
     /**
-     * [Revokt.start] on its own thread, which joins the start task up to `awaitData`; returns once the instance is
+     * [Revokt.start] on its own thread, which joins the start task up to `initialDataWait`; returns once the instance is
      * `STARTED`, so a handshake on the caller's thread runs while the start task is held.
      */
     private fun Revokt.startInBackground(): Thread {

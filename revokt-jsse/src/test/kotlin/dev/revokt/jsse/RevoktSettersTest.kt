@@ -141,7 +141,7 @@ class RevoktSettersTest {
     @Test
     fun `RevoktSettersTest a flip to ENFORCE while pending is accepted`() {
         val held = CountDownLatch(1)
-        val revokt = builder().seed(heldSeed(held).source).awaitDataMillis(0).open()
+        val revokt = builder().seed(heldSeed(held).source).initialDataWaitMillis(0).open()
         try {
             revokt.start()
             val pending =
@@ -376,7 +376,7 @@ class RevoktSettersTest {
                 .seed(ScriptedSeed({ null }).source)
                 .remoteSettings(remoteSettings())
                 .http(feed)
-                .awaitDataMillis(0)
+                .initialDataWaitMillis(0)
                 .also { it.pollTimer = never }
                 .open()
         try {

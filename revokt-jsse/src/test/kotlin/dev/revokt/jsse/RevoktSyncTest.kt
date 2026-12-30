@@ -275,7 +275,7 @@ class RevoktSyncTest {
     fun `a sync during the start task's first sync gets its result, after the start task, with one fetch`() {
         val feed = Feed(status(503, "Retry-After" to "120"))
         feed.holdNext()
-        val revokt = bare().awaitDataMillis(0).open(feed)
+        val revokt = bare().initialDataWaitMillis(0).open(feed)
         revokt.start()
         feed.awaitEntered()
         val joined = revokt.syncAsync()
@@ -302,7 +302,7 @@ class RevoktSyncTest {
                 }
             }
         val feed = Feed()
-        val revokt = bare().seed(seed.source).awaitDataMillis(0).open(feed)
+        val revokt = bare().seed(seed.source).initialDataWaitMillis(0).open(feed)
         revokt.start()
         assertTrue(loading.await(10, TimeUnit.SECONDS))
         val joined = revokt.syncAsync()
@@ -537,7 +537,7 @@ class RevoktSyncTest {
             }
         val feed = Feed()
         // The first sync's clock read, on the loader, holds then throws: the joined call has no result to get.
-        val held = bare().awaitDataMillis(0).also { it.clock = loaderClock }.openKeepingClock(feed)
+        val held = bare().initialDataWaitMillis(0).also { it.clock = loaderClock }.openKeepingClock(feed)
         held.start()
         assertTrue(entered.await(10, TimeUnit.SECONDS))
         val joined = Waiter { held.syncBlocking() }

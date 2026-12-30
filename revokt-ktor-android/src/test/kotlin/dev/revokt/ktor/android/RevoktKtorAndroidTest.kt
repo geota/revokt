@@ -318,7 +318,7 @@ class RevoktKtorAndroidTest {
         val revokt =
             track(
                 builder(Enforcement.OBSERVE, needsData)
-                    .awaitDataMillis(30_000)
+                    .initialDataWaitMillis(30_000)
                     .remoteSettings(MozillaRemoteSettings.DEFAULT)
                     .http(feed)
                     .build(),
@@ -335,8 +335,8 @@ class RevoktKtorAndroidTest {
         assertEquals(0L, revokt.status().evaluations)
         feed.release.countDown()
         assertEquals(OK_TEXT, request.get(10, TimeUnit.SECONDS))
-        assertEquals(1L, revokt.status().readinessWaits, "one wait at flow step 0")
-        assertEquals(0L, revokt.status().readinessTimeouts, "it ended with the start task, not at dataDeadline")
+        assertEquals(1L, revokt.status().dataWaits, "one wait at flow step 0")
+        assertEquals(0L, revokt.status().dataWaitTimeouts, "it ended with the start task, not at dataDeadline")
         starter.join(10_000)
     }
 
@@ -468,7 +468,7 @@ class RevoktKtorAndroidTest {
     }
 
     /**
-     * [Revokt.start] on its own thread, which joins the start task up to `awaitData`; returns once the instance is
+     * [Revokt.start] on its own thread, which joins the start task up to `initialDataWait`; returns once the instance is
      * `STARTED`, so a handshake on the caller's thread runs while the start task is held.
      */
     private fun Revokt.startInBackground(): Thread {

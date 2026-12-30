@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.LongAdder
  * - [storeFailures] adds the data path's store faults (spec §6.5), from `start()` on.
  * - [droppedEvent], [droppedRejectedEvent] and [listenerFailure] count the listener ring's drops and the listeners'
  *   throws ([Listeners], spec §5.1 "Listeners" and flow step 3b).
- * - [readinessWait] counts a flow step 0 wait (spec §5.1 "Readiness"), and [apply] counts `pendingEvaluations` per dataset
+ * - [dataWait] counts a flow step 0 wait (spec §5.1 "Readiness"), and [apply] counts `pendingEvaluations` per dataset
  *   a verdict found pending.
  * - [freeze], at `close()`, fixes every other counter at its value then: a [status] after it reads that value, whatever
  *   a handshake still in flight applies later.
@@ -59,9 +59,9 @@ public class StatusCounters internal constructor() {
     private val droppedEvents = LongAdder()
     private val droppedRejectedEvents = LongAdder()
     private val listenerFailures = LongAdder()
-    private val readinessWaits = LongAdder()
-    private val readinessTimeouts = LongAdder()
-    private val readinessWaitNanos = LongAdder()
+    private val dataWaits = LongAdder()
+    private val dataWaitTimeouts = LongAdder()
+    private val dataWaitNanos = LongAdder()
     private val pendingEvaluations = AtomicLongArray(DATASETS.size)
 
     /** Every counter but [unevaluated] and `trustManagerCount`, as [freeze] found them; null before. */
@@ -160,13 +160,13 @@ public class StatusCounters internal constructor() {
      * One flow step 0 wait (spec §5.1 "Readiness"): a handshake that found the data not ready and waited [nanos] on the
      * readiness future, until it completed, until `dataDeadline` ([timedOut]), or until an interrupt.
      */
-    public fun readinessWait(
+    public fun dataWait(
         nanos: Long,
         timedOut: Boolean,
     ) {
-        readinessWaits.increment()
-        if (timedOut) readinessTimeouts.increment()
-        readinessWaitNanos.add(nanos.coerceAtLeast(0))
+        dataWaits.increment()
+        if (timedOut) dataWaitTimeouts.increment()
+        dataWaitNanos.add(nanos.coerceAtLeast(0))
     }
 
     /** The store faults counted so far. */
@@ -207,9 +207,9 @@ public class StatusCounters internal constructor() {
             b.droppedEvents = droppedEvents.sum()
             b.droppedRejectedEvents = droppedRejectedEvents.sum()
             b.listenerFailures = listenerFailures.sum()
-            b.readinessWaits = readinessWaits.sum()
-            b.readinessTimeouts = readinessTimeouts.sum()
-            b.readinessWaitNanosTotal = readinessWaitNanos.sum()
+            b.dataWaits = dataWaits.sum()
+            b.dataWaitTimeouts = dataWaitTimeouts.sum()
+            b.dataWaitNanosTotal = dataWaitNanos.sum()
             b.pendingEvaluations = DATASETS.associateWith { pendingEvaluations.get(it.ordinal) }
         }
 

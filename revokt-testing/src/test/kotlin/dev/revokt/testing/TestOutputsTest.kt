@@ -916,9 +916,9 @@ class TestOutputsTest {
                 .droppedRejectedEvents(s.droppedRejectedEvents)
                 .listenerFailures(s.listenerFailures)
                 .unevaluated(s.unevaluated)
-                .readinessWaits(s.readinessWaits)
-                .readinessTimeouts(s.readinessTimeouts)
-                .readinessWaitNanosTotal(s.readinessWaitNanosTotal)
+                .dataWaits(s.dataWaits)
+                .dataWaitTimeouts(s.dataWaitTimeouts)
+                .dataWaitNanosTotal(s.dataWaitNanosTotal)
                 .pendingEvaluations(s.pendingEvaluations)
                 .build()
 

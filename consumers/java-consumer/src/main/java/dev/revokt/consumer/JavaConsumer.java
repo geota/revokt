@@ -150,7 +150,7 @@ public final class JavaConsumer {
                         .seed(SeedSource.none())
                         .policy(policy)
                         .enforcement(Enforcement.ENFORCE)
-                        .awaitData(Duration.ofSeconds(1))
+                        .initialDataWait(Duration.ofSeconds(1))
                         .build()) {
             revokt.addListener(listener, listenerExecutor);
             // start() on revokt's own thread; the future fails with what start() throws.

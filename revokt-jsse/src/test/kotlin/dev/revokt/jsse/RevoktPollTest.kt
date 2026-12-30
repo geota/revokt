@@ -186,7 +186,7 @@ class RevoktPollTest {
                 CountDownLatch(1).await()
                 status(503)
             }
-        val revokt = bare().awaitDataMillis(0).open(blocking)
+        val revokt = bare().initialDataWaitMillis(0).open(blocking)
         timer.rejectWhenShutdown = false
         revokt.start()
         assertTrue(entered.await(10, TimeUnit.SECONDS))
@@ -215,7 +215,7 @@ class RevoktPollTest {
                     status(503)
                 }
             }
-        val revokt = bare().awaitDataMillis(0).crlSet(dev.revokt.ChromeCrlSet.FULL).open(blocking)
+        val revokt = bare().initialDataWaitMillis(0).crlSet(dev.revokt.ChromeCrlSet.FULL).open(blocking)
         timer.rejectWhenShutdown = false
         revokt.start()
         assertTrue(entered.await(10, TimeUnit.SECONDS))
@@ -244,7 +244,7 @@ class RevoktPollTest {
             }
         val inline =
             bare()
-                .awaitDataMillis(0)
+                .initialDataWaitMillis(0)
                 .crlSet(dev.revokt.ChromeCrlSet.FULL)
                 .also { b ->
                     b.pollTimer = timer
@@ -339,7 +339,7 @@ class RevoktPollTest {
             }
         val revokt =
             bare()
-                .awaitDataMillis(0)
+                .initialDataWaitMillis(0)
                 .also {
                     it.pollTimer = timer
                     it.clock = clock

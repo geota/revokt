@@ -61,8 +61,6 @@ public final class dev/revokt/jsse/Revokt : java/lang/AutoCloseable {
 }
 
 public final class dev/revokt/jsse/Revokt$Builder {
-	public final fun awaitData (Ljava/time/Duration;)Ldev/revokt/jsse/Revokt$Builder;
-	public final fun awaitDataMillis (J)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun build ()Ldev/revokt/jsse/Revokt;
 	public final fun channel (Ldev/revokt/CrliteChannel;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun clock (Ljava/time/Clock;)Ldev/revokt/jsse/Revokt$Builder;
@@ -80,6 +78,8 @@ public final class dev/revokt/jsse/Revokt$Builder {
 	public final synthetic fun getSignatureVerifier ()Ldev/revokt/SignatureVerifier;
 	public final synthetic fun getStorage ()Ldev/revokt/RevoktStorage;
 	public final fun http (Ldev/revokt/HttpFetcher;)Ldev/revokt/jsse/Revokt$Builder;
+	public final fun initialDataWait (Ljava/time/Duration;)Ldev/revokt/jsse/Revokt$Builder;
+	public final fun initialDataWaitMillis (J)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun ioExecutor (Ljava/util/concurrent/Executor;)Ldev/revokt/jsse/Revokt$Builder;
 	public final synthetic fun limits (Lkotlin/jvm/functions/Function1;)Ldev/revokt/jsse/Revokt$Builder;
 	public final fun logger (Ldev/revokt/RevoktLogger;)Ldev/revokt/jsse/Revokt$Builder;
@@ -147,7 +147,7 @@ public final class dev/revokt/jsse/Revokt$Sources {
 
 public final class dev/revokt/jsse/RevoktDsl {
 	public static final synthetic fun Revokt (Lkotlin/jvm/functions/Function1;)Ldev/revokt/jsse/Revokt;
-	public static final synthetic fun awaitData-HG0u8IE (Ldev/revokt/jsse/Revokt$Builder;J)Ldev/revokt/jsse/Revokt$Builder;
+	public static final synthetic fun initialDataWait-HG0u8IE (Ldev/revokt/jsse/Revokt$Builder;J)Ldev/revokt/jsse/Revokt$Builder;
 }
 
 public final class dev/revokt/jsse/RevoktTrustManager : javax/net/ssl/X509ExtendedTrustManager {

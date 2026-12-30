@@ -305,7 +305,7 @@ class PreloadIndexWiringTest {
                 .enforcement(Enforcement.OBSERVE)
                 .policy(splitting)
                 .revocationEngine(NotEnrolledKotlinEngine())
-                .awaitDataMillis(30_000)
+                .initialDataWaitMillis(30_000)
         builder.platformTrust = trust
         return builder.build().also { opened += it }
     }

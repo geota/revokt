@@ -313,11 +313,11 @@ class RevoktLifecycleTest {
                     if (interrupted) Thread.currentThread().interrupt()
                 }
             }
-        return seedOnly(seed.source, Enforcement.OBSERVE).awaitDataMillis(awaitMillis).open() to entered
+        return seedOnly(seed.source, Enforcement.OBSERVE).initialDataWaitMillis(awaitMillis).open() to entered
     }
 
     @Test
-    fun `start waits for the start task up to awaitData, then returns STARTED`() {
+    fun `start waits for the start task up to initialDataWait, then returns STARTED`() {
         val (revokt, entered) = blocked(300)
         val began = System.nanoTime()
         revokt.start()
@@ -327,7 +327,7 @@ class RevoktLifecycleTest {
     }
 
     @Test
-    fun `awaitData 0 returns at once and a second start does not wait`() {
+    fun `initialDataWait 0 returns at once and a second start does not wait`() {
         val (revokt, _) = blocked(0)
         val began = System.nanoTime()
         revokt.start()
@@ -411,7 +411,7 @@ class RevoktLifecycleTest {
                     interrupted.set(runCatching { released.await() }.exceptionOrNull() is InterruptedException)
                 }
             }
-        val revokt = seedOnly(seed.source, Enforcement.OBSERVE).awaitDataMillis(0).open()
+        val revokt = seedOnly(seed.source, Enforcement.OBSERVE).initialDataWaitMillis(0).open()
         revokt.start()
         assertTrue(entered.await(5, TimeUnit.SECONDS))
         revokt.close()
@@ -656,7 +656,7 @@ class RevoktLifecycleTest {
         assertEquals(RevoktLifecycle.STARTED, revokt.lifecycleNow)
         assertNotNull(manager.anchors)
         assertEquals(1, counting.prepares.get(), "no second decode")
-        // start() may return on awaitData's expiry: compare once the retry's start task has ended (nothing pending).
+        // start() may return on initialDataWait's expiry: compare once the retry's start task has ended (nothing pending).
         kotlinx.coroutines.runBlocking {
             kotlinx.coroutines.withTimeout(30_000) {
                 revokt.state.first { s ->

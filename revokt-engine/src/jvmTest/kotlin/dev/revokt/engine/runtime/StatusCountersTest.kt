@@ -330,11 +330,11 @@ class StatusCountersTest {
         val s = b.build()
         assertFalse(PathReason.STRUCTURE in s.noIssuer, "a PARSE_FAILED reason is not a noIssuer key")
         assertEquals(1, s.noIssuer.getValue(PathReason.NO_CANDIDATE))
-        val timed = s.newBuilder().also { it.readinessWaitNanosTotal = 9 }.build()
+        val timed = s.newBuilder().also { it.dataWaitNanosTotal = 9 }.build()
         assertEquals(s, timed)
         assertEquals(s.hashCode(), timed.hashCode())
         assertEquals(s.toString(), timed.toString())
-        assertEquals(9, timed.readinessWaitNanosTotal)
-        assertNotEquals(s, s.newBuilder().also { it.readinessWaits = 1 }.build())
+        assertEquals(9, timed.dataWaitNanosTotal)
+        assertNotEquals(s, s.newBuilder().also { it.dataWaits = 1 }.build())
     }
 }

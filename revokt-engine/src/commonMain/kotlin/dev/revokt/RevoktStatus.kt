@@ -15,7 +15,7 @@ import dev.revokt.engine.policy.reasonsOf
  *
  * Counters advance once per applied verdict (spec §5.1 flow step 3a), a handshake's or a `Revokt.evaluate` call's, never
  * inside `Evaluator.evaluate`, which counts nothing. An output type: a value with a private constructor and an internal
- * builder, equal by content except [readinessWaitNanosTotal], a timing field.
+ * builder, equal by content except [dataWaitNanosTotal], a timing field.
  */
 public class RevoktStatus private constructor(
     builder: Builder,
@@ -95,13 +95,13 @@ public class RevoktStatus private constructor(
     public val unevaluated: Map<UnevaluatedReason, Long> = filled(builder.unevaluated, UnevaluatedReason.entries)
 
     /** Handshakes that waited at flow step 0. */
-    public val readinessWaits: Long = builder.readinessWaits
+    public val dataWaits: Long = builder.dataWaits
 
     /** Flow step 0 waits that timed out. */
-    public val readinessTimeouts: Long = builder.readinessTimeouts
+    public val dataWaitTimeouts: Long = builder.dataWaitTimeouts
 
     /** The total time handshakes waited at flow step 0. A timing field, so not part of equality, hashing or `toString`. */
-    public val readinessWaitNanosTotal: Long = builder.readinessWaitNanosTotal
+    public val dataWaitNanosTotal: Long = builder.dataWaitNanosTotal
 
     /**
      * Verdicts whose `dataStates` entry for the dataset was `pending`, accepted or rejected. One verdict can count for
@@ -133,9 +133,9 @@ public class RevoktStatus private constructor(
             it.droppedRejectedEvents = droppedRejectedEvents
             it.listenerFailures = listenerFailures
             it.unevaluated = unevaluated
-            it.readinessWaits = readinessWaits
-            it.readinessTimeouts = readinessTimeouts
-            it.readinessWaitNanosTotal = readinessWaitNanosTotal
+            it.dataWaits = dataWaits
+            it.dataWaitTimeouts = dataWaitTimeouts
+            it.dataWaitNanosTotal = dataWaitNanosTotal
             it.pendingEvaluations = pendingEvaluations
         }
 
@@ -165,8 +165,8 @@ public class RevoktStatus private constructor(
             "droppedRejectedEvents" to droppedRejectedEvents,
             "listenerFailures" to listenerFailures,
             "unevaluated" to unevaluated,
-            "readinessWaits" to readinessWaits,
-            "readinessTimeouts" to readinessTimeouts,
+            "dataWaits" to dataWaits,
+            "dataWaitTimeouts" to dataWaitTimeouts,
             "pendingEvaluations" to pendingEvaluations,
         )
 
@@ -203,9 +203,9 @@ public class RevoktStatus private constructor(
         public var droppedRejectedEvents: Long = 0
         public var listenerFailures: Long = 0
         public var unevaluated: Map<UnevaluatedReason, Long> = emptyMap()
-        public var readinessWaits: Long = 0
-        public var readinessTimeouts: Long = 0
-        public var readinessWaitNanosTotal: Long = 0
+        public var dataWaits: Long = 0
+        public var dataWaitTimeouts: Long = 0
+        public var dataWaitNanosTotal: Long = 0
         public var pendingEvaluations: Map<Dataset, Long> = emptyMap()
 
         public fun build(): RevoktStatus = RevoktStatus(this)
