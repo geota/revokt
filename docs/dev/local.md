@@ -35,6 +35,17 @@ consumer builds under `consumers/`, and from 0.3 the Android modules. `-Prevokt.
 revokt-engine's `jvmOracle` compilation, the `revokt-oracle` Panama binding, whose `jvmOracleTest` (JDK 25) builds
 `native/revokt-oracle` the same way.
 
+## Docs and TOML (local only)
+
+Optional, never in CI, and the files already there have findings: look at the ones in the files you change. The configs
+are `.rumdl.toml` and `lychee.toml` at the root.
+
+```sh
+rumdl check .                       # Markdown (`rumdl fmt <file>` fixes)
+tombi format --check; tombi lint    # TOML (`tombi format <file>` fixes)
+lychee .                            # web URLs and #anchors in the Markdown files (cached for a day)
+```
+
 ## Dependencies
 
 See `deps.md`: one catalog, strict locking, verification metadata with a committed keyring.
