@@ -16,7 +16,7 @@ public object JvmSeedSource {
      */
     @JvmStatic
     public fun fromPath(path: Path): SeedSource =
-        SeedSource {
+        SeedSource.over {
             try {
                 Files.newInputStream(path).source()
             } catch (_: NoSuchFileException) {

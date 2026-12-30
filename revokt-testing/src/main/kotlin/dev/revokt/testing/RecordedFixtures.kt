@@ -12,7 +12,7 @@ import dev.revokt.RevoktTestingApi
  * spec §7.4). Each call builds the rows afresh at runtime, from
  * the generator's primitives; nothing is read from disk.
  */
-@OptIn(RevoktTestingApi::class)
+@RevoktTestingApi
 public object RecordedFixtures {
     private val rows: Map<String, () -> List<RecordedFixture>> =
         linkedMapOf(

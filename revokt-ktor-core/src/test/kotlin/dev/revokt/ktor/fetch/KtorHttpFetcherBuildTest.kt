@@ -68,6 +68,19 @@ class KtorHttpFetcherBuildTest {
             },
         )
 
+    /** What a Java caller sees (spec §4 "Public type rule"): the checked exception, and only the constructor over a client. */
+    @Test
+    fun `Java sees fetch's IOException, and one constructor`() {
+        val type = KtorHttpFetcher::class.java
+        val visible = type.methods.filterNot { it.isSynthetic }
+        assertEquals(
+            listOf<Class<*>>(IOException::class.java),
+            visible.single { it.name == "fetch" }.exceptionTypes.toList(),
+        )
+        val constructors = type.constructors.filterNot { it.isSynthetic }.map { it.parameterTypes.toList() }
+        assertEquals(listOf(listOf<Class<*>>(HttpClient::class.java)), constructors)
+    }
+
     @Test
     fun `a client an adapter marked fails build(), and a fetch over it sends nothing`() {
         val engine = mockEngine()
@@ -105,7 +118,7 @@ class KtorHttpFetcherBuildTest {
     @Test
     fun `CIO on Android fails build() with CIO_ON_ANDROID, and a fetch over it sends nothing`() {
         val cio = track(HttpClient(CIO))
-        val onAndroid = KtorHttpFetcher(cio, { true }, ::readBody)
+        val onAndroid = KtorHttpFetcher.over(cio, { true }, ::readBody)
         val e = assertFailsWith<IllegalArgumentException> { builder(onAndroid).build() }
         assertTrue(e.message.orEmpty().startsWith("CIO_ON_ANDROID:"), "the message names the code: ${e.message}")
         LoopbackHttps(handlers = mapOf("/x" to respond(200))).use { server ->
@@ -116,8 +129,8 @@ class KtorHttpFetcherBuildTest {
 
     @Test
     fun `on Android another engine builds, and on the JVM CIO builds`() {
-        track(builder(KtorHttpFetcher(track(HttpClient(mockEngine())), { true }, ::readBody)).build())
-        track(builder(KtorHttpFetcher(track(HttpClient(CIO)), { false }, ::readBody)).build())
+        track(builder(KtorHttpFetcher.over(track(HttpClient(mockEngine())), { true }, ::readBody)).build())
+        track(builder(KtorHttpFetcher.over(track(HttpClient(CIO)), { false }, ::readBody)).build())
         // The public constructor probes this JVM, which is not Android.
         track(builder(KtorHttpFetcher(track(HttpClient(CIO)))).build())
     }

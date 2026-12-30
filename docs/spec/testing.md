@@ -5,9 +5,10 @@
 
 Normative: `FakeRevokt` and the output-type test factories of §3's `revokt-testing` row, and how §4's output types are
 built outside revokt. §3 and §4 point here, so a citation of either for those means this file. Section numbers here
-are the core's. Every member below is in `revokt-testing`, package `dev.revokt.testing`, and is `@RevoktTestingApi`
-(an opt-in at `WARNING` level, outside the 1.0 promise and the API dumps, §3.1 item 4) except
-`FakeRevokt.builder()`.
+are the core's. Every public declaration of `revokt-testing`, package `dev.revokt.testing`, but `FakeRevokt.builder()` is
+`@RevoktTestingApi`: outside the 1.0 promise and the API dumps (§3.1 item 4). That holds for `SymVerifier`, `CertId`,
+`KeyId`, `ReferenceWalker`, `RecordedFixture`, `RecordedFixtures` and the chain generator too, which this file does not
+describe. In Kotlin a use without the opt-in is a warning; Java shows nothing, and the promise is the same.
 
 ## `FakeRevokt`
 
@@ -90,6 +91,7 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
     @JvmStatic @JvmOverloads fun engineError(message: String, producer: EngineErrorProducer, engineName: String? = null): Finding.EngineError
     @JvmStatic fun exempted(rule: Rule): Finding.Exempted
     @JvmStatic @JvmOverloads fun pathHit(rule: Rule, dataset: Dataset, certSha256: ByteArray, onReportedPath: Boolean, recordId: String? = null): Finding.PathHit   // [M2] onecrl.md §4
+    @JvmStatic fun distrustedCertificate(certSha256: ByteArray, key: KeyAlgorithm?, isIssuer: Boolean, onReportedPath: Boolean, restedOnUnknown: Boolean): Finding.DistrustedCertificate   // §4.1
     @JvmStatic fun presentedChain(ders: List<ByteArray>): PresentedChain
     @JvmStatic fun presentedChainOf(certificates: List<X509Certificate>): PresentedChain   // each getEncoded(); an entry revokt's parser rejects is kept unparsed (§4)
     @JvmStatic fun exemptionContext(rule: Rule, chain: PresentedChain, path: Finding.Path, nowMillis: Long): ExemptionContextBuilder   // host, dataStates
@@ -108,7 +110,7 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
   comment names, named after the property, taking the §4 type and returning the builder, and a `build()`. A property
   the factory does not take starts at null, empty, 0 or false, a counter map zero-filled as §4 states, except
   `FetchRequest.timeoutMillis`, which starts at `FETCH_TIMEOUT`. A collection or array is copied when set. Derived
-  properties have no setter: `RevoktEvent.enforced` follows `verdict` and `enforcement`, and `generationEpoch` is 0
+  properties have no setter: `RevoktEvent.rejectedUnderEnforce` follows `verdict` and `enforcement`, and `generationEpoch` is 0
   (`TestOutputsTest`).
 - **Equality.** A factory's value equals the one revokt builds from the same properties (§4 equality, so
   `elapsedNanos` and `cause` aside), and the host of an `ExemptionContext` is normalised as revokt normalises it

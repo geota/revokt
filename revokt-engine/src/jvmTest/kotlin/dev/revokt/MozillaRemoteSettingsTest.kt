@@ -51,21 +51,24 @@ class MozillaRemoteSettingsTest {
         assertEquals(listOf(amo), d.pinnedRootSpkiSha256s.map { it.toByteString() })
         assertEquals(setOf(amo), d.pinnedRootSpkis)
         // The builder starts from DEFAULT, so a mirror configuration keeps the pin.
-        assertEquals(d, MozillaRemoteSettings.Builder().build())
+        assertEquals(d, MozillaRemoteSettings.DEFAULT.newBuilder().build())
     }
 
     @Test
     fun `a rewrite target outside allowedDomains throws from build`() {
         val e =
             assertFailsWith<IllegalArgumentException> {
-                MozillaRemoteSettings.Builder().x5uHostRewrite(mozillaX5u, "mirror.example").build()
+                MozillaRemoteSettings.DEFAULT
+                    .newBuilder()
+                    .x5uHostRewrite(mozillaX5u, "mirror.example")
+                    .build()
             }
         assertTrue("mirror.example" in e.message.orEmpty(), e.message)
         // The rule is exact, so a target that differs only in case is outside it, and a suffix must be a whole label.
         for (target in listOf("Mirror.example", "evilmirror.example", "mirror.example.org")) {
             assertFailsWith<IllegalArgumentException>(target) {
-                MozillaRemoteSettings
-                    .Builder()
+                MozillaRemoteSettings.DEFAULT
+                    .newBuilder()
                     .allowedDomains(setOf("mirror.example"))
                     .x5uHostRewrite(mozillaX5u, target)
                     .build()
@@ -73,15 +76,18 @@ class MozillaRemoteSettingsTest {
         }
         // The check runs at build(), over the final set: replacing allowedDomains after the rewrite drops the target.
         assertFailsWith<IllegalArgumentException> {
-            MozillaRemoteSettings
-                .Builder()
+            MozillaRemoteSettings.DEFAULT
+                .newBuilder()
                 .allowedDomains(setOf("mirror.example"))
                 .x5uHostRewrite(mozillaX5u, "mirror.example")
                 .allowedDomains(setOf(mozillaCdn))
                 .build()
         }
         // A target under an allowed domain, at any depth, builds.
-        MozillaRemoteSettings.Builder().x5uHostRewrite(mozillaX5u, "a.b.cdn.mozilla.net").build()
+        MozillaRemoteSettings.DEFAULT
+            .newBuilder()
+            .x5uHostRewrite(mozillaX5u, "a.b.cdn.mozilla.net")
+            .build()
     }
 
     @Test
@@ -132,15 +138,17 @@ class MozillaRemoteSettingsTest {
         val cases =
             listOf<Pair<String, (String) -> MozillaRemoteSettings.Builder>>(
                 "allowedDomains entry" to
-                    { bad -> MozillaRemoteSettings.Builder().allowedDomains(setOf(mozillaCdn, bad)) },
+                    { bad -> MozillaRemoteSettings.DEFAULT.newBuilder().allowedDomains(setOf(mozillaCdn, bad)) },
                 "allowedDomains entry" to { bad ->
-                    MozillaRemoteSettings
-                        .Builder()
+                    MozillaRemoteSettings.DEFAULT
+                        .newBuilder()
                         .allowedDomains(setOf(mozillaCdn, bad))
                         .x5uHostRewrite(mozillaX5u, bad)
                 },
-                "x5uHostRewrite to" to { bad -> MozillaRemoteSettings.Builder().x5uHostRewrite(mozillaX5u, bad) },
-                "x5uHostRewrite from" to { bad -> MozillaRemoteSettings.Builder().x5uHostRewrite(bad, mozillaX5u) },
+                "x5uHostRewrite to" to
+                    { bad -> MozillaRemoteSettings.DEFAULT.newBuilder().x5uHostRewrite(mozillaX5u, bad) },
+                "x5uHostRewrite from" to
+                    { bad -> MozillaRemoteSettings.DEFAULT.newBuilder().x5uHostRewrite(bad, mozillaX5u) },
             )
         for (bad in notHostNames) {
             for ((reason, builder) in cases) {
@@ -150,14 +158,14 @@ class MozillaRemoteSettingsTest {
         }
         // DEFAULT's host is one, and DEFAULT builds.
         assertEquals(MozillaRemoteSettings.DEFAULT, MozillaRemoteSettings.DEFAULT.newBuilder().build())
-        assertEquals(MozillaRemoteSettings.DEFAULT, MozillaRemoteSettings.Builder().build())
+        assertEquals(MozillaRemoteSettings.DEFAULT, MozillaRemoteSettings.DEFAULT.newBuilder().build())
         // At the edges of the grammar: upper case (hosts are compared exactly), a 63-character label, a 253-character
         // name, numeric labels that are not last, a last label with digits after its first letter, and hyphens inside
         // a label. A single label is a host name too, but not a domain to allow.
         val domains = setOf("Mirror.Example", "$label63.example", name253, "1a.2b.c3", "1.2.3.a-b", "a--b.x0g")
         val built =
-            MozillaRemoteSettings
-                .Builder()
+            MozillaRemoteSettings.DEFAULT
+                .newBuilder()
                 .allowedDomains(domains)
                 .apply { for (h in domains) x5uHostRewrite(h, h) }
                 .x5uHostRewrite("mirror", "Mirror.Example")
@@ -175,7 +183,10 @@ class MozillaRemoteSettingsTest {
         for (label in listOf("net", "org", "mirror", "Example")) {
             val e =
                 assertFailsWith<IllegalArgumentException>(label) {
-                    MozillaRemoteSettings.Builder().allowedDomains(setOf(mozillaCdn, label)).build()
+                    MozillaRemoteSettings.DEFAULT
+                        .newBuilder()
+                        .allowedDomains(setOf(mozillaCdn, label))
+                        .build()
                 }
             assertEquals(
                 "allowedDomains entry \"$label\" is a single label, which would allow a whole top-level domain " +
@@ -184,14 +195,17 @@ class MozillaRemoteSettingsTest {
             )
         }
         // Two labels build, a public suffix included: the rule is the operator's, and only the single label is refused.
-        MozillaRemoteSettings.Builder().allowedDomains(setOf("mozilla.net", "co.uk")).build()
+        MozillaRemoteSettings.DEFAULT
+            .newBuilder()
+            .allowedDomains(setOf("mozilla.net", "co.uk"))
+            .build()
     }
 
     @Test
     fun `a rewrite target under allowedDomains builds, and a later rewrite of the same host replaces the first`() {
         val mirror =
-            MozillaRemoteSettings
-                .Builder()
+            MozillaRemoteSettings.DEFAULT
+                .newBuilder()
                 .baseUrl("https://mirror.example/v1")
                 .attachmentBaseUrl("https://mirror.example/attachments/")
                 .allowedDomains(setOf("mirror.example", "other.example"))
@@ -213,8 +227,8 @@ class MozillaRemoteSettingsTest {
             "https://mirror.example:8443/v1",
         )) {
             val s =
-                MozillaRemoteSettings
-                    .Builder()
+                MozillaRemoteSettings.DEFAULT
+                    .newBuilder()
                     .baseUrl(url)
                     .attachmentBaseUrl(url)
                     .build()
@@ -224,8 +238,8 @@ class MozillaRemoteSettingsTest {
         // An empty domain set builds too: every x5u fetch and server base then fails closed.
         assertEquals(
             emptySet(),
-            MozillaRemoteSettings
-                .Builder()
+            MozillaRemoteSettings.DEFAULT
+                .newBuilder()
                 .allowedDomains(emptySet())
                 .build()
                 .allowedDomains,
@@ -233,8 +247,8 @@ class MozillaRemoteSettingsTest {
         // A pinned base is cleared back to the server's with null.
         assertEquals(
             MozillaRemoteSettings.DEFAULT,
-            MozillaRemoteSettings
-                .Builder()
+            MozillaRemoteSettings.DEFAULT
+                .newBuilder()
                 .attachmentBaseUrl("https://mirror.example/a/")
                 .attachmentBaseUrl(null)
                 .build(),
@@ -245,7 +259,7 @@ class MozillaRemoteSettingsTest {
     fun `pinnedRootSpkiSha256s copies its input and compares by content`() {
         val a = ByteArray(32) { 1 }
         val b = ByteArray(32) { 2 }
-        val builder = MozillaRemoteSettings.Builder().pinnedRootSpkiSha256s(listOf(a, b, a.copyOf()))
+        val builder = MozillaRemoteSettings.DEFAULT.newBuilder().pinnedRootSpkiSha256s(listOf(a, b, a.copyOf()))
         a[0] = 9
         val s = builder.build()
         assertEquals(
@@ -264,14 +278,18 @@ class MozillaRemoteSettingsTest {
         // Equal content in other arrays is an equal configuration.
         assertEquals(
             s,
-            MozillaRemoteSettings.Builder().pinnedRootSpkiSha256s(listOf(ByteArray(32) { 1 }, b.copyOf())).build(),
+            MozillaRemoteSettings.DEFAULT
+                .newBuilder()
+                .pinnedRootSpkiSha256s(
+                    listOf(ByteArray(32) { 1 }, b.copyOf()),
+                ).build(),
         )
     }
 
     @Test
     fun `a collection for a dataset no Remote Settings sync reads throws from build`() {
         for (dataset in Dataset.entries) {
-            val builder = MozillaRemoteSettings.Builder().collection(dataset, "x")
+            val builder = MozillaRemoteSettings.DEFAULT.newBuilder().collection(dataset, "x")
             if (dataset in setOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES, Dataset.CT_LOGS)) {
                 assertEquals("x", builder.build().collection(dataset))
             } else {
@@ -295,7 +313,10 @@ class MozillaRemoteSettingsTest {
         )) {
             val e =
                 assertFailsWith<IllegalArgumentException>("${pins.map { it.size }}") {
-                    MozillaRemoteSettings.Builder().pinnedRootSpkiSha256s(pins).build()
+                    MozillaRemoteSettings.DEFAULT
+                        .newBuilder()
+                        .pinnedRootSpkiSha256s(pins)
+                        .build()
                 }
             assertTrue("pinnedRootSpkiSha256s" in e.message.orEmpty(), e.message)
         }
@@ -304,7 +325,7 @@ class MozillaRemoteSettingsTest {
     @Test
     fun `the builder copies the domain set`() {
         val domains = mutableSetOf("mirror.example")
-        val builder = MozillaRemoteSettings.Builder().allowedDomains(domains)
+        val builder = MozillaRemoteSettings.DEFAULT.newBuilder().allowedDomains(domains)
         domains += "other.example"
         assertEquals(setOf("mirror.example"), builder.build().allowedDomains)
     }
@@ -312,8 +333,8 @@ class MozillaRemoteSettingsTest {
     @Test
     fun `equal inputs are equal, newBuilder round-trips, and every field takes part`() {
         val full =
-            MozillaRemoteSettings
-                .Builder()
+            MozillaRemoteSettings.DEFAULT
+                .newBuilder()
                 .baseUrl("https://mirror.example/v2")
                 .bucket("b")
                 .collection(Dataset.CRLITE, "c")

@@ -3,6 +3,7 @@
 
 package dev.revokt.testing
 
+import dev.revokt.RevoktTestingApi
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
 import java.security.cert.CertificateException
@@ -84,6 +85,7 @@ import javax.security.auth.x500.X500Principal
  * [walkCleanAnyDer] and [walkCleanAnyDerByName] are [walkClean] and [walkCleanByName] likewise, for step 8's test of a
  * clean `PRELOAD` path beside such certificates (B177).
  */
+@RevoktTestingApi
 public class ReferenceWalker(
     anchors: List<ByteArray>,
     private val verifier: SignatureVerifier,
@@ -434,6 +436,7 @@ public class ReferenceWalker(
         fun repeats(other: Node): Boolean = subjectRaw == other.subjectRaw && spkiRaw == other.spkiRaw
     }
 
+    @RevoktTestingApi
     public companion object {
         /** Spec §5.1 Limits `MAX_DEPTH`: a path holds at most `MAX_DEPTH + 1` certificates including the terminal. */
         internal const val MAX_DEPTH: Int = 16

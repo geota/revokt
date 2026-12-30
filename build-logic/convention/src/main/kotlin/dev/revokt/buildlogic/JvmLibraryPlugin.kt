@@ -16,6 +16,7 @@ import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.register
 import org.gradle.kotlin.dsl.withType
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 import org.jlleitschuh.gradle.ktlint.KtlintExtension
@@ -43,6 +44,8 @@ class JvmLibraryPlugin : Plugin<Project> {
             jvmToolchain(Conventions.JDK_BUILD)
             compilerOptions {
                 jvmTarget.set(JvmTarget.fromTarget(Conventions.JDK_RELEASE.toString()))
+                // No DefaultImpls class beside an interface with a default method: once published it could never go.
+                jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
                 freeCompilerArgs.add("-Xjdk-release=${Conventions.JDK_RELEASE}")
                 allWarningsAsErrors.set(true)
             }

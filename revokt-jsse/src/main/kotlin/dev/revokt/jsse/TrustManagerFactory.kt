@@ -68,7 +68,7 @@ internal class TrustManagerFactory(
                 "drop the platform's algorithm constraints and endpoint identification (spec §5.3)"
         }
         registry.checkCap()
-        val manager = RevoktTrustManager(owner, delegate)
+        val manager = RevoktTrustManager.over(owner, delegate)
         val isDefault = delegate === config.defaultDelegate
         val started = lifecycle == RevoktLifecycle.STARTED
         // The strict snapshot first, outside the preload lock (it calls the delegate); the default delegate's reuses

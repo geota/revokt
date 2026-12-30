@@ -94,8 +94,8 @@ class CtLogsReadinessTest {
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as Socket?)
         val status = revokt.status()
         assertEquals(0, status.readinessWaits)
-        val pendingAllows = status.pendingAllows.filterValues { it > 0 }
-        assertEquals(mapOf(Dataset.CT_LOGS to 1L), pendingAllows)
+        val pendingEvaluations = status.pendingEvaluations.filterValues { it > 0 }
+        assertEquals(mapOf(Dataset.CT_LOGS to 1L), pendingEvaluations)
         val pending =
             revokt.state.value.dataStates
                 .filterValues { it.pending }

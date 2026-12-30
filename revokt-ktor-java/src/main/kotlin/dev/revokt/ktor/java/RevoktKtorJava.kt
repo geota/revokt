@@ -21,6 +21,8 @@ import javax.net.ssl.X509TrustManager
  * val client = HttpClient(Java) { revokt(revokt) }
  * ```
  *
+ * - **It does not start revokt.** Before `revokt.start()` and after `revokt.close()`, revokt does not evaluate a
+ *   handshake that passes the platform's checks, and nothing fails to show it: `revokt.status().unevaluated` counts it.
  * - **The delegate.** A null [delegate] is `revokt.trustManager`, the single instance over the platform's default
  *   delegate, so every client wired without one counts once toward `maxTrustManagers`; an explicit one is
  *   `revokt.trustManager(delegate)`, a further instance (spec §4). A delegate `trustManager(delegate)` refuses throws

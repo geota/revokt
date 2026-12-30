@@ -297,9 +297,9 @@ class FreshEvaluationTest {
         r.rig.generation = GenerationSnapshot(EPOCH, mapOf(Dataset.CRLITE to noGeneration(pending = true)))
         val pending = r.handshake()
         assertIs<Verdict.Accepted>(pending, "a pending dataset allows")
-        assertEquals(1, status().pendingAllows.getValue(Dataset.CRLITE))
+        assertEquals(1, status().pendingEvaluations.getValue(Dataset.CRLITE))
         assertIs<Verdict.Accepted>(r.handshake())
-        assertEquals(2, status().pendingAllows.getValue(Dataset.CRLITE))
+        assertEquals(2, status().pendingEvaluations.getValue(Dataset.CRLITE))
         // The start task ends with no generation: pending clears and generationEpoch advances (CrliteRuntime).
         r.rig.generation = GenerationSnapshot(EPOCH + 1, mapOf(Dataset.CRLITE to noGeneration(pending = false)))
         assertEquals(Rule.NO_DATA, assertIs<Verdict.Rejected>(r.handshake()).rule)

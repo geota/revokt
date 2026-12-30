@@ -8,7 +8,6 @@
 
 package dev.revokt.ktor
 
-import dev.revokt.DiagnosticCode
 import dev.revokt.FetchRequest
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktInternalApi
@@ -73,7 +72,7 @@ import kotlin.coroutines.ContinuationInterceptor
  * caches off) and `sslManager`, and the JVM's default `CookieHandler` and `Authenticator`, which Android's
  * `HttpURLConnection` reads.
  */
-public class KtorHttpFetcher internal constructor(
+public class KtorHttpFetcher private constructor(
     client: HttpClient,
     private val isAndroid: () -> Boolean,
     private val bodyReader: (InputStream, Boolean, Long) -> ByteArray,
@@ -97,6 +96,7 @@ public class KtorHttpFetcher internal constructor(
         refusal()?.let { throw IllegalArgumentException(it) }
     }
 
+    @Throws(IOException::class)
     override fun fetch(request: FetchRequest): FetchResponse {
         // build() refuses these clients, but a fetcher wrapped in another HttpFetcher reaches build() unchecked.
         refusal()?.let { throw IOException(it) }
@@ -165,7 +165,7 @@ public class KtorHttpFetcher internal constructor(
             }
 
             base.engine.javaClass.name == CIO_ENGINE && isAndroid() -> {
-                "${DiagnosticCode.CIO_ON_ANDROID}: KtorHttpFetcher's client runs Ktor's CIO engine on Android, " +
+                "CIO_ON_ANDROID: KtorHttpFetcher's client runs Ktor's CIO engine on Android, " +
                     "whose 2-arg checkServerTrusted fails with any network security config domain-config; use the " +
                     "OkHttp or Android engine (spec §4, §5.4)"
             }
@@ -174,6 +174,19 @@ public class KtorHttpFetcher internal constructor(
                 null
             }
         }
+
+    internal companion object {
+        /**
+         * A fetcher with the runtime probe and the body reader given. The constructor is private because Java can call an
+         * `internal` one.
+         */
+        @JvmSynthetic
+        internal fun over(
+            client: HttpClient,
+            isAndroid: () -> Boolean,
+            bodyReader: (InputStream, Boolean, Long) -> ByteArray,
+        ): KtorHttpFetcher = KtorHttpFetcher(client, isAndroid, bodyReader)
+    }
 }
 
 /**

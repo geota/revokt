@@ -1,12 +1,15 @@
+public abstract interface class dev/revokt/jsse/CheckedHttpFetcher : dev/revokt/HttpFetcher {
+}
+
 public final class dev/revokt/jsse/JdkHttpFetcher : dev/revokt/jsse/CheckedHttpFetcher {
 	public fun <init> ()V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun fetch (Ldev/revokt/FetchRequest;)Ldev/revokt/FetchResponse;
 }
 
 public final class dev/revokt/jsse/JvmPlatformTrust : dev/revokt/PlatformTrust {
 	public fun <init> ()V
 	public fun anchors (Ljavax/net/ssl/X509TrustManager;)Ljava/util/List;
-	public fun canonicalSubject ([B)Ljava/lang/String;
 	public fun cleanedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
 	public fun defaultDelegate ()Ljavax/net/ssl/X509TrustManager;
 	public fun isSameTrustConfiguration (Ljavax/net/ssl/X509TrustManager;Ljava/lang/String;Ljava/lang/String;)Z
@@ -114,6 +117,7 @@ public final class dev/revokt/jsse/Revokt$Companion {
 }
 
 public final class dev/revokt/jsse/Revokt$Limits {
+	public synthetic fun <init> (Ldev/revokt/jsse/Revokt$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final synthetic fun getMaxChangesetRecords ()I
 	public final synthetic fun getMaxCrxBytes ()J
 	public final synthetic fun getMaxFilterBytes ()J
@@ -135,6 +139,7 @@ public abstract interface class dev/revokt/jsse/Revokt$Provider {
 }
 
 public final class dev/revokt/jsse/Revokt$Sources {
+	public synthetic fun <init> (Ldev/revokt/jsse/Revokt$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final synthetic fun crlSet (Ldev/revokt/ChromeCrlSet;)V
 	public final synthetic fun remoteSettings (Ldev/revokt/MozillaRemoteSettings;)V
 	public final synthetic fun seed (Ldev/revokt/SeedSource;)V
@@ -146,6 +151,7 @@ public final class dev/revokt/jsse/RevoktDsl {
 }
 
 public final class dev/revokt/jsse/RevoktTrustManager : javax/net/ssl/X509ExtendedTrustManager {
+	public synthetic fun <init> (Ldev/revokt/jsse/Revokt;Ljavax/net/ssl/X509TrustManager;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final synthetic fun awaitReady (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun checkClientTrusted ([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V
 	public fun checkClientTrusted ([Ljava/security/cert/X509Certificate;Ljava/lang/String;Ljava/net/Socket;)V

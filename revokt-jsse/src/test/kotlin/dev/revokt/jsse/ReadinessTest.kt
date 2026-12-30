@@ -190,7 +190,8 @@ class ReadinessTest {
         }
     }
 
-    private fun RevoktStatus.waits() = Triple(readinessWaits, readinessTimeouts, pendingAllows.getValue(Dataset.CRLITE))
+    private fun RevoktStatus.waits() =
+        Triple(readinessWaits, readinessTimeouts, pendingEvaluations.getValue(Dataset.CRLITE))
 
     @Test
     fun `ReadinessTest no wait under OFF or with needsData false`() {
@@ -362,12 +363,12 @@ class ReadinessTest {
     }
 
     @Test
-    fun `ReadinessTest the SSLEngine and 2-arg overloads never wait, and pendingAllows counts their verdicts`() {
+    fun `ReadinessTest the SSLEngine and 2-arg overloads never wait, and pendingEvaluations counts their verdicts`() {
         val (seed, held) = heldSeed()
         val revokt = builder(policy = noIssuerRejects).seed(seed.source).open()
         val starter = revokt.startInBackground()
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN")
-        // pendingAllows counts each evaluation (spec §4).
+        // pendingEvaluations counts each evaluation (spec §4).
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as SSLEngine?)
         val status = revokt.status()
         assertEquals(2, status.evaluations)

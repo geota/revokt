@@ -49,7 +49,7 @@ import java.security.cert.X509Certificate
  * [IllegalArgumentException] exactly where that builder does and checks nothing more, and its value equals the one
  * revokt builds from the same properties. A property a factory does not take starts at null, empty, 0 or false (a
  * counter map zero-filled), except `FetchRequest.timeoutMillis`, which starts at `RevoktLimits.FETCH_TIMEOUT`. A
- * collection or array is copied when set. Derived properties have no setter: `RevoktEvent.enforced` follows the verdict
+ * collection or array is copied when set. Derived properties have no setter: `RevoktEvent.rejectedUnderEnforce` follows the verdict
  * and the enforcement, and the internal `generationEpoch` is 0.
  */
 @RevoktTestingApi
@@ -259,7 +259,7 @@ public object TestOutputs {
         atMillis: Long,
     ): SyncResultBuilder = SyncResultBuilder(outcome, atMillis)
 
-    /** A `RevoktEvent`; set `policyEpoch`, `host`, `leafSerial` and `shadowVerdict`. `enforced` follows the arguments. */
+    /** A `RevoktEvent`; set `policyEpoch`, `host`, `leafSerial` and `shadowVerdict`. `rejectedUnderEnforce` follows the arguments. */
     @JvmStatic
     public fun revoktEvent(
         sequence: Long,
@@ -567,8 +567,8 @@ public object TestOutputs {
         public fun readinessWaitNanosTotal(readinessWaitNanosTotal: Long): RevoktStatusBuilder =
             apply { builder.readinessWaitNanosTotal = readinessWaitNanosTotal }
 
-        public fun pendingAllows(pendingAllows: Map<Dataset, Long>): RevoktStatusBuilder =
-            apply { builder.pendingAllows = pendingAllows.toMap() }
+        public fun pendingEvaluations(pendingEvaluations: Map<Dataset, Long>): RevoktStatusBuilder =
+            apply { builder.pendingEvaluations = pendingEvaluations.toMap() }
 
         public fun build(): RevoktStatus = builder.build()
     }

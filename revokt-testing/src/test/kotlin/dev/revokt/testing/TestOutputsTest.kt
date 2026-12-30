@@ -306,7 +306,7 @@ class TestOutputsTest {
         val status = TestOutputs.revoktStatus().build()
         assertEquals(Rule.entries, status.rejects.keys.toList())
         assertTrue(status.rejects.values.all { it == 0L })
-        assertEquals(Dataset.entries, status.pendingAllows.keys.toList())
+        assertEquals(Dataset.entries, status.pendingEvaluations.keys.toList())
         assertEquals(UnevaluatedReason.entries, status.unevaluated.keys.toList())
         assertEquals(PathReason.entries.filter { it.status == PathStatus.NO_ISSUER }, status.noIssuer.keys.toList())
         assertEquals(0, status.evaluations)
@@ -338,7 +338,10 @@ class TestOutputsTest {
         for (verdict in listOf(TestOutputs.accepted(path).build(), TestOutputs.rejected(Rule.REVOKED, path).build())) {
             for (enforcement in Enforcement.entries) {
                 val event = TestOutputs.revoktEvent(1, 2, ByteArray(32), verdict, enforcement).build()
-                assertEquals(verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE, event.enforced)
+                assertEquals(
+                    verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE,
+                    event.rejectedUnderEnforce,
+                )
             }
         }
     }
@@ -503,6 +506,22 @@ class TestOutputsTest {
     }
 
     // ---- copies ----
+
+    /** `Finding` is not sealed (spec §4), so no `when` fails to compile when a subtype has no factory: this fails. */
+    @Test
+    fun `every finding has a factory`() {
+        val made =
+            TestOutputs::class.java.methods.filterNot { it.isSynthetic }.flatMapTo(HashSet()) { factory ->
+                val built =
+                    factory.returnType.methods
+                        .filter { it.name == "build" && !it.isSynthetic }
+                        .map { it.returnType }
+                built + factory.returnType
+            }
+        val findings = Finding::class.java.declaredClasses.filter { Finding::class.java.isAssignableFrom(it) }
+        assertEquals(12, findings.size)
+        assertEquals(emptyList(), findings.filterNot { it in made })
+    }
 
     @Test
     @OptIn(RevoktInternalApi::class)
@@ -832,6 +851,10 @@ class TestOutputsTest {
                 is Finding.PathHit -> {
                     TestOutputs.pathHit(f.rule, f.dataset, f.certSha256, f.onReportedPath, f.recordId)
                 }
+
+                else -> {
+                    error("no factory for ${f.javaClass.name}")
+                }
             }
 
         fun rebuild(e: RevoktEvent): RevoktEvent =
@@ -896,7 +919,7 @@ class TestOutputsTest {
                 .readinessWaits(s.readinessWaits)
                 .readinessTimeouts(s.readinessTimeouts)
                 .readinessWaitNanosTotal(s.readinessWaitNanosTotal)
-                .pendingAllows(s.pendingAllows)
+                .pendingEvaluations(s.pendingEvaluations)
                 .build()
 
         fun rebuild(t: TrustManagerStatus): TrustManagerStatus =

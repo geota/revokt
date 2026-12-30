@@ -90,7 +90,8 @@ public class ChromeCrlSet private constructor(
 
     /** A builder holding this source's values, its cohort included. */
     public fun newBuilder(): Builder =
-        Builder(cohort)
+        Builder
+            .of(cohort)
             .updateUrl(updateUrl)
             .allowedDomains(allowedDomains)
             .crlSetKeySha256(crlSetKeySha256.toByteArray())
@@ -127,7 +128,7 @@ public class ChromeCrlSet private constructor(
      * [IllegalArgumentException] for an [allowedDomains] entry that is a single label or not a DNS host name (as
      * [MozillaRemoteSettings.Builder.build]), a pin that is not 32 bytes, and two equal pins.
      */
-    public class Builder internal constructor(
+    public class Builder private constructor(
         internal val cohort: Cohort,
     ) {
         internal var updateUrl: String = DEFAULT_UPDATE_URL
@@ -160,6 +161,12 @@ public class ChromeCrlSet private constructor(
         public fun sourceId(id: String): Builder = apply { sourceId = id }
 
         public fun build(): ChromeCrlSet = ChromeCrlSet(this)
+
+        internal companion object {
+            /** The constructor is private because Java can call an `internal` one. */
+            @JvmSynthetic
+            internal fun of(cohort: Cohort): Builder = Builder(cohort)
+        }
     }
 
     public companion object {
@@ -184,10 +191,10 @@ public class ChromeCrlSet private constructor(
 
         /** The "Auto full" cohort (`tag=force_full`): every serial, for backends. */
         @JvmField
-        public val FULL: ChromeCrlSet = Builder(Cohort.FULL).build()
+        public val FULL: ChromeCrlSet = Builder.of(Cohort.FULL).build()
 
         /** The "Auto androidlowmem" cohort (no tag): the same blocked SPKIs and a small serial list, for Android apps. */
         @JvmField
-        public val ANDROID_LOW_MEMORY: ChromeCrlSet = Builder(Cohort.ANDROID_LOW_MEMORY).build()
+        public val ANDROID_LOW_MEMORY: ChromeCrlSet = Builder.of(Cohort.ANDROID_LOW_MEMORY).build()
     }
 }

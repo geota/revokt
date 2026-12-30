@@ -86,8 +86,8 @@ certificate, and when the reported path is not in date. It compares L1/L2 rules 
 replaces the path by `NOT_DER` or a spent budget, the rules already fired, the failures and the issuer keys stay, as today; the
 new status is added, every hit is marked off the reported path, and `POLICY_UNCHECKED` fires if a condition is configured.
 
-**`onReportedPath`** means that this hit was made on the reported path. Today it means that the certificate is on it. The two
-differ once a rule depends on the path's anchor.
+**`onReportedPath`** means that this hit was made on the reported path, not that its certificate is on it. The two differ once
+a rule depends on the path's anchor.
 
 ## 4. Path states
 
@@ -204,7 +204,7 @@ would steer the choice of path without rejecting anything.
 Built: L1/L2 with no path (B180), and the dates (B181), with the re-walk they start. Left:
 
 1. A path test keeps completeness per rule. Today `PathTester` keeps the rules hit per path, and one completeness per path.
-   Hits stay per path until the reported path is known: today `onReportedPath` asks whether the certificate is on it.
+   Hits stay per path until the reported path is known, for `onReportedPath` to say which were made on it.
 2. `Answered` keeps the decision from before the path layer, and the presented chain is read once per evaluation.
 3. The path layer runs with no L1/L2 generation when the policy configures a path rule.
 4. The anchor snapshot holds the index of shipped roots.
