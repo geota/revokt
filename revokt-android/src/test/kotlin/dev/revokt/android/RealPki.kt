@@ -33,13 +33,15 @@ internal class RealPki {
     private val stranger: KeyPair = newKeys()
     private var serial = 0x1000
 
-    /** A self-signed CA named `CN=[cn]`. */
+    /** A self-signed certificate named `CN=[cn]`: a CA, of [pathLen] when given, or with no basicConstraints unless [ca]. */
     fun root(
         cn: String,
         keys: KeyPair = newKeys(),
+        ca: Boolean = true,
+        pathLen: Int? = null,
     ): Issued {
         val name = name(cn)
-        return Issued(certificate(name, name, keys, keys, ca = true, serial++), keys, name)
+        return Issued(certificate(name, name, keys, keys, ca, serial++, pathLen = pathLen), keys, name)
     }
 
     /** A certificate `CN=[cn]` signed by [issuer] (its issuer field [issuer]'s subject), a CA when [ca]. */
@@ -104,16 +106,18 @@ internal class RealPki {
             ca: Boolean,
             serial: Int,
             spec: CertSpec? = null,
+            pathLen: Int? = null,
         ): ByteArray {
             val spki = subjectKeys.public.encoded
             val extensions =
                 buildList {
                     if (ca) {
+                        val limit = pathLen?.let { tlv(0x02, byteArrayOf(it.toByte())) } ?: ByteArray(0)
                         add(
                             seq(
                                 oid("2.5.29.19"),
                                 tlv(0x01, byteArrayOf(-1)),
-                                tlv(0x04, seq(tlv(0x01, byteArrayOf(-1)))),
+                                tlv(0x04, seq(tlv(0x01, byteArrayOf(-1)), limit)),
                             ),
                         )
                     }
