@@ -8,7 +8,7 @@ chain" or of the x5u URL grammar means this file. Section numbers here are the c
 file.
 
 **x5u chain**: the body is
-read as `rustls-pki-types` 1.15.1 reads it (upki v1.0.1's pin): text and blank lines outside a block are skipped; a block whose label `rustls-pki-types` knows (`CERTIFICATE`,
+read as `rustls-pki-types` 1.16.0 reads it (upki v1.0.5's pin): text and blank lines outside a block are skipped; a block whose label `rustls-pki-types` knows (`CERTIFICATE`,
 `PUBLIC KEY`, `RSA PRIVATE KEY`, `PRIVATE KEY`, `EC PRIVATE KEY`, `X509 CRL`, `CERTIFICATE REQUEST`, `ECHCONFIG`) is
 decoded, only `CERTIFICATE` blocks are kept and the others dropped, and a decode error in any of them fails the body;
 a block with an unknown label is skipped undecoded; the base64 decoder skips whitespace (HT, LF, VT, FF, CR, space)
@@ -31,8 +31,8 @@ when present, codeSigning and never `id-kp-OCSPSigning` (`EKU`); an absent one p
 on the path outside its window at a live fetch is `SyncOutcome.FAILED` with `CLOCK_SKEW`.
 
 **The chain follows mozilla::pkix** (at Firefox
-`cac25a6fa321b0051932359b84c4e2fe3caabdc5`, with rustls-webpki consulted: 0.104.0-alpha.7, the version upki builds paths
-with (`upki/Cargo.toml:32` at 9821cce), its divergences listed in Appendix A and `docs/decisions/DIVERGENCES.md`). Every failure is
+`cac25a6fa321b0051932359b84c4e2fe3caabdc5`, with rustls-webpki consulted: 0.103.17, the version upki builds paths
+with (`Cargo.toml:32` at 95900f2), its divergences listed in Appendix A and `docs/decisions/DIVERGENCES.md`). Every failure is
 `SyncOutcome.FAILED` with `X5U_CHAIN`, and the parenthesis names the chain's failure reason. For every link below the terminal:
 - **DER as mozilla::pkix reads it** (`PARSE` for the certificate's outer structure, `EXTENSION` inside an
   extension value): in the outer structure, minimal tag and length headers; no indefinite length, the

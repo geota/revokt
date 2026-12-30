@@ -21,7 +21,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * `JvmGenerationFiles.fromDirectory` (spec §3.2, #87) over real C2SP directory images: upki 1.0.1's own `index.bin`
+ * `JvmGenerationFiles.fromDirectory` (spec §3.2, #87) over real C2SP directory images: upki 1.0.5's own `index.bin`
  * for the corpus/clubcard filters (#86's golden), and the v3 corpus filters indexed by revokt's own writer. A mirror's
  * `manifest.json` sits beside them, which is not part of the generation.
  */

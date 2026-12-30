@@ -226,7 +226,7 @@ internal object C2spIndex {
 
     /**
      * The index for filters [filters] in order, each a name and its coverage (log ID to window), laid out exactly as
-     * upki 1.0.1's `Index::write`: filenames in the given order, logs in log-ID order, each log's entries in filter order,
+     * upki 1.0.5's `Index::write`: filenames in the given order, logs in log-ID order, each log's entries in filter order,
      * entry sections contiguous after the log directory.
      */
     fun index(filters: List<Pair<String, Map<ByteString, Window>>>): IndexFile {

@@ -10,7 +10,7 @@ import java.util.Base64
 /**
  * Spec §9.1 target "seed archive and x5u PEM", the PEM half (#106): the reader returns only `Certificates` or `Failed`;
  * `OVERSIZE` exactly when the body is over the cap; under the cap it reads exactly what [reference] reads, an
- * independent model of `rustls-pki-types` 1.15.1's framing (written on regular expressions) and decoding (the JDK's
+ * independent model of `rustls-pki-types` 1.16.0's framing (written on regular expressions) and decoding (the JDK's
  * `Base64` over the text with whitespace removed). The input is also read as one DER, whose canonical encoding must read
  * back to it. With `JAZZER_FUZZ` unset JUnit replays `X5uPemFuzzTestInputs/`; the nightly job runs it with
  * `-max_len=65537`, `MAX_X5U_BYTES` + 1, so the cap is reached.

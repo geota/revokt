@@ -76,7 +76,7 @@ class C2spIndexTest {
 
     @Test
     fun `an index of no filters is the 14-byte header, as upki writes it`() {
-        // upki 1.0.1's upki-cli/tests/data/verify_of_empty_manifest/revocation/index.bin, byte for byte.
+        // upki 1.0.5's upki-cli/tests/data/verify_of_empty_manifest/revocation/index.bin, byte for byte.
         val upki = "upkiidx1".encodeToByteArray() + ByteArray(6)
         assertContentEquals(upki, C2spIndex.write(C2spIndex.index(emptyList())))
         assertEquals(IndexFile(emptyList(), emptyMap()), C2spIndex.read(upki))

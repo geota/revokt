@@ -37,7 +37,7 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # upki only, and only by a tag. cargo-deny matches git sources by URL and cannot name the tag, so the pin itself is
-# held by revokt-upki-shim/Cargo.toml (`tag = "v1.0.1"`, `version = "=1.0.1"`, the `upki` pin of
+# held by revokt-upki-shim/Cargo.toml (`tag = "v1.0.5"`, `version = "=1.0.5"`, the `upki` pin of
 # gradle/oracle-matrix.properties) and by Cargo.lock, which records the commit that tag points at; --locked refuses
 # any other.
 allow-git = ["https://github.com/rustls/upki"]

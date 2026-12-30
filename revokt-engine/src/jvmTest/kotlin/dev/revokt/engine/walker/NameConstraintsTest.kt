@@ -13,7 +13,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 /**
- * #237's name constraints ([NameConstraints], [DnsNameConstraint]) against webpki 0.104.0-alpha.7's rules, read in
+ * #237's name constraints ([NameConstraints], [DnsNameConstraint]) against webpki 0.103.17's rules, read in
  * `subject_name/mod.rs`, `dns_name.rs` and `ip_address.rs`, and the forms that follow mozilla::pkix's `pkixnames.cpp`
  * at Firefox `cac25a6` (`PkixNamesTest`). The cases are written from that code, not copied from its tests.
  */

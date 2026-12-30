@@ -260,7 +260,7 @@ are its concern): over the cap, a seed is `SEED_UNREADABLE`. **An `index.bin` th
 generation that is over 1 MiB fails the install before the generation file is written: `SyncOutcome.FAILED` with
 `SyncStopReason.INDEX_INCONSISTENT`, so the loader never writes a generation it could not reload. A stored generation's
 `index.bin`, rebuilt at every load (§6.5 Load), that is over 1 MiB is a failed load in the recovery chain. **revokt's index reader takes only the magic `upkiidx1`**
-(C2SP `upki-revocation@v1.0.0`); the legacy `upkiidx0` that upki v1.0.1 also reads is rejected as malformed, with the
+(C2SP `upki-revocation@v1.0.0`); the legacy `upkiidx0` that upki v1.0.5 also reads is rejected as malformed, with the
 outcome of a mismatch (Appendix A); why selection equivalence makes the two engines agree:
 [core-rationale.md §3.2](../design/core-rationale.md#32-revocationengine-and-the-upki-backed-engine). **A fetched generation with any placed filter (the full or a delta) whose encoding the
 engine does not list is `SyncOutcome.FAILED` with `SyncStopReason.FORMAT_UNSUPPORTED`**
@@ -2027,8 +2027,8 @@ In [ct-logs.md](ct-logs.md), which this section points to.
 `RevoktPolicy` is a map from `Rule` to `Outcome`, per-rule exemptions, `requiredDatasets`, a
 per-dataset staleness map and three time fields. Presets: `DEFAULT`, `STRICT`. **`Enforcement.OBSERVE`
 runs the configured policy, emits events, and never throws.** The Firefox, Chrome and upki columns give each
-reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b84c4e2fe3caabdc5` and upki at v1.0.1
-(`9821cce`); "n/a" means the reference has no counterpart, and the sources are in `docs/decisions/DIVERGENCES.md`.
+reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b84c4e2fe3caabdc5` and upki at v1.0.5
+(`95900f2`); "n/a" means the reference has no counterpart, and the sources are in `docs/decisions/DIVERGENCES.md`.
 
 | `Rule` | Class | `DEFAULT` | `STRICT` | Firefox | Chrome | upki | Produced by |
 |---|---|---|---|---|---|---|---|
@@ -2043,7 +2043,7 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | `NO_SCTS` | non-answer | allow | reject (exemptable) | → OCSP | n/a | allow | CRLite |
 | `NOT_COVERED` | non-answer | allow | allow | → OCSP | n/a | allow | CRLite (the coverage gap: a certificate issued after the live filter's coverage `high` is unchecked by every preset; §10) |
 | `STALE` | data quality | allow; never fires (`fireStaleAfter` null; loud via `DataState.stale` and `RevoktCounters.stale`) | reject at 30 d, after a sync attempt has completed since the seed was installed (persisted gate, bullet below; exemptable) | → OCSP | keeps an expired CRLSet's blocks; expiry ends only its leaf `GOOD` answer | keeps old data | `DataState`, per dataset |
-| [M2] `DENYLIST`, `ONECRL`, `CRLSET` | evidence (`ONECRL` exemptable by any predicate passed to an explicit `exempt()`; `anchorCertIn` on `ExemptionContext.path.anchorCertSha256` is the enterprise-CA example, not a limit; `CRLSET`, `DENYLIST` not exemptable) | reject | reject | reject (OneCRL, every certificate, the anchor included; no exemption) | reject (CRLSet, with its built-in SPKI blocklist, the denylist's first input) | n/a (no OneCRL or denylist; webpki 0.103.17, which upki v1.0.3 pins, rejects 8 distrusted SPKIs) | L1 (denylist), L2 (OneCRL, CRLSet), [onecrl.md](onecrl.md) §4; `REJECT` from 0.4, the 0.4 → 1.0 transition, not subject to the one-minor rule (onecrl.md §5) |
+| [M2] `DENYLIST`, `ONECRL`, `CRLSET` | evidence (`ONECRL` exemptable by any predicate passed to an explicit `exempt()`; `anchorCertIn` on `ExemptionContext.path.anchorCertSha256` is the enterprise-CA example, not a limit; `CRLSET`, `DENYLIST` not exemptable) | reject | reject | reject (OneCRL, every certificate, the anchor included; no exemption) | reject (CRLSet, with its built-in SPKI blocklist, the denylist's first input) | no OneCRL; the webpki 0.103.17 that rustls-upki builds paths with rejects 8 distrusted SPKIs | L1 (denylist), L2 (OneCRL, CRLSet), [onecrl.md](onecrl.md) §4; `REJECT` from 0.4, the 0.4 → 1.0 transition, not subject to the one-minor rule (onecrl.md §5) |
 | `DISTRUST_CONDITION` | evidence | reject (exemptable) | reject (same) | n/a: its distrust decisions are compiled in | n/a (same) | n/a: webpki's caller passes the signature algorithms it accepts | the policy's distrust condition, on the reported path (§4.1); fires only with a condition; `REJECT` from 0.4 (onecrl.md §5) |
 | `DISTRUST_CONDITION_UNCHECKED` | unevaluable; opted into with a condition (goal 3) | reject | reject | n/a | n/a | n/a | a condition is set and the reported path was not tested in full, or there is none (§4.1); not exemptable; `REJECT` from 0.4 (onecrl.md §5) |
 | [M2] `ISSUER_UNKNOWN_TO_MOZILLA` | non-answer | allow | reject (exemptable) | → OCSP (no split: `NOT_ENROLLED`) | n/a | collapsed into `NOT_COVERED` (allow) | CRLite's `NOT_ENROLLED` for a key outside the preload keys (§7.4); `REJECT` in `STRICT` from 0.4, the 0.4 → 1.0 transition (onecrl.md §5) |
