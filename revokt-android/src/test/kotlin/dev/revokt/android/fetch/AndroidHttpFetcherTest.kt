@@ -45,7 +45,13 @@ class AndroidHttpFetcherTest {
     @get:JUnitRule
     val timeout: Timeout = Timeout.seconds(60)
 
-    private val fetcher = AndroidHttpFetcher { TestPki.clientContext(TestPki.recordingTrustManager()).socketFactory }
+    private val fetcher =
+        AndroidHttpFetcher.over {
+            TestPki
+                .clientContext(
+                    TestPki.recordingTrustManager(),
+                ).socketFactory
+        }
 
     @After
     fun reset() {
@@ -107,7 +113,7 @@ class AndroidHttpFetcherTest {
                 .http(HttpFetcher { throw IOException("unused") })
                 .build()
         try {
-            val wired = AndroidHttpFetcher { revokt.sslContext().socketFactory }
+            val wired = AndroidHttpFetcher.over { revokt.sslContext().socketFactory }
             LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
                 val e = assertThrows(IOException::class.java) { wired.fetch(request(server.url("/ok"))) }
                 assertEquals("AndroidHttpFetcher's socket factory is wired with revokt", e.message)
@@ -187,7 +193,7 @@ class AndroidHttpFetcherTest {
     @Test
     fun `android fetcher a default factory that presets endpoint identification is refused, as on the JDK`() {
         val presetting =
-            AndroidHttpFetcher {
+            AndroidHttpFetcher.over {
                 Presetting(TestPki.clientContext(TestPki.recordingTrustManager()).socketFactory)
             }
         LoopbackHttps(handlers = mapOf("/ok" to respond(200))).use { server ->

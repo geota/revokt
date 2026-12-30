@@ -27,8 +27,6 @@ revokt:
       - 'dev.revokt.okhttp.OkHttpFetcher'
       - 'dev.revokt.ktor.KtorHttpFetcher'
       - 'dev.revokt.android.work.RevoktSyncWorker'
-      - 'dev.revokt.testing.SymVerifier'
-      - 'dev.revokt.testing.ReferenceWalker'
       - 'dev.revokt.bc.verify.BcSignatureVerifier'
   NoDataOrValueClassOnPublicSurface:
     active: true

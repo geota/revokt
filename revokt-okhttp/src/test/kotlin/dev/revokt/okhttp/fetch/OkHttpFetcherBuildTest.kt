@@ -13,6 +13,7 @@ import dev.revokt.okhttp.revokt
 import dev.revokt.okhttp.withRevokt
 import okhttp3.OkHttpClient
 import org.junit.jupiter.api.Timeout
+import java.io.IOException
 import javax.net.ssl.HostnameVerifier
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,6 +27,19 @@ import kotlin.test.assertTrue
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class OkHttpFetcherBuildTest {
     private fun builder(fetcher: OkHttpFetcher): Revokt.Builder = Revokt.builder().seed(SeedSource.none()).http(fetcher)
+
+    /** What a Java caller sees (spec §4 "Public type rule"): the checked exception, and only the constructor over a client. */
+    @Test
+    fun `Java sees fetch's IOException, and one constructor`() {
+        val type = OkHttpFetcher::class.java
+        val visible = type.methods.filterNot { it.isSynthetic }
+        assertEquals(
+            listOf<Class<*>>(IOException::class.java),
+            visible.single { it.name == "fetch" }.exceptionTypes.toList(),
+        )
+        val constructors = type.constructors.filterNot { it.isSynthetic }.map { it.parameterTypes.toList() }
+        assertEquals(listOf(listOf<Class<*>>(OkHttpClient::class.java)), constructors)
+    }
 
     @Test
     fun `a base client with a custom hostnameVerifier fails build()`() {

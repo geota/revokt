@@ -3,6 +3,8 @@
 
 package dev.revokt
 
+import okio.IOException
+
 /**
  * The transport seam every fetching source fetches through (spec §3), supplied by the consumer and handshaking with the
  * platform's TLS and trust manager: revokt adds no trust policy of its own to the fetch. Synchronous: the engine calls
@@ -14,6 +16,10 @@ package dev.revokt
  * `FAILED` on every platform, and no fetcher ever answers a challenge.
  */
 public fun interface HttpFetcher {
-    /** Fetches [request] and returns the whole decoded body, stopping with a throw past [FetchRequest.maxBodyBytes]. */
+    /**
+     * Fetches [request] and returns the whole decoded body, stopping with a throw past [FetchRequest.maxBodyBytes].
+     * Report an interrupt as `java.io.InterruptedIOException`, and leave the thread's interrupt flag set.
+     */
+    @Throws(IOException::class)
     public fun fetch(request: FetchRequest): FetchResponse
 }

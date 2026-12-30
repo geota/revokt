@@ -3,6 +3,7 @@
 
 package dev.revokt
 
+import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -10,5 +11,7 @@ import java.io.InputStream
  * lambda. A null stream means there is no archive to open; a throw makes the seed unreadable. revokt closes the stream.
  */
 public fun interface SeedOpener {
+    /** The archive from its first byte, or null when there is none to open. */
+    @Throws(IOException::class)
     public fun open(): InputStream?
 }

@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.LongAdder
  * - [storeFailures] adds the data path's store faults (spec §6.5), from `start()` on.
  * - [droppedEvent], [droppedRejectedEvent] and [listenerFailure] count the listener ring's drops and the listeners'
  *   throws ([Listeners], spec §5.1 "Listeners" and flow step 3b).
- * - [readinessWait] counts a flow step 0 wait (spec §5.1 "Readiness"), and [apply] counts `pendingAllows` per dataset
+ * - [readinessWait] counts a flow step 0 wait (spec §5.1 "Readiness"), and [apply] counts `pendingEvaluations` per dataset
  *   a verdict found pending.
  * - [freeze], at `close()`, fixes every other counter at its value then: a [status] after it reads that value, whatever
  *   a handshake still in flight applies later.
@@ -62,7 +62,7 @@ public class StatusCounters internal constructor() {
     private val readinessWaits = LongAdder()
     private val readinessTimeouts = LongAdder()
     private val readinessWaitNanos = LongAdder()
-    private val pendingAllows = AtomicLongArray(DATASETS.size)
+    private val pendingEvaluations = AtomicLongArray(DATASETS.size)
 
     /** Every counter but [unevaluated] and `trustManagerCount`, as [freeze] found them; null before. */
     private val frozen = AtomicReference<RevoktStatus?>(null)
@@ -120,14 +120,14 @@ public class StatusCounters internal constructor() {
     }
 
     /**
-     * `noData` per data state that fired `NO_DATA`, `stale` per data state with its loud flag set, and `pendingAllows`
+     * `noData` per data state that fired `NO_DATA`, `stale` per data state with its loud flag set, and `pendingEvaluations`
      * per data state that was pending, so the verdict was computed without that dataset's data (spec §4 `RevoktStatus`).
      */
     private fun dataStates(verdict: Verdict) {
         for ((dataset, state) in verdict.dataStates) {
             if (Rule.NO_DATA in state.rules) noData.incrementAndGet(dataset.ordinal)
             if (state.stale) stale.incrementAndGet(dataset.ordinal)
-            if (state.pending) pendingAllows.incrementAndGet(dataset.ordinal)
+            if (state.pending) pendingEvaluations.incrementAndGet(dataset.ordinal)
         }
     }
 
@@ -210,7 +210,7 @@ public class StatusCounters internal constructor() {
             b.readinessWaits = readinessWaits.sum()
             b.readinessTimeouts = readinessTimeouts.sum()
             b.readinessWaitNanosTotal = readinessWaitNanos.sum()
-            b.pendingAllows = DATASETS.associateWith { pendingAllows.get(it.ordinal) }
+            b.pendingEvaluations = DATASETS.associateWith { pendingEvaluations.get(it.ordinal) }
         }
 
     private companion object {

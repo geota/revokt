@@ -6,7 +6,6 @@
 
 package dev.revokt.ktor.cio
 
-import dev.revokt.DiagnosticCode
 import dev.revokt.RevoktInternalApi
 import dev.revokt.jsse.Revokt
 import dev.revokt.ktor.RevoktKtorWiring
@@ -27,6 +26,8 @@ import javax.net.ssl.X509TrustManager
  *   throws `IllegalStateException` before it changes the config: CIO calls the 2-arg `checkServerTrusted`, which
  *   Android's `RootTrustManager` throws on with any network security config `<domain-config>` (spec §5.2). Use the
  *   OkHttp or Android engine there.
+ * - **It does not start revokt.** Before `revokt.start()` and after `revokt.close()`, revokt does not evaluate a
+ *   handshake that passes the platform's checks, and nothing fails to show it: `revokt.status().unevaluated` counts it.
  * - **The delegate.** A null [delegate] is `revokt.trustManager`, the single instance over the platform's default
  *   delegate, so every client wired without one counts once toward `maxTrustManagers`; an explicit one is
  *   `revokt.trustManager(delegate)`, a further instance (spec §4). A delegate `trustManager(delegate)` refuses throws
@@ -52,7 +53,7 @@ internal fun HttpClientConfig<CIOEngineConfig>.wireRevokt(
 ) {
     // Spec §5.4 "CIO on Android": refused at wiring, before the trust manager is resolved or any block is added.
     check(!isAndroid()) {
-        "Ktor's CIO engine is refused on Android (${DiagnosticCode.CIO_ON_ANDROID}): it calls the 2-arg " +
+        "Ktor's CIO engine is refused on Android (CIO_ON_ANDROID): it calls the 2-arg " +
             "checkServerTrusted, which fails with any network security config domain-config; use the OkHttp or " +
             "Android engine (spec §5.4)"
     }

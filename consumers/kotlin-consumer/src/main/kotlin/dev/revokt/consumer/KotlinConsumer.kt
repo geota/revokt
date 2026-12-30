@@ -16,9 +16,11 @@ import dev.revokt.SeedSource
 import dev.revokt.Staleness
 import dev.revokt.VerifyResult
 import dev.revokt.cel.RevoktCel
+import dev.revokt.jsse.JdkHttpFetcher
 import dev.revokt.jsse.Revokt
 import dev.revokt.jsse.awaitData
 import dev.revokt.of
+import dev.revokt.okhttp.OkHttpFetcher
 import dev.revokt.rejectStaleAfter
 import dev.revokt.signedSourceFailingAfter
 import dev.revokt.testing.CertId
@@ -30,6 +32,7 @@ import dev.revokt.testing.SymVerifier
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.OkHttpClient
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 
@@ -38,12 +41,14 @@ fun main() {
     check(RevoktLimits.MAX_CHANGESET_RECORDS == 1_024) { "MAX_CHANGESET_RECORDS is not 1,024" }
     check(Outcome.entries.size == 2) { "Outcome is not the closed two-value enum" }
     testKit()
+    fetchers()
     distrustCondition()
     facade()
     println("kotlin-consumer: ok")
 }
 
-/** revokt-testing (spec §3): SymVerifier, the reference walker and the recorded fixtures need no opt-in. */
+/** revokt-testing (spec §3): all of it but `FakeRevokt.builder()` is `@RevoktTestingApi`, so a consumer opts in. */
+@OptIn(RevoktTestingApi::class)
 private fun testKit() {
     val tbs = byteArrayOf(1)
     val spki = byteArrayOf(2)
@@ -55,6 +60,17 @@ private fun testKit() {
     generatedWorld()
 }
 
+/** A fetcher chosen by a condition: Kotlin infers a type revokt's fetchers share, which must need no opt-in. */
+private fun fetchers() {
+    val chosen = if (RevoktLimits.MAX_FILTER_BYTES > 0) OkHttpFetcher(OkHttpClient()) else JdkHttpFetcher()
+    Revokt {
+        sources { seed(SeedSource.none()) }
+        http = chosen
+    }.close()
+    val both = listOf(OkHttpFetcher(OkHttpClient()), JdkHttpFetcher())
+    check(both.size == 2) { "two fetchers in one list" }
+}
+
 /** revokt-cel (spec §4.1, §4.3): the compiler brings CEL at run time, and what it makes needs none to be read. */
 private fun distrustCondition() {
     val condition = RevoktCel.compile("""cert.isIssuer && cert.key == "EC_P256"""")
@@ -63,7 +79,7 @@ private fun distrustCondition() {
     check(CompiledExemption.parse(exemption.toJson()) == exemption) { "the compiled exemption does not round trip" }
 }
 
-/** The §9.1 generator is `@RevoktTestingApi`: a consumer opts in. */
+/** The §9.1 generator (spec testing.md). */
 @OptIn(RevoktTestingApi::class)
 private fun generatedWorld() {
     val world = ChainGenerator.generate(seed = 1)

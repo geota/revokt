@@ -11,7 +11,9 @@ import dev.revokt.SystemAnchors
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509ExtendedTrustManager
@@ -23,7 +25,8 @@ import javax.net.ssl.X509TrustManager
  * - [defaultDelegate] is the default `TrustManagerFactory`'s `X509ExtendedTrustManager` over the default trust store
  *   (`TrustManagerFactory.getDefaultAlgorithm()`, `init(null as KeyStore?)`, the providers in their configured order:
  *   SunJSSE's on a stock JDK, a FIPS provider where one is configured, as the JDK's own default `SSLContext` resolves
- *   it), created on first use and the same instance afterwards; `IllegalStateException` when the factory offers none.
+ *   it), created on first use and the same instance afterwards; `IllegalStateException` when the factory offers none,
+ *   and, with the cause, when the JDK cannot make the factory.
  * - [requiresExtendedDelegate] is true: SunJSSE applies algorithm constraints and endpoint identification only to an
  *   `X509ExtendedTrustManager`, so fronting a plain one would drop them.
  * - [verifiedChain] is null: the JDK's trust manager exposes no verified path; every chain is `RECONSTRUCTED`.
@@ -42,11 +45,21 @@ import javax.net.ssl.X509TrustManager
  */
 public class JvmPlatformTrust : PlatformTrust {
     private val delegate: X509ExtendedTrustManager by lazy {
-        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-        factory.init(null as KeyStore?)
+        val factory = defaultFactory()
         checkNotNull(factory.trustManagers.filterIsInstance<X509ExtendedTrustManager>().firstOrNull()) {
             "the default TrustManagerFactory (${factory.algorithm}, ${factory.provider.name}) offers no " +
                 "X509ExtendedTrustManager (spec §5.3)"
+        }
+    }
+
+    private fun defaultFactory(): TrustManagerFactory {
+        val algorithm = TrustManagerFactory.getDefaultAlgorithm()
+        try {
+            val factory = TrustManagerFactory.getInstance(algorithm)
+            factory.init(null as KeyStore?)
+            return factory
+        } catch (e: GeneralSecurityException) {
+            throw IllegalStateException("the default TrustManagerFactory ($algorithm) cannot be made", e)
         }
     }
 
@@ -56,12 +69,14 @@ public class JvmPlatformTrust : PlatformTrust {
 
     override fun requiresExtendedDelegate(): Boolean = true
 
+    @Throws(CertificateException::class)
     override fun verifiedChain(
         delegate: X509TrustManager,
         chain: Array<X509Certificate>,
         host: String?,
     ): List<X509Certificate>? = null
 
+    @Throws(CertificateException::class)
     override fun cleanedChain(
         delegate: X509TrustManager,
         chain: Array<X509Certificate>,

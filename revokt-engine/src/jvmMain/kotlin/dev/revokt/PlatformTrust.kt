@@ -15,7 +15,10 @@ import javax.net.ssl.X509TrustManager
  * Android binding (spec §3).
  */
 public interface PlatformTrust {
-    /** The platform's default trust manager, the delegate a `Revokt` captures at `build()`. */
+    /**
+     * The platform's default trust manager, the delegate a `Revokt` captures at `build()`. A platform that has none is an
+     * `IllegalStateException`, which `build()` lets through.
+     */
     public fun defaultDelegate(): X509TrustManager
 
     /**
@@ -33,6 +36,7 @@ public interface PlatformTrust {
      * server sent: revokt does not verify it again, and takes the last certificate for the root wherever it can
      * (`trust-managers.md` "What a delegate returns").
      */
+    @Throws(CertificateException::class)
     public fun verifiedChain(
         delegate: X509TrustManager,
         chain: Array<X509Certificate>,

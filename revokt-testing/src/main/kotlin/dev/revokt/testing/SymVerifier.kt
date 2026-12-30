@@ -8,6 +8,7 @@ import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
 
 /** A certificate's identity for [SymVerifier]: SHA-256 of its TBS, the verified message (spec §9.1). */
+@RevoktTestingApi
 public class CertId private constructor(
     private val sha256: ByteArray,
 ) {
@@ -20,6 +21,7 @@ public class CertId private constructor(
 
     override fun toString(): String = "CertId($hex)"
 
+    @RevoktTestingApi
     public companion object {
         /** The identity of the certificate whose DER TBS is [tbs]. */
         @JvmStatic
@@ -28,6 +30,7 @@ public class CertId private constructor(
 }
 
 /** A key's identity for [SymVerifier]: SHA-256 of its `SubjectPublicKeyInfo` TLV (spec §9.1). */
+@RevoktTestingApi
 public class KeyId private constructor(
     private val sha256: ByteArray,
 ) {
@@ -42,6 +45,7 @@ public class KeyId private constructor(
 
     override fun toString(): String = "KeyId($hex)"
 
+    @RevoktTestingApi
     public companion object {
         /** The identity of the key whose DER `SubjectPublicKeyInfo` is [spki]. */
         @JvmStatic
@@ -57,6 +61,7 @@ public class KeyId private constructor(
  * [VerifyResult.UNSUPPORTED], checked before [ok]. An input that is not an `AlgorithmIdentifier` or an SPKI carries no
  * OID and is looked up in [ok] as it is; the verifier never throws.
  */
+@RevoktTestingApi
 public class SymVerifier(
     private val ok: Set<Pair<CertId, KeyId>>,
     private val unsupported: Set<String>,
@@ -67,7 +72,6 @@ public class SymVerifier(
         message: ByteArray,
         signature: ByteArray,
     ): VerifyResult {
-        @OptIn(RevoktTestingApi::class)
         val oids = listOfNotNull(algorithmOid(sigAlg)?.first) + spkiOids(spki)
         if (oids.any { it in unsupported }) return VerifyResult.UNSUPPORTED
         return if (CertId.of(message) to KeyId.of(spki) in ok) VerifyResult.VERIFIED else VerifyResult.INVALID
@@ -75,9 +79,9 @@ public class SymVerifier(
 
     override fun unsupportedOids(): Set<String> = unsupported
 
+    @RevoktTestingApi
     public companion object {
         /** The key OID and, when the parameters are an OID, the curve OID of an SPKI TLV; empty when it is not one. */
-        @RevoktTestingApi
         @JvmStatic
         public fun spkiOids(spki: ByteArray): List<String> =
             read(spki) { r ->
@@ -91,7 +95,6 @@ public class SymVerifier(
             } ?: emptyList()
 
         /** An `AlgorithmIdentifier` TLV's OID and its parameters' OID if they are one; null for any other input. */
-        @RevoktTestingApi
         @JvmStatic
         public fun algorithmOid(der: ByteArray): Pair<String?, String?>? =
             read(der) { r ->

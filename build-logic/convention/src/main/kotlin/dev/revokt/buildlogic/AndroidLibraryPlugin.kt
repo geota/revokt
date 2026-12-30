@@ -25,6 +25,7 @@ import org.gradle.kotlin.dsl.named
 import org.gradle.kotlin.dsl.register
 import org.gradle.kotlin.dsl.withType
 import org.gradle.process.CommandLineArgumentProvider
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
@@ -79,6 +80,8 @@ class AndroidLibraryPlugin : Plugin<Project> {
             jvmToolchain(Conventions.JDK_BUILD)
             compilerOptions {
                 jvmTarget.set(JvmTarget.fromTarget(Conventions.JDK_RELEASE.toString()))
+                // No DefaultImpls class beside an interface with a default method: once published it could never go.
+                jvmDefault.set(JvmDefaultMode.NO_COMPATIBILITY)
                 allWarningsAsErrors.set(true)
             }
         }

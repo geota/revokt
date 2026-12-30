@@ -66,7 +66,7 @@ import kotlin.concurrent.withLock
  * `checkClientTrusted` and [getAcceptedIssuers] delegate to the platform unchanged. Final and not anonymous, so a
  * binding or an R8 rule can name it (§4, `android.md`).
  */
-public class RevoktTrustManager internal constructor(
+public class RevoktTrustManager private constructor(
     private val owner: Revokt,
     private val delegate: X509TrustManager,
 ) : X509ExtendedTrustManager() {
@@ -112,6 +112,7 @@ public class RevoktTrustManager internal constructor(
     /** The delegate this instance fronts, for `start()`'s anchor snapshot. */
     internal val platformDelegate: X509TrustManager get() = delegate
 
+    @Throws(CertificateException::class)
     override fun checkServerTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
@@ -120,6 +121,7 @@ public class RevoktTrustManager internal constructor(
         afterPlatform(chain, null, waits = false)
     }
 
+    @Throws(CertificateException::class)
     override fun checkServerTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
@@ -140,6 +142,7 @@ public class RevoktTrustManager internal constructor(
         afterPlatform(chain, host, waits = true, platform = stepFour(owner.config, delegate, chain))
     }
 
+    @Throws(CertificateException::class)
     override fun checkServerTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
@@ -231,11 +234,13 @@ public class RevoktTrustManager internal constructor(
         hostname2: String?,
     ): Boolean = owner.config.platformTrust.isSameTrustConfiguration(delegate, hostname1, hostname2)
 
+    @Throws(CertificateException::class)
     override fun checkClientTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
     ): Unit = delegate.checkClientTrusted(chain, authType)
 
+    @Throws(CertificateException::class)
     override fun checkClientTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
@@ -245,6 +250,7 @@ public class RevoktTrustManager internal constructor(
         if (e != null) e.checkClientTrusted(chain, authType, socket) else delegate.checkClientTrusted(chain, authType)
     }
 
+    @Throws(CertificateException::class)
     override fun checkClientTrusted(
         chain: Array<out X509Certificate>?,
         authType: String?,
@@ -360,7 +366,7 @@ public class RevoktTrustManager internal constructor(
         val slot = gate.enter()
         try {
             val lifecycle = owner.lifecycleNow
-            // One read of the enforcement and the policy pair together: it drives step 4, RevoktEvent.enforced and the
+            // One read of the enforcement and the policy pair together: it drives step 4, RevoktEvent.rejectedUnderEnforce and the
             // evaluation (spec §4).
             val settings = if (lifecycle == RevoktLifecycle.STARTED) owner.settingsNow else null
             val skipped = skipped(lifecycle, settings?.enforcement)
@@ -448,6 +454,15 @@ public class RevoktTrustManager internal constructor(
         ) {
             null
         }
+
+    internal companion object {
+        /** The constructor is private because Java can call an `internal` one. */
+        @JvmSynthetic
+        internal fun over(
+            owner: Revokt,
+            delegate: X509TrustManager,
+        ): RevoktTrustManager = RevoktTrustManager(owner, delegate)
+    }
 }
 
 /**

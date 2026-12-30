@@ -199,7 +199,7 @@ class RevoktStatusTest {
             listenerFailures,
             readinessWaits,
             readinessTimeouts,
-            pendingAllows,
+            pendingEvaluations,
         )
 
     @Test
@@ -212,7 +212,7 @@ class RevoktStatusTest {
         for (map in listOf(s.rejects, s.wouldRejects, s.shadowWouldRejects, s.fired, s.exempted)) {
             assertEquals(Rule.entries, map.keys.toList())
         }
-        for (map in listOf(s.noData, s.stale, s.pendingAllows)) assertEquals(Dataset.entries, map.keys.toList())
+        for (map in listOf(s.noData, s.stale, s.pendingEvaluations)) assertEquals(Dataset.entries, map.keys.toList())
         assertEquals(PathReason.entries.filter { it.status == PathStatus.NO_ISSUER }, s.noIssuer.keys.toList())
         assertEquals(PathReason.entries.filter { it.status == PathStatus.PARSE_FAILED }, s.parseFailed.keys.toList())
         assertEquals(ChainSource.entries, s.chainSources.keys.toList())

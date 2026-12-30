@@ -185,7 +185,7 @@ class FreshEvaluationWiringTest {
         }
         // The SSLEngine overload never waits: the dataset is pending, so the verdict is a pending allow.
         revokt.trustManager.checkServerTrusted(chain, "UNKNOWN", null as SSLEngine?)
-        assertEquals(1, revokt.status().pendingAllows.getValue(Dataset.CRLITE))
+        assertEquals(1, revokt.status().pendingEvaluations.getValue(Dataset.CRLITE))
         assertEquals(0, revokt.status().wouldRejects.getValue(Rule.NO_DATA))
         held.countDown()
         starter.join(30_000)

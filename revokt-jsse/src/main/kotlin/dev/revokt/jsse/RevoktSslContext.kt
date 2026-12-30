@@ -14,6 +14,7 @@ import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import java.net.InetAddress
 import java.net.Socket
+import java.security.GeneralSecurityException
 import java.security.KeyManagementException
 import java.security.Provider
 import java.security.SecureRandom
@@ -74,6 +75,20 @@ internal class RevoktSslContext(
         override fun engineGetDefaultSSLParameters(): SSLParameters = contexts.context().defaultSSLParameters
 
         override fun engineGetSupportedSSLParameters(): SSLParameters = contexts.context().supportedSSLParameters
+    }
+}
+
+/** The default provider's `TLS` context over [manager]; an [IllegalStateException] when the platform cannot make one. */
+internal fun platformContext(
+    keyManagers: Array<KeyManager>?,
+    manager: TrustManager,
+): SSLContext {
+    try {
+        val context = SSLContext.getInstance("TLS")
+        context.init(keyManagers, arrayOf(manager), null)
+        return context
+    } catch (e: GeneralSecurityException) {
+        throw IllegalStateException("the platform cannot make a TLS context", e)
     }
 }
 

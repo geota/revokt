@@ -5,9 +5,9 @@ package dev.revokt
 
 /**
  * What a [PolicyDiagnostic] is about (spec §4): one code per configuration check that `validate(enforcement)` or
- * `start()` runs. Runtime conditions are [WarningCode]s, and why a sync stopped is its [SyncFailure]. Growable: a code
- * may be added in a minor, so a `when` over codes needs an `else` branch. Persist `name`, never `ordinal`. Match on the
- * code, never on the message.
+ * `start()` runs. What `Revokt.Builder.build()` refuses has no code here: it throws, with a message. Runtime conditions
+ * are [WarningCode]s, and why a sync stopped is its [SyncFailure]. Growable: a code may be added in a minor, so
+ * give a `when` over codes an `else` branch. Persist `name`, never `ordinal`. Match on the code, never on the message.
  */
 public enum class DiagnosticCode {
     /** An exemption registered on an `EVIDENCE` rule. */
@@ -27,12 +27,6 @@ public enum class DiagnosticCode {
 
     /** A required dataset's staleness entry cleared. */
     STALENESS_CLEARED_FOR_REQUIRED_DATASET,
-
-    /**
-     * A CRLite source, a seed included, configured with no `channel`: `Revokt.Builder.build()` throws, naming this code
-     * in its message. No [PolicyDiagnostic] carries it.
-     */
-    CHANNEL_UNSET,
 
     /** `NO_DATA` rejects, and a required dataset has no local data source (a seed): an `ERROR` under `ENFORCE`. */
     NO_DATA_REJECTS_WITHOUT_LOCAL_DATA,
@@ -68,28 +62,10 @@ public enum class DiagnosticCode {
     NO_DATA_AT_FLIP,
 
     /**
-     * On an Android runtime, `http` is `revokt-ktor-core`'s fetcher over a client whose engine is Ktor's CIO engine:
-     * `Revokt.Builder.build()` throws, naming this code in its message. No [PolicyDiagnostic] carries it.
-     */
-    CIO_ON_ANDROID,
-
-    /**
      * `NO_ISSUER` rejects on `AndroidPlatformTrust` with no `NO_ISSUER` exemption: a `WARNING` citing the §5.2 gap, where a
      * chain the walker cannot complete is `NO_ISSUER(PLATFORM_ONLY)`.
      */
     STRICT_ON_ANDROID_WITHOUT_NO_ISSUER_EXEMPTION,
-
-    /**
-     * An Android runtime with a `platformTrust` that is not `AndroidPlatformTrust`: `Revokt.Builder.build()` throws,
-     * naming this code in its message. No [PolicyDiagnostic] carries it.
-     */
-    PLATFORM_TRUST_MISMATCH,
-
-    /**
-     * `AndroidPlatformTrust` with no explicit `storage`: `Revokt.Builder.build()` throws, naming this code in its message.
-     * No [PolicyDiagnostic] carries it.
-     */
-    STORAGE_UNSET,
 
     /**
      * No source of revocation data is configured (no seed, no Remote Settings, no CRLSet source, no bundled denylist),

@@ -10,6 +10,7 @@ import dev.revokt.PkixPathBuilderFallback
 import dev.revokt.PlatformTrust
 import dev.revokt.RevoktInternalApi
 import dev.revokt.SystemAnchors
+import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -26,7 +27,7 @@ private const val AUTH_TYPE = "UNKNOWN"
  * - [defaultDelegate] is the default `TrustManagerFactory`'s `X509TrustManager` over the default trust store
  *   (`TrustManagerFactory.getDefaultAlgorithm()`, `init(null as KeyStore?)`): the network security config's
  *   `RootTrustManager`. Created on first use, the same instance afterwards; `IllegalStateException` when the factory
- *   offers none.
+ *   offers none, and, with the cause, when the platform cannot make the factory.
  * - [requiresExtendedDelegate] is false: Android has no SunJSSE checks a plain delegate would drop.
  * - [verifiedChain] is `X509TrustManagerExtensions(delegate).checkServerTrusted(chain, authType, host)`, its last
  *   element the anchor; null for a plain delegate, one that `X509TrustManagerExtensions` refuses with
@@ -49,8 +50,13 @@ private const val AUTH_TYPE = "UNKNOWN"
  */
 public class AndroidPlatformTrust : PlatformTrust {
     private val delegate: X509TrustManager by lazy {
-        val factory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-        factory.init(null as KeyStore?)
+        val algorithm = TrustManagerFactory.getDefaultAlgorithm()
+        val factory =
+            try {
+                TrustManagerFactory.getInstance(algorithm).apply { init(null as KeyStore?) }
+            } catch (e: GeneralSecurityException) {
+                throw IllegalStateException("the default TrustManagerFactory ($algorithm) cannot be made", e)
+            }
         checkNotNull(factory.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull()) {
             "the default TrustManagerFactory (${factory.algorithm}, ${factory.provider.name}) offers no " +
                 "X509TrustManager (spec §5.2)"

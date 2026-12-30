@@ -6,7 +6,6 @@
 package dev.revokt.ktor.cio
 
 import dev.revokt.CrliteChannel
-import dev.revokt.DiagnosticCode
 import dev.revokt.DistrustCondition
 import dev.revokt.Enforcement
 import dev.revokt.FetchRequest
@@ -362,7 +361,7 @@ class RevoktKtorCioTest {
                     thrown = assertFailsWith<IllegalStateException> { wireRevokt(revokt, delegate) { true } }
                 },
             )
-        assertTrue("${DiagnosticCode.CIO_ON_ANDROID}" in thrown.message.orEmpty(), "${thrown.message}")
+        assertTrue("CIO_ON_ANDROID" in thrown.message.orEmpty(), "${thrown.message}")
         // Refused before the delegate was resolved and before any engine block: no instance, no trust manager, no mark.
         assertEquals(before, revokt.status().trustManagerCount)
         assertNull(client.https.trustManager)

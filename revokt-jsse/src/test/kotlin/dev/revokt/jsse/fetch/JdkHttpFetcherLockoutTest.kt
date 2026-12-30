@@ -80,7 +80,7 @@ class JdkHttpFetcherLockoutTest {
                 )
             LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
                 for (factory in factories) {
-                    val fetcher = JdkHttpFetcher { factory }
+                    val fetcher = JdkHttpFetcher.over { factory }
                     val e = assertFailsWith<IllegalArgumentException> { bare().http(fetcher).build() }
                     assertEquals(BUILD_REFUSAL, e.message)
                     val fetch = assertFailsWith<IOException> { fetcher.fetch(request(server.url("/ok"))) }
@@ -149,7 +149,7 @@ class JdkHttpFetcherLockoutTest {
     fun `a default replaced by revokt's after build() fails the next fetch, and the sync is FAILED`() {
         withRevokt { other ->
             var current: SSLSocketFactory = TestPki.clientContext(trustManager).socketFactory
-            val fetcher = JdkHttpFetcher { current }
+            val fetcher = JdkHttpFetcher.over { current }
             LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
                 val revokt =
                     bare()
@@ -185,7 +185,7 @@ class JdkHttpFetcherLockoutTest {
             // revokt's contexts in the same process taint no other factory.
             revokt.sslContext(trustManager).socketFactory
             val plain = TestPki.clientContext(trustManager)
-            val fetcher = JdkHttpFetcher { plain.socketFactory }
+            val fetcher = JdkHttpFetcher.over { plain.socketFactory }
             bare().http(fetcher).build().close()
             LoopbackHttps(handlers = mapOf("/ok" to respond(200, "ok".encodeToByteArray()))).use { server ->
                 assertEquals(200, fetcher.fetch(request(server.url("/ok"))).status)
@@ -197,7 +197,7 @@ class JdkHttpFetcherLockoutTest {
     fun `a factory that wraps revokt's is not recognised, the residual`() {
         withRevokt { revokt ->
             val wrapped = Wrapping(revokt.sslContext().socketFactory)
-            bare().http(JdkHttpFetcher { wrapped }).build().close()
+            bare().http(JdkHttpFetcher.over { wrapped }).build().close()
         }
     }
 

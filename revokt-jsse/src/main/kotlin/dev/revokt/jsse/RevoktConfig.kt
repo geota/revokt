@@ -8,7 +8,6 @@ package dev.revokt.jsse
 import dev.revokt.ChromeCrlSet
 import dev.revokt.CrliteChannel
 import dev.revokt.Dataset
-import dev.revokt.DiagnosticCode
 import dev.revokt.FilterFormat
 import dev.revokt.KotlinRevocationEngine
 import dev.revokt.MozillaRemoteSettings
@@ -200,7 +199,7 @@ private fun requireBuildable(builder: Revokt.Builder) {
     // A seed counts, and so does the default bundled() seed, which cannot be resolved without a channel.
     val crliteSource = builder.remoteSettings != null || builder.seed?.isNone != true
     require(builder.channel != null || !crliteSource) {
-        "${DiagnosticCode.CHANNEL_UNSET}: a CRLite source is configured (a seed counts, the default " +
+        "CHANNEL_UNSET: a CRLite source is configured (a seed counts, the default " +
             "SeedSource.bundled() included) and no channel is: set channel(CrliteChannel.COMPAT) or DEFAULT, or " +
             "configure seed(SeedSource.none()) and no remote settings (spec §4)"
     }
@@ -233,12 +232,12 @@ private fun requirePlatformTrust(builder: Revokt.Builder) {
     val trust = builder.platformTrust
     val android = AndroidRuntime.isAndroidPlatformTrust(trust)
     require(android || !AndroidRuntime.isAndroid) {
-        "${DiagnosticCode.PLATFORM_TRUST_MISMATCH}: this is an Android runtime and platformTrust is " +
+        "PLATFORM_TRUST_MISMATCH: this is an Android runtime and platformTrust is " +
             "${trust.javaClass.name}: use AndroidPlatformTrust() from revokt-android, the default when " +
             "revokt-android is on the class path (spec §4)"
     }
     require(!android || builder.storage != null) {
-        "${DiagnosticCode.STORAGE_UNSET}: AndroidPlatformTrust with no storage: set storage = " +
+        "STORAGE_UNSET: AndroidPlatformTrust with no storage: set storage = " +
             "AndroidStorage.noBackup(context, name) or deviceProtected(context, name), or RevoktStorage.inMemory() " +
             "explicitly (spec §3, §4)"
     }

@@ -7,11 +7,13 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 /**
- * What an evaluation found, carried on a verdict (spec §4). Growable: a subtype may be added in a minor, so a `when`
- * over findings needs an `else` branch. Every subtype is a value type with a private constructor and an
- * internal builder; equality is by content, and `ByteArray` getters return fresh copies.
+ * What an evaluation found, carried on a verdict (spec §4). Growable: a subtype may be added in a minor, so the class is
+ * not sealed. A `when` used as an expression needs an `else` branch. One used as a statement may name only some
+ * subtypes, and passes over the others in silence: add an `else` to see every finding. Only revokt makes subtypes. Every
+ * subtype is a value type with a private constructor and an internal builder; equality is by content, and `ByteArray`
+ * getters return fresh copies.
  */
-public sealed class Finding {
+public abstract class Finding private constructor() {
     /**
      * The path finding (spec §4, §5.1): the status the walk and decision steps 1 to 6 reached, the one [reason] for it,
      * the leaf-issuer keys evaluated, the reported path's anchor and where the chain came from. The walker's counters

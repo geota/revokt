@@ -208,7 +208,7 @@ the android-library convention syncs to the directory Robolectric reads); runner
     `object`/`enum`/`annotation`/`fun interface`, declarations annotated with either opt-in marker, and a
     configured `allowedClasses` FQN list (the §4 service types: `KotlinRevocationEngine`, `JvmPlatformTrust`,
     `AndroidPlatformTrust`, `JcaSignatureVerifier`, `PkixPathBuilderFallback`, the `HttpFetcher`
-    implementations, `RevoktSyncWorker`, `SymVerifier`, `ReferenceWalker`, `BcSignatureVerifier`). No type resolution, so it runs on commonMain.
+    implementations, `RevoktSyncWorker`, `BcSignatureVerifier`). No type resolution, so it runs on commonMain.
   - `NoDataOrValueClassOnPublicSurface` on published modules (§4).
   - `ClubcardPortRules` in `…clubcard.port`: no `inline fun`, no `const val` (§3.1 item 5).
   - `ForbiddenImport` in a dedicated `detektCommonMain` task that the kmp-library plugin registers over

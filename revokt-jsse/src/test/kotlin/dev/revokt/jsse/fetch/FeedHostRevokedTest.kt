@@ -109,7 +109,7 @@ class FeedHostRevokedTest {
     @Test
     fun `data-path (g) the feed host's own chain revoked in the stored generation, a sync still fetches from it`() {
         val platform = TestPki.recordingTrustManager()
-        val jdk = JdkHttpFetcher { TestPki.clientContext(platform).socketFactory }
+        val jdk = JdkHttpFetcher.over { TestPki.clientContext(platform).socketFactory }
         val leaf = TestPki.loopback.certificate
         LoopbackHttps(handlers = handlers()).use { server ->
             val revokt =

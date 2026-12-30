@@ -14,7 +14,7 @@ import java.net.URL
  * through `SeedSource`'s own class loader, then the thread context class loader captured when the source is created
  * (app servers), in that order, on every open.
  */
-public class SeedSource internal constructor(
+public class SeedSource private constructor(
     private val opening: SeedOpening,
 ) {
     /**
@@ -36,6 +36,10 @@ public class SeedSource internal constructor(
         opening.resolve(channel)?.let { if (it === opening) this else SeedSource(it) }
 
     public companion object {
+        /** A source over [opening]. The constructor is private because Java can call an `internal` one. */
+        @JvmSynthetic
+        internal fun over(opening: SeedOpening): SeedSource = SeedSource(opening)
+
         /** No seed: an explicit opt-out of the bundled default. Opens null. */
         @JvmStatic
         public fun none(): SeedSource = SeedSource(NoSeed)

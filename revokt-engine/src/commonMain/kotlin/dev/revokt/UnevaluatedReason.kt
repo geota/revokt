@@ -4,8 +4,8 @@
 package dev.revokt
 
 /**
- * Why a handshake returned after flow step 1 without reaching step 2 (spec §4 `RevoktStatus.unevaluated`, §5.1). The
- * lifecycle is read first, so `CREATED` is [NOT_STARTED] and `CLOSED` is [CLOSED] under any enforcement. Growable: a
+ * Why revokt did not evaluate a handshake or a `Revokt.evaluate` call that passed the platform's checks, flow step 1
+ * (spec §4 `RevoktStatus.unevaluated`, §5.1). The lifecycle is read first, so `CREATED` is [NOT_STARTED] and `CLOSED` is [CLOSED] under any enforcement. Growable: a
  * `when` over it needs an `else` branch. Persist `name`, never `ordinal`.
  */
 public enum class UnevaluatedReason {

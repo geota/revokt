@@ -368,8 +368,9 @@ public class Revokt private constructor(
         }
 
     /**
-     * The enforced policy (spec §4 `revokt.policy`): [RevoktPolicy.DEFAULT], or the builder's; the per-rule kill switch
-     * for the rules no exemption reaches.
+     * The enforced policy (spec §4 `revokt.policy`): [RevoktPolicy.DEFAULT], or the builder's. Setting it
+     * turns one rule off at runtime, also one that takes no exemption. Under `ENFORCE` that is not possible for a rule of
+     * class `EVIDENCE` that the preset rejects (`EVIDENCE_LOWERED_BELOW_PRESET`): [enforcement] is the switch for those.
      *
      * The setter has the [enforcement] setter's contract, for the (current enforcement, new policy) pair: validated as
      * `validate(enforcement)` does, `NO_DATA_AT_FLIP` included in `STARTED`, with an `ERROR` thrown as
@@ -443,13 +444,13 @@ public class Revokt private constructor(
     /**
      * A cheap snapshot of this instance's counters (spec §4 `revokt.status()`), not atomic across counters, every map
      * zero-filled over its key set. `unevaluated` is monotonic since `build()` and advances in every state: a handshake
-     * that returned after the platform call in `CREATED`, after [close] or under `OFF`. Every other counter is monotonic
-     * since [start] and frozen once [close] returns: verdicts applied by the trust managers, once per handshake that
-     * reached flow step 3 (`rejects` under `ENFORCE` only, `wouldRejects` under `OBSERVE` only), and the store failures
+     * or an [evaluate] call that passed the platform's checks in `CREATED`, after [close] or under `OFF`. Every other
+     * counter is monotonic since [start] and frozen once [close] returns: verdicts applied by the trust managers, once per
+     * handshake that reached flow step 3 (`rejects` under `ENFORCE` only, `wouldRejects` under `OBSERVE` only), and the store failures
      * the data path counted, and the listener ring's drops and the listeners' throws ([addListener]). [evaluator] counts
      * nothing. `shadowWouldRejects` counts the [shadowPolicy]'s rejects by rule under `ENFORCE` and `OBSERVE`.
      * `readinessWaits`, `readinessTimeouts` and `readinessWaitNanosTotal` count flow step 0's waits ([readyFuture]'s
-     * internal sibling, spec §5.1 "Readiness"), and `pendingAllows` the verdicts computed while a dataset was pending.
+     * internal sibling, spec §5.1 "Readiness"), and `pendingEvaluations` the verdicts computed while a dataset was pending.
      * `trustManagerCount` is the live trust managers ([trustManager]),
      * read without the factory lock.
      */
@@ -487,6 +488,9 @@ public class Revokt private constructor(
      * `revokt.trustManager`, §5.1): `trustManager(delegate)` for that delegate, created on the first read and the same
      * instance afterwards. Wire it as an `SSLContext`'s only trust manager:
      * `SSLContext.getInstance("TLS").init(null, arrayOf(revokt.trustManager), null)`, or take [sslContext].
+     *
+     * Reading it does not start revokt. Before [start] and after [close], revokt does not evaluate a handshake that passes
+     * the platform's checks, and nothing fails to show it: `status().unevaluated` counts it.
      */
     public val trustManager: RevoktTrustManager
         get() = factory.defaultTrustManager ?: lock.withLock { factory.trustManagerLocked(config.defaultDelegate) }
@@ -505,6 +509,9 @@ public class Revokt private constructor(
      * - **In `CREATED`** (the recommended main-thread pattern) it has none until [start], which builds it first, before
      *   the store is touched, and throws [IllegalStateException] when it cannot. Until then it runs step 1 only.
      * - **After [close]**, existing instances included, it runs step 1 only: the platform verdict alone.
+     *
+     * So making one does not start revokt, and nothing fails to show it: `status().unevaluated` counts the handshakes
+     * that passed step 1 and ran nothing else.
      *
      * A new instance while `limits { maxTrustManagers }` live ones exist throws
      * `IllegalStateException("<n> live trust managers; close clients or reuse delegates")`; the instances whose clients
@@ -533,13 +540,17 @@ public class Revokt private constructor(
      * [trustManager] that cannot be created throws here, as it does there, and memoises nothing. `JdkHttpFetcher`,
      * `AndroidHttpFetcher` and `OkHttpFetcher` refuse a socket factory this context hands out, and so does
      * `KtorHttpFetcher` in an OkHttp engine's `preconfigured` client (spec §10 "No self-lockout"). It is initialised, and
-     * its clients share it, so `init` on it throws `KeyManagementException`.
+     * its clients share it, so `init` on it throws `KeyManagementException`. Throws [IllegalStateException], with the
+     * cause, when the platform cannot make a TLS context or refuses [keyManagers]; Java need not catch a checked exception.
      *
      * A resumed TLS session skips the trust manager, so this context resumes none across a change of what revokt decides
      * with (spec §8 "Resumed sessions"): after new data, an [enforcement] or [policy] setter call or [start], its next
      * connection to each host makes a full handshake, which is evaluated. A context you build yourself around a
      * [trustManager] does not do this. A timeout or cache size set on its `clientSessionContext` is kept across later
      * changes: set it before you connect, since one set during a change can be lost.
+     *
+     * Making a context does not start revokt. Before [start] and after [close], revokt does not evaluate a handshake that
+     * passes the platform's checks, and nothing fails to show it: `status().unevaluated` counts it.
      */
     @JvmOverloads
     public fun sslContext(
@@ -551,9 +562,8 @@ public class Revokt private constructor(
             factory.purgeLocked()
             contexts.find(resolved, keyManagers)?.let { return it }
             val manager = factory.trustManagerLocked(resolved)
-            val provided = SSLContext.getInstance("TLS")
             val keys = keyManagers?.copyOf()
-            provided.init(keys, arrayOf(manager), null)
+            val provided = platformContext(keys, manager)
             // The façade records its socket factories, so the HttpsURLConnection fetchers refuse them (§10), and drops
             // the TLS sessions accepted under an older view (§8 "Resumed sessions").
             val context: SSLContext =
@@ -1314,7 +1324,7 @@ public class Revokt private constructor(
     public companion object {
         /** A builder with every default of spec §4. */
         @JvmStatic
-        public fun builder(): Builder = Builder()
+        public fun builder(): Builder = Builder.create()
     }
 
     /**
@@ -1342,7 +1352,7 @@ public class Revokt private constructor(
      * [http]) and the PKIX fallback enabled, and a fresh `RevoktStorage.inMemory()` store at each [build].
      */
     @Suppress("TooManyFunctions") // One method per spec §4 builder member.
-    public class Builder internal constructor() {
+    public class Builder private constructor() {
         /** The CRLite channel (spec §4, §7.2); mandatory whenever a CRLite source, a seed included, is configured. */
         @get:JvmSynthetic @set:JvmSynthetic
         public var channel: CrliteChannel? = null
@@ -1360,7 +1370,11 @@ public class Revokt private constructor(
 
         private var verifier: SignatureVerifier? = null
 
-        /** Verifies certificate signatures; default `JcaSignatureVerifier()`, created at the first read or at [build]. */
+        /**
+         * Verifies the links of a certificate path, SCTs, the Remote Settings signature and its signer's chain, and the
+         * proofs of a CRLSet's CRX; must be thread-safe. Default `JcaSignatureVerifier()`, created at the first read or at
+         * [build].
+         */
         @get:JvmSynthetic @set:JvmSynthetic
         public var signatureVerifier: SignatureVerifier
             get() = verifier ?: JcaSignatureVerifier().also { verifier = it }
@@ -1512,6 +1526,7 @@ public class Revokt private constructor(
          */
         public fun crlSet(source: ChromeCrlSet): Builder = apply { crlSet = source }
 
+        /** The verifier (Kotlin: the `signatureVerifier` property); see it for what it verifies and the default. */
         public fun signatureVerifier(verifier: SignatureVerifier): Builder = apply { signatureVerifier = verifier }
 
         /** Where the instance keeps its store (Kotlin: the `storage` property); see it for the rules. */
@@ -1607,14 +1622,14 @@ public class Revokt private constructor(
 
         /** Configures the sources (Kotlin DSL; Java: [remoteSettings], [seed] and [crlSet]). */
         @JvmSynthetic
-        public fun sources(block: Sources.() -> Unit): Builder = apply { Sources(this).block() }
+        public fun sources(block: Sources.() -> Unit): Builder = apply { Sources.of(this).block() }
 
         /**
          * Raises the download and record caps and sets the trust-manager cap (Kotlin DSL; Java: [maxFilterBytes] and the
          * other cap methods).
          */
         @JvmSynthetic
-        public fun limits(block: Limits.() -> Unit): Builder = apply { Limits(this).block() }
+        public fun limits(block: Limits.() -> Unit): Builder = apply { Limits.of(this).block() }
 
         /**
          * Runs the spec §4 R checks, then builds the `Revokt`. Throws [IllegalArgumentException], naming the rule, when:
@@ -1627,16 +1642,26 @@ public class Revokt private constructor(
          * - the PKIX fallback is disabled while the policy's `NO_ISSUER` outcome is `ALLOW`;
          * - the [http] fetcher refuses its own client, as `OkHttpFetcher` does over a base client whose
          *   `hostnameVerifier` is not OkHttp's default;
+         * - on Android, [platformTrust] is not `AndroidPlatformTrust` (`PLATFORM_TRUST_MISMATCH`), [storage] is not set
+         *   (`STORAGE_UNSET`), or the [http] fetcher is a `KtorHttpFetcher` on the CIO engine (`CIO_ON_ANDROID`);
          * - the injected revocation engine already went into another `Revokt`.
+         *
+         * Throws [IllegalStateException], with the cause, when the platform cannot make its default trust manager.
          *
          * A [build] that throws leaves an injected engine with the caller. Each [build] without an injected engine
          * creates a fresh one.
          */
         public fun build(): Revokt = Revokt(RevoktConfig(this))
+
+        internal companion object {
+            /** The constructor is private because Java can call an `internal` one. */
+            @JvmSynthetic
+            internal fun create(): Builder = Builder()
+        }
     }
 
     /** The `sources { }` scope (spec §4): each call sets the builder's source of that kind, replacing an earlier one. */
-    public class Sources internal constructor(
+    public class Sources private constructor(
         private val builder: Builder,
     ) {
         @JvmSynthetic
@@ -1653,13 +1678,18 @@ public class Revokt private constructor(
         public fun crlSet(source: ChromeCrlSet) {
             builder.crlSet(source)
         }
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun of(builder: Builder): Sources = Sources(builder)
+        }
     }
 
     /**
      * The `limits { }` scope (spec §4): the download and record caps, each raisable only, and [maxTrustManagers], in
      * both directions.
      */
-    public class Limits internal constructor(
+    public class Limits private constructor(
         private val builder: Builder,
     ) {
         @get:JvmSynthetic @set:JvmSynthetic
@@ -1710,6 +1740,11 @@ public class Revokt private constructor(
             set(value) {
                 builder.maxTrustManagers(value)
             }
+
+        internal companion object {
+            @JvmSynthetic
+            internal fun of(builder: Builder): Limits = Limits(builder)
+        }
     }
 }
 

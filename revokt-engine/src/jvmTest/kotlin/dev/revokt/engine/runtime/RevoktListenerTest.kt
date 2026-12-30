@@ -566,7 +566,7 @@ class RevoktListenerTest {
         val event = listener.events.single()
         assertEquals(verdict, event.verdict)
         assertEquals(Rule.REVOKED, event.verdict.rule)
-        assertFalse(event.enforced)
+        assertFalse(event.rejectedUnderEnforce)
         assertEquals(Enforcement.OBSERVE, event.enforcement)
         assertEquals("example.com", event.host, "host', once")
         assertEquals(1_234, event.atMillis)
@@ -592,7 +592,7 @@ class RevoktListenerTest {
             Enforcement.ENFORCE,
         )
         held.run()
-        assertTrue(listener.events.last().enforced)
+        assertTrue(listener.events.last().rejectedUnderEnforce)
         assertNull(listener.events.last().host)
         assertEquals(1, counters.status(0).rejects.getValue(Rule.REVOKED))
     }
