@@ -1332,7 +1332,7 @@ public class Revokt private constructor(
 
     /**
      * Supplies the instance a background trigger syncs (spec §4 `Revokt.Provider`): the §5.2 lifecycle observer
-     * (`RevoktAndroid.observeLifecycle`) and the WorkManager worker call [revokt] at each run. It may return a `CREATED`
+     * (`RevoktAndroid.syncOnForeground`) and the WorkManager worker call [revokt] at each run. It may return a `CREATED`
      * instance, which the trigger starts itself, or a `STARTED` one; a direct `sync()` in `CREATED` or after [close]
      * throws [IllegalStateException]. It must return the same instance on every call, the app's one per store: a new
      * instance per call fails to start on a persistent store, which one started instance already holds, and on

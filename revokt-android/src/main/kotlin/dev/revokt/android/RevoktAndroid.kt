@@ -51,12 +51,12 @@ public object RevoktAndroid {
      */
     @JvmStatic
     @OptIn(RevoktInternalApi::class)
-    public fun observeLifecycle(provider: Revokt.Provider) {
+    public fun syncOnForeground(provider: Revokt.Provider) {
         registerObserver(provider)
     }
 
     /**
-     * [observeLifecycle]'s work: the observer it registered, or null without AndroidX Lifecycle. Typed [Any] so that
+     * [syncOnForeground]'s work: the observer it registered, or null without AndroidX Lifecycle. Typed [Any] so that
      * this class names no type that extends a Lifecycle one. revokt-android-work's `RevoktWork.install` registers its
      * observer through it, and `RevoktWork.uninstall` removes that one through [unregisterObserver] (spec §3).
      */
@@ -76,7 +76,7 @@ public object RevoktAndroid {
     }
 }
 
-/** The class `observeLifecycle` needs, looked up without initialising it (spec §3: AndroidX Lifecycle is compileOnly). */
+/** The class `syncOnForeground` needs, looked up without initialising it (spec §3: AndroidX Lifecycle is compileOnly). */
 private const val PROCESS_LIFECYCLE_OWNER = "androidx.lifecycle.ProcessLifecycleOwner"
 
 /** Whether AndroidX Lifecycle's `ProcessLifecycleOwner` resolves, the `Class.forName` guard of spec §3. */

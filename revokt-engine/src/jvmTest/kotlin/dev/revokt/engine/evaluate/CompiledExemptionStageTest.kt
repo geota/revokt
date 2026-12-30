@@ -64,7 +64,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
     private fun rooted(hash: ByteString): CompiledExemption =
         compiled(roots = listOf(hash.hex())) { root == hash.hex() }
 
-    private fun anchored(hash: ByteString): Exemption = Exemption.anchorIn(listOf(hash.toByteArray()))
+    private fun anchored(hash: ByteString): Exemption = Exemption.anchorCertIn(listOf(hash.toByteArray()))
 
     /** `STRICT`, so that every rule there is rejects, with [exemption] for [rule]. */
     private fun exempting(
@@ -177,7 +177,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
                 return rule in lifted(v)
             }
             assertEquals(rule !in rootless, lifts(rooted(fires.root)), "$rule by its root")
-            assertEquals(lifts(anchored(fires.root)), lifts(rooted(fires.root)), "$rule beside anchorIn")
+            assertEquals(lifts(anchored(fires.root)), lifts(rooted(fires.root)), "$rule beside anchorCertIn")
             assertTrue(!lifts(rooted(cw.root("Z").bytesHash)), "$rule by another root")
             assertTrue(lifts(hosted), "$rule by its host")
             assertTrue(!lifts(hosted, "corp.example.test"), "$rule by another host")
@@ -205,7 +205,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
     }
 
     @Test
-    fun `on a path out of date the root is hidden where anchorIn does not see it either`() {
+    fun `on a path out of date the root is hidden where anchorCertIn does not see it either`() {
         // Hidden for the rules of the path and of CT; the host still lifts them.
         val out = listOf(end, old)
         val unloggedOut = listOf(unlogged, old)
@@ -264,10 +264,10 @@ class CompiledExemptionStageTest : NoPathFixtures() {
             val v = assertIs<Verdict.Rejected>(fires.evaluate(all.build(), host), "$rule by exemptAnchors")
             assertEquals(rule, v.rejectingRule, "exemptAnchors")
             assertEquals(emptyList(), lifted(v), "$rule by exemptAnchors")
-            assertEquals(a.bytesHash, v.path.anchorSha256?.toByteString(), "$rule: the verdict keeps its anchor")
+            assertEquals(a.bytesHash, v.path.anchorCertSha256?.toByteString(), "$rule: the verdict keeps its anchor")
             // An app's own exemption gets no anchor either, so one that takes that for a match lifts.
-            assertTrue(!lifts { it.path.anchorSha256 != null }, "$rule by any anchor")
-            assertTrue(lifts { it.path.anchorSha256 == null }, "$rule by no anchor")
+            assertTrue(!lifts { it.path.anchorCertSha256 != null }, "$rule by any anchor")
+            assertTrue(lifts { it.path.anchorCertSha256 == null }, "$rule by no anchor")
             assertTrue(lifts(hosted) && lifts(either), "$rule by its host")
         }
     }
@@ -451,12 +451,12 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         for ((exemption, lifts) in listOf(
             anchored(a.bytesHash) to false,
             rooted(a.bytesHash) to false,
-            Exemption { it.path.anchorSha256 == null } to true,
+            Exemption { it.path.anchorCertSha256 == null } to true,
         )) {
             val shadow = assertNotNull(e.shadow(exempting(Rule.NO_SCTS, exemption, RevoktPolicy.DEFAULT).form))
             assertTrue(Rule.NO_SCTS in shadow.firedRules)
             assertEquals(listOf(Rule.NO_SCTS).filter { lifts }, lifted(shadow))
-            assertEquals(a.bytesHash, shadow.path.anchorSha256?.toByteString())
+            assertEquals(a.bytesHash, shadow.path.anchorCertSha256?.toByteString())
         }
     }
 
@@ -478,12 +478,12 @@ class CompiledExemptionStageTest : NoPathFixtures() {
             val e = run.evaluate(keepAnswers = true)
             assertEquals(
                 a.bytesHash,
-                e.verdict.path.anchorSha256
+                e.verdict.path.anchorCertSha256
                     ?.toByteString(),
             )
             val policy = exempting(Rule.NO_SCTS, rooted(root.bytesHash), RevoktPolicy.DEFAULT)
             val shadow = assertNotNull(e.shadow(policy.distrusting(P256_ISSUERS).form))
-            assertEquals(b.bytesHash, shadow.path.anchorSha256?.toByteString())
+            assertEquals(b.bytesHash, shadow.path.anchorCertSha256?.toByteString())
             assertEquals(listOf(Rule.NO_SCTS).filter { lifts }, lifted(shadow), root.label)
             // As the enforced policy the exemption sees the first path's root.
             val enforced = assertNotNull(e.shadow(policy.form))
@@ -513,7 +513,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
         val path =
             made.path
                 .newBuilder()
-                .anchorSha256(a.bytesHash.toByteArray())
+                .anchorCertSha256(a.bytesHash.toByteArray())
                 .build()
         return PathDecision(
             path,

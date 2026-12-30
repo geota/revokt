@@ -194,7 +194,7 @@ public abstract interface class dev/revokt/Evaluator {
 
 public abstract interface class dev/revokt/Exemption {
 	public static final field Companion Ldev/revokt/Exemption$Companion;
-	public static fun anchorIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
+	public static fun anchorCertIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public static fun hostIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public static fun hostSuffixIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public abstract fun isExempt (Ldev/revokt/ExemptionContext;)Z
@@ -202,7 +202,7 @@ public abstract interface class dev/revokt/Exemption {
 }
 
 public final class dev/revokt/Exemption$Companion {
-	public final fun anchorIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
+	public final fun anchorCertIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public final fun hostIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public final fun hostSuffixIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public final fun platformOnly ()Ldev/revokt/Exemption;
@@ -261,9 +261,9 @@ public final class dev/revokt/FetchResponse {
 
 public final class dev/revokt/FetchResponse$Builder {
 	public fun <init> ()V
+	public final fun addHeader (Ljava/lang/String;Ljava/lang/String;)Ldev/revokt/FetchResponse$Builder;
 	public final fun body ([B)Ldev/revokt/FetchResponse$Builder;
 	public final fun build ()Ldev/revokt/FetchResponse;
-	public final fun header (Ljava/lang/String;Ljava/lang/String;)Ldev/revokt/FetchResponse$Builder;
 	public final fun headers (Ljava/util/Map;)Ldev/revokt/FetchResponse$Builder;
 	public final fun status (I)Ldev/revokt/FetchResponse$Builder;
 }
@@ -360,7 +360,7 @@ public final class dev/revokt/Finding$FallbackNotUsed : dev/revokt/Finding {
 public final class dev/revokt/Finding$Path : dev/revokt/Finding {
 	public synthetic fun <init> (Ldev/revokt/Finding$Path$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAnchorSha256 ()[B
+	public final fun getAnchorCertSha256 ()[B
 	public final fun getIssuerSpkiSha256s ()Ljava/util/List;
 	public final fun getReason ()Ldev/revokt/PathReason;
 	public final fun getSource ()Ldev/revokt/ChainSource;

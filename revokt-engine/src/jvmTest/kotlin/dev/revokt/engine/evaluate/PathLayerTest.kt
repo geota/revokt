@@ -59,7 +59,7 @@ import kotlin.test.assertTrue
 /**
  * The L1/L2 path layer (onecrl.md §4; spec §5.1 decision step 8, §4 "Path aggregation"): where it runs (every found path
  * today, each certificate the terminal included, with the bytes the path holds), the `PathHit` findings and their
- * order, the clean-path aggregation, and the `ONECRL` exemption through `anchorIn` (§8). Fixtures (pl1), (pl3), (pl4)
+ * order, the clean-path aggregation, and the `ONECRL` exemption through `anchorCertIn` (§8). Fixtures (pl1), (pl3), (pl4)
  * and (pl8); the re-walk's rows, (pl2) and (pl5) to (pl9), are `RewalkTest`'s. Every dataset is a fake [PathEvidence].
  */
 @OptIn(RevoktTestingApi::class)
@@ -306,7 +306,7 @@ class PathLayerTest {
     }
 
     @Test
-    fun `walker (pl1) a denylisted intermediate rejects with DENYLIST under exempt(ONECRL, anchorIn(A)) too`() {
+    fun `walker (pl1) a denylisted intermediate rejects with DENYLIST under exempt(ONECRL, anchorCertIn(A)) too`() {
         val i = cert(h.intermediate)
         val bySpki =
             PathEvidence { path, n ->
@@ -315,7 +315,7 @@ class PathLayerTest {
         val policy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
-                .exempt(Rule.ONECRL, Exemption.anchorIn(listOf(h.root.bytesHash.toByteArray())))
+                .exempt(Rule.ONECRL, Exemption.anchorCertIn(listOf(h.root.bytesHash.toByteArray())))
                 .build()
         val snapshot = layers(Dataset.DENYLIST to bySpki, Dataset.ONECRL to listing(h.intermediate, "rec-i"))
         val v = Run.of(honest, policy, snapshot).evaluate().verdict
@@ -329,14 +329,14 @@ class PathLayerTest {
     }
 
     @Test
-    fun `walker (pl3) ONECRL on the reported path is exempt through anchorIn on its anchor, and only there`() {
+    fun `walker (pl3) ONECRL on the reported path is exempt through anchorCertIn on its anchor, and only there`() {
         val snapshot = layers(Dataset.ONECRL to listing(h.intermediate, "rec-i"))
 
         fun under(anchor: ByteString): Verdict {
             val policy =
                 RevoktPolicy.DEFAULT
                     .newBuilder()
-                    .exempt(Rule.ONECRL, Exemption.anchorIn(listOf(anchor.toByteArray())))
+                    .exempt(Rule.ONECRL, Exemption.anchorCertIn(listOf(anchor.toByteArray())))
                     .build()
             return Run.of(honest, policy, snapshot).evaluate().verdict
         }
@@ -717,7 +717,7 @@ class PathLayerTest {
         val shadowPolicy =
             RevoktPolicy.DEFAULT
                 .newBuilder()
-                .exempt(Rule.ONECRL, Exemption.anchorIn(listOf(h.root.bytesHash.toByteArray())))
+                .exempt(Rule.ONECRL, Exemption.anchorCertIn(listOf(h.root.bytesHash.toByteArray())))
                 .build()
         val shadow = assertIs<Verdict.Accepted>(evaluated.shadow(shadowPolicy.form))
         assertEquals(listOf(Rule.ONECRL), exempted(shadow))

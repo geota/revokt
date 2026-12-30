@@ -260,7 +260,7 @@ class TestOutputsTest {
         val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).build()
         assertNull(path.reason)
         assertEquals(emptyList(), path.issuerSpkiSha256s)
-        assertNull(path.anchorSha256)
+        assertNull(path.anchorCertSha256)
         val accepted = TestOutputs.accepted(path).build()
         assertEquals(emptySet(), accepted.firedRules)
         assertEquals(emptyList(), accepted.findings)
@@ -378,7 +378,7 @@ class TestOutputsTest {
             )
         for ((byte, lifts) in listOf(0x0a to true, 0x0b to false, null to false)) {
             val anchor = byte?.let { b -> ByteArray(32) { b.toByte() } }
-            val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).anchorSha256(anchor).build()
+            val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).anchorCertSha256(anchor).build()
             val context = TestOutputs.exemptionContext(Rule.NO_SCTS, chainOf(), path, 5).build()
             assertEquals(lifts, exemption.isExempt(context), "$byte")
         }
@@ -605,12 +605,12 @@ class TestOutputsTest {
                     PathStatus.FOUND,
                     ChainSource.RECONSTRUCTED,
                 ).issuerSpkiSha256s(keys)
-                .anchorSha256(key)
+                .anchorCertSha256(key)
         keys.clear()
         key[0] = 9
         val path = pathBuilder.build()
         assertContentEquals(ByteArray(32) { 1 }, path.issuerSpkiSha256s.single())
-        assertContentEquals(ByteArray(32) { 1 }, path.anchorSha256)
+        assertContentEquals(ByteArray(32) { 1 }, path.anchorCertSha256)
 
         val rules = mutableSetOf(Rule.NO_SCTS)
         val findings = mutableListOf<Finding>(TestOutputs.exempted(Rule.NO_SCTS))
@@ -772,7 +772,7 @@ class TestOutputsTest {
                 .path(p.status, p.source)
                 .reason(p.reason)
                 .issuerSpkiSha256s(p.issuerSpkiSha256s)
-                .anchorSha256(p.anchorSha256)
+                .anchorCertSha256(p.anchorCertSha256)
                 .build()
 
         fun rebuild(c: Finding.Crlite): Finding.Crlite =

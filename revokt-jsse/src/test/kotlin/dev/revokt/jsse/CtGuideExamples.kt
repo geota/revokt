@@ -49,7 +49,7 @@ fun ctStatus(verdict: Verdict): CtStatus? =
 // region private
 // Revokt { ...; policy = ctExceptUnder(privateRoot) }
 fun ctExceptUnder(privateRoot: X509Certificate): RevoktPolicy {
-    val root = Exemption.anchorIn(listOf(sha256Of(privateRoot)))
+    val root = Exemption.anchorCertIn(listOf(sha256Of(privateRoot)))
     return RevoktPolicy.DEFAULT
         .requiringCt()
         .newBuilder()
@@ -78,7 +78,7 @@ fun ctExcept(
     privateRoot: X509Certificate,
     hosts: List<String>,
 ): RevoktPolicy {
-    val root = Exemption.anchorIn(listOf(sha256Of(privateRoot)))
+    val root = Exemption.anchorCertIn(listOf(sha256Of(privateRoot)))
     return RevoktPolicy.DEFAULT
         .requiringCt()
         .newBuilder()

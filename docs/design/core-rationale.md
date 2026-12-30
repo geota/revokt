@@ -289,7 +289,7 @@ encodings before CRLite, and accepts the serial forms (negative, zero, long) and
 also accepts.
 
 Considered and not adopted: deciding keyability at the query, after the walk. That would make the
-outcome exemptable under `anchorIn`, and `NOT_ENROLLED` under an unenrolled issuer. The profile already accepts
+outcome exemptable under `anchorCertIn`, and `NOT_ENROLLED` under an unenrolled issuer. The profile already accepts
 the private-PKI serial forms, so most remaining unkeyable leaves are encodings that mozilla::pkix and BoringSSL
 also reject. The K8 shapes are the exception: both accept a URI-only subjectAltName and nameConstraints in a leaf.
 This reopens if a gap entry under a private anchor is reported.

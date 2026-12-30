@@ -56,7 +56,7 @@ public class FetchResponse private constructor(
         public fun status(status: Int): Builder = apply { this.status = status }
 
         /** Adds [value] to the values of header [name]. */
-        public fun header(
+        public fun addHeader(
             name: String,
             value: String,
         ): Builder = apply { headers.getOrPut(name) { mutableListOf() }.add(value) }

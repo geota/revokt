@@ -451,7 +451,7 @@ class DistrustPlatformTest : NoPathFixtures() {
 
     @Test
     fun `an exemption sees no anchor on a path the platform refused`() {
-        val anchored = Exemption.anchorIn(listOf(a.bytesHash.toByteArray()))
+        val anchored = Exemption.anchorCertIn(listOf(a.bytesHash.toByteArray()))
         val exempt =
             RevoktPolicy.STRICT
                 .newBuilder()
@@ -538,7 +538,7 @@ class DistrustPlatformTest : NoPathFixtures() {
         val exempt =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exempt(unchecked, Exemption.anchorIn(listOf(aB.bytesHash.toByteArray())))
+                .exempt(unchecked, Exemption.anchorCertIn(listOf(aB.bytesHash.toByteArray())))
                 .build()
         val strict = run(listOf(end, i), policy = exempt, anchors = anchors, chain = chain)
         assertEquals(setOf(unchecked), strict.rules(rejected = true))
@@ -592,7 +592,7 @@ class DistrustPlatformTest : NoPathFixtures() {
             RevoktPolicy.DEFAULT
                 .newBuilder()
                 .rule(Rule.NO_SCTS, Outcome.REJECT)
-                .exempt(Rule.NO_SCTS, Exemption.anchorIn(listOf(b.bytesHash.toByteArray())))
+                .exempt(Rule.NO_SCTS, Exemption.anchorCertIn(listOf(b.bytesHash.toByteArray())))
                 .build()
         val chain = { ders(end, iB) }
         for (snapshot in listOf(layers(), layers().distrusting(cw.root("C")))) {

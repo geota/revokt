@@ -188,7 +188,7 @@ dependencies {
     implementation(platform("dev.revokt:revokt-bom:<version>"))
     implementation("dev.revokt:revokt-okhttp")
     implementation("dev.revokt:revokt-android")
-    implementation("androidx.lifecycle:lifecycle-process:2.11.0")   // for observeLifecycle
+    implementation("androidx.lifecycle:lifecycle-process:2.11.0")   // for syncOnForeground
     implementation(files("libs/revokt-seed-compat-<date>.jar"))     // from the newest seed-* release
 }
 ```
@@ -233,7 +233,7 @@ class MyApp :
         // start() reads the disk, so it never runs here: at each foreground the observer starts the instance on its
         // own thread, then syncs when one is due. It needs androidx.lifecycle:lifecycle-process. To start it before the
         // first foreground, call revokt.startAsync(), which runs start() on a thread of its own and returns at once.
-        RevoktAndroid.observeLifecycle(this)
+        RevoktAndroid.syncOnForeground(this)
     }
 
     // The app's one instance, for the observer and the WorkManager worker.
@@ -249,7 +249,7 @@ connected, even when the app is not in the foreground:
 
 <!-- snippet: consumers/android-minified/src/main/kotlin/dev/revokt/consumer/quickstart/MyWorkApp.kt#android-work -->
 ```kotlin
-// In onCreate, instead of RevoktAndroid.observeLifecycle(this): the same observer, and a sync every 6 h.
+// In onCreate, instead of RevoktAndroid.syncOnForeground(this): the same observer, and a sync every 6 h.
 RevoktWork.install(this, this)
 ```
 

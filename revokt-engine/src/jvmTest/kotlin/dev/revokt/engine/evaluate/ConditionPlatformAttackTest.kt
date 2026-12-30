@@ -143,7 +143,7 @@ class ConditionPlatformAttackTest : NoPathFixtures() {
         val exempting =
             policy
                 .newBuilder()
-                .exempt(Rule.DISTRUST_CONDITION, Exemption.anchorIn(listOf(a.bytesHash.toByteArray())))
+                .exempt(Rule.DISTRUST_CONDITION, Exemption.anchorCertIn(listOf(a.bytesHash.toByteArray())))
                 .build()
         val v = run(listOf(end, i), policy = exempting, chain = { refuse() }) { refuse() }.evaluate().verdict
         assertEquals(

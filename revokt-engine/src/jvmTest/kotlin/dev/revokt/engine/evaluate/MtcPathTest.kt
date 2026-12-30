@@ -88,7 +88,7 @@ class MtcPathTest {
             assertEquals(PathStatus.FOUND, v.path.status)
             assertNull(v.path.reason)
             assertEquals(ChainSource.PLATFORM, v.path.source)
-            assertEquals(ca.bytesHash, v.path.anchorSha256?.toByteString())
+            assertEquals(ca.bytesHash, v.path.anchorCertSha256?.toByteString())
             assertEquals(listOf(ca.spkiHash), keys(v), "the issuer key is kept")
             assertNull(v.crlite)
             assertEquals(emptyList(), engine.queries)
@@ -304,7 +304,7 @@ class MtcPathTest {
                 val fallback = if (walked) null else FakeFallback.finds(m.leaf, m.ca)
                 val engine = StubEngine.always(CrliteQueryResult.NOT_REVOKED)
                 val v = Run.of(f, engine = engine, fallback = fallback).evaluate().verdict
-                assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString(), "$keyable $walked")
+                assertEquals(m.ca.bytesHash, v.path.anchorCertSha256?.toByteString(), "$keyable $walked")
                 assertEquals(if (keyable) emptySet() else setOf(Rule.PARSE_FAILED), v.firedRules, "$keyable $walked")
                 assertEquals(if (keyable) 1 else 0, engine.queries.size, "$keyable $walked")
             }
@@ -330,7 +330,7 @@ class MtcPathTest {
         assertEquals(setOf(Rule.PATH_BUDGET_EXCEEDED), v.firedRules)
         assertEquals(emptyList(), keys(v))
         assertEquals(emptyList(), engine.queries)
-        assertEquals(m.ca.bytesHash, v.path.anchorSha256?.toByteString())
+        assertEquals(m.ca.bytesHash, v.path.anchorCertSha256?.toByteString())
     }
 
     private companion object {

@@ -234,7 +234,7 @@ class InDateLayerTest : NoPathFixtures() {
         assertEquals(rules.toSet() + Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(e.verdict).firedRules)
         assertEquals(PathStatus.PATH_BUDGET_EXCEEDED, e.verdict.path.status)
         assertEquals(PathReason.EXPLORATION_BUDGET, e.verdict.path.reason)
-        assertNull(e.verdict.path.anchorSha256)
+        assertNull(e.verdict.path.anchorCertSha256)
         assertEquals(emptyList(), e.detail().reportedPathSha256s)
     }
 
@@ -352,13 +352,13 @@ class InDateLayerTest : NoPathFixtures() {
 
     @Test
     fun `an exemption by anchor does not match the anchor of a path out of date`() {
-        val underB = exempting(Exemption.anchorIn(listOf(b.bytesHash.toByteArray())))
+        val underB = exempting(Exemption.anchorCertIn(listOf(b.bytesHash.toByteArray())))
         // The real chain runs through a listed certificate to A; the server adds one B issued, out of date.
         val hidden = evaluate(listOf(h.leaf, expired, jdkOnly), Dataset.ONECRL to listing(jdkOnly), policy = underB)
         assertRejected(hidden, Rule.ONECRL)
         assertEquals(
             b.bytesHash,
-            hidden.verdict.path.anchorSha256!!
+            hidden.verdict.path.anchorCertSha256!!
                 .toByteString(),
             "Verdict.path is unchanged",
         )
@@ -436,7 +436,7 @@ class InDateLayerTest : NoPathFixtures() {
         assertIs<Verdict.Accepted>(e.verdict)
         assertEquals(
             old.bytesHash,
-            e.verdict.path.anchorSha256!!
+            e.verdict.path.anchorCertSha256!!
                 .toByteString(),
         )
     }
@@ -496,7 +496,7 @@ class InDateLayerTest : NoPathFixtures() {
         assertRejected(w.evaluate(w.p[0]), Rule.ONECRL, "the control: no ANCHOR path")
         val e = w.evaluate(w.p[0], extra = listOf(expired.der))
         assertRejected(e, Rule.ONECRL)
-        assertNull(e.verdict.path.anchorSha256)
+        assertNull(e.verdict.path.anchorCertSha256)
         // Nor does the PRELOAD path, in date, stand in for the ANCHOR path that is not.
         assertRejected(w.evaluate(jdkOnly, extra = listOf(expired.der, jdkOnly.der)), Rule.ONECRL)
         // An ANCHOR path in date is a clean path, as before.

@@ -214,5 +214,5 @@ Built: L1/L2 with no path (B180), and the dates (B181), with the re-walk they st
    eligible on Android under a condition, and the hit stands.
 
 **Decided (lead, 2026-12-27, for the maintainer to confirm).** When the reported path is not in date, an exemption of any rule
-does not see its anchor, so `anchorIn` does not match (B181, B288): a server could otherwise choose the exempt anchor with an expired
+does not see its anchor, so `anchorCertIn` does not match (B181, B288): a server could otherwise choose the exempt anchor with an expired
 certificate.

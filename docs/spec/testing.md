@@ -80,7 +80,7 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
 @RevoktTestingApi object TestOutputs {
     @JvmStatic fun accepted(path: Finding.Path): AcceptedBuilder               // firedRules, findings, elapsedNanos, crlite, dataStates
     @JvmStatic fun rejected(rule: Rule, path: Finding.Path): RejectedBuilder   // the same setters; firedRules starts as {rule}
-    @JvmStatic fun path(status: PathStatus, source: ChainSource): PathBuilder  // reason, issuerSpkiSha256s, anchorSha256
+    @JvmStatic fun path(status: PathStatus, source: ChainSource): PathBuilder  // reason, issuerSpkiSha256s, anchorCertSha256
     @JvmStatic fun crlite(result: CrliteQueryResult): CrliteBuilder            // issuerSpkiSha256, coverageEndMillis
     @JvmStatic fun dataState(dataset: Dataset): DataStateBuilder               // generationId, freshness, fromSeed, sourceTimestampMillis, ageMillis, pending, seedFormat, stale, firedRules
     @JvmStatic fun unsupportedAlgorithm(oid: String, where: Layer, outcomeDepended: Boolean): Finding.UnsupportedAlgorithm
@@ -114,7 +114,7 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
   (`TestOutputsTest`).
 - **Equality.** A factory's value equals the one revokt builds from the same properties (§4 equality, so
   `elapsedNanos` and `cause` aside), and the host of an `ExemptionContext` is normalised as revokt normalises it
-  (`TestOutputsTest`). Its path's `anchorSha256` counts as the root the path ends at, so a `CompiledExemption` (core §4.3) can be asked about it.
+  (`TestOutputsTest`). Its path's `anchorCertSha256` counts as the root the path ends at, so a `CompiledExemption` (core §4.3) can be asked about it.
 - **Checks.** A factory or `build()` throws `IllegalArgumentException` exactly where revokt's own builder does
   (`TestOutputsTest`):
   - `Rejected`: `rejectingRule` not in `firedRules`, or a `Finding.Exempted` for `rejectingRule`;

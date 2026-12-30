@@ -123,7 +123,7 @@ open class NoPathFixtures {
         assertEquals(setOf(rule, Rule.valueOf(status.name)), v.firedRules)
         assertEquals(status, v.path.status)
         assertEquals(reason, v.path.reason)
-        assertNull(v.path.anchorSha256)
+        assertNull(v.path.anchorCertSha256)
         assertEquals(emptyList(), v.path.issuerSpkiSha256s)
         assertEquals(emptyList(), e.detail().reportedPathSha256s)
         assertEquals(0, e.detail().pathsFound)

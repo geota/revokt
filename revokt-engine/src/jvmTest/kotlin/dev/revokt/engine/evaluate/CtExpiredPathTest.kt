@@ -92,7 +92,7 @@ class CtExpiredPathTest {
         val expired = evaluate(old, added = true)
         assertEquals(finding(CtStatus.TLS_SCTS_NOT_OBSERVED), ct(expired))
         assertEquals(Rule.CT_UNVERIFIED, assertIs<Verdict.Rejected>(expired).rejectingRule)
-        assertEquals(root.bytesHash, expired.path.anchorSha256?.toByteString(), "the verdict still names it")
+        assertEquals(root.bytesHash, expired.path.anchorCertSha256?.toByteString(), "the verdict still names it")
         assertEquals(
             Rule.CT_NOT_MET,
             assertIs<Verdict.Rejected>(evaluate(old, added = true, tls = ByteString.EMPTY)).rejectingRule,
@@ -182,7 +182,7 @@ class CtExpiredPathTest {
         assertNull(ct(assertIs<Verdict.Accepted>(excused.verdict)))
         assertEquals(
             b.bytesHash,
-            excused.verdict.path.anchorSha256
+            excused.verdict.path.anchorCertSha256
                 ?.toByteString(),
         )
         // B shipped: the SCTs are checked over the current issuer's key alone.
@@ -293,7 +293,7 @@ class CtExpiredPathTest {
 
     @Test
     fun `an exemption of a CT rule by anchor sees no anchor on a path that is out of date`() {
-        val anchored = Exemption.anchorIn(listOf(root.bytesHash.toByteArray()))
+        val anchored = Exemption.anchorCertIn(listOf(root.bytesHash.toByteArray()))
         val ended = CtFixtures.logs(null)
         for ((rule, state) in mapOf(
             Rule.CT_NOT_MET to (logs to ByteString.EMPTY),
@@ -389,7 +389,7 @@ class CtExpiredPathTest {
             RevoktPolicy.DEFAULT
                 .newBuilder()
                 .rule(Rule.CT_UNVERIFIED, Outcome.REJECT)
-                .exempt(Rule.ONECRL, Exemption.anchorIn(listOf(added.bytesHash.toByteArray())))
+                .exempt(Rule.ONECRL, Exemption.anchorCertIn(listOf(added.bytesHash.toByteArray())))
                 .build()
         for (listed in listOf(emptyList(), listOf(expired))) {
             val oneCrl = arrayOf(throwing(*listed.toTypedArray()))

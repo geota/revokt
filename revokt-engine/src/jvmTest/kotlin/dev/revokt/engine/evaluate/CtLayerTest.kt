@@ -260,7 +260,7 @@ class CtLayerTest {
         assertIs<Verdict.Accepted>(evaluate(path(bad, Root.UNKNOWN), policy = anchors))
         assertIs<Verdict.Accepted>(evaluate(path(bad, Root.UNKNOWN), withLogs(logs(null)), policy = anchors))
         assertIs<Verdict.Rejected>(evaluate(path(bad, Root.UNKNOWN), tls = seen(), policy = anchors))
-        val own = anchors.newBuilder().exempt(Rule.CT_NOT_MET, Exemption.anchorIn(listOf(root))).build()
+        val own = anchors.newBuilder().exempt(Rule.CT_NOT_MET, Exemption.anchorCertIn(listOf(root))).build()
         assertIs<Verdict.Accepted>(evaluate(path(bad, Root.UNKNOWN), tls = seen(), policy = own))
         assertIs<Verdict.Rejected>(evaluate(path(bad), tls = seen(), policy = own), "another root")
     }

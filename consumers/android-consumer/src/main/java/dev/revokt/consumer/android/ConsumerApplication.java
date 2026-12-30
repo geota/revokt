@@ -61,7 +61,7 @@ public final class ConsumerApplication extends Application implements Revokt.Pro
                         .http(new AndroidHttpFetcher())
                         .logger(RevoktAndroid.logger())
                         .build();
-        RevoktAndroid.observeLifecycle(this);
+        RevoktAndroid.syncOnForeground(this);
         // The §4 futures at minSdk 28: only the API-24 CompletableFuture surface, which lint's NewApi accepts.
         revokt.readyFuture().thenAccept(ignored -> {});
 

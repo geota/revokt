@@ -62,7 +62,7 @@ class TestOutputsJavaTest {
         Finding.Path path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED)
                 .reason(null)
                 .issuerSpkiSha256s(List.of(KEY))
-                .anchorSha256(KEY)
+                .anchorCertSha256(KEY)
                 .build();
         Finding.Crlite crlite = TestOutputs.crlite(CrliteQueryResult.REVOKED)
                 .issuerSpkiSha256(KEY)

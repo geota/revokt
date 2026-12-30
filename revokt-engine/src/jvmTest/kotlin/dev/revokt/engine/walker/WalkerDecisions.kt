@@ -86,7 +86,7 @@ internal enum class Verdicts(
  * rows), whose second certificate's key is the one leaf-issuer key (a one-certificate path: its own), the decision's
  * [findings] before step 6's, then exactly one `FallbackNotUsed` with [notUsed] when it is set, and the [verdict].
  * `pathsFound` is 1 on `FOUND` and 0 otherwise. [terminal] is the reported path's (M2: `PRELOAD`, whose
- * `anchorSha256` is null).
+ * `anchorCertSha256` is null).
  */
 internal data class Want(
     val status: PathStatus,
@@ -211,7 +211,7 @@ internal object WalkerDecisionRunner {
                 .pathsFound(if (want.status == PathStatus.FOUND) 1 else 0)
                 .reportedPathSha256s(path.map { WalkerHarness.hash(it).toByteArray() })
                 .terminalKind(if (path.isEmpty()) null else want.terminal)
-                .anchorSha256(
+                .anchorCertSha256(
                     path.lastOrNull()?.takeIf { want.terminal == TerminalKind.ANCHOR }?.let {
                         WalkerHarness.hash(it).toByteArray()
                     },

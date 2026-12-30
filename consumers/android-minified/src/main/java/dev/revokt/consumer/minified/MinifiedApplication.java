@@ -52,7 +52,7 @@ public final class MinifiedApplication extends Application implements Revokt.Pro
             buildFailure = e;
             return;
         }
-        RevoktAndroid.observeLifecycle(this);
+        RevoktAndroid.syncOnForeground(this);
         RevoktWork.install(this, this);
     }
 

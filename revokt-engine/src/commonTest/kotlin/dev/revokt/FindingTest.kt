@@ -22,7 +22,7 @@ class FindingTest {
             .status(PathStatus.FOUND)
             .source(ChainSource.RECONSTRUCTED)
             .issuerSpkiSha256s(listOf(hash(4)))
-            .anchorSha256(hash(3))
+            .anchorCertSha256(hash(3))
             .build()
 
     /** Every field set away from its builder default, so a round trip that drops one shows. */
@@ -33,7 +33,7 @@ class FindingTest {
             .source(ChainSource.PLATFORM)
             .reason(PathReason.PLATFORM_ONLY)
             .issuerSpkiSha256s(listOf(hash(4), hash(5)))
-            .anchorSha256(hash(3))
+            .anchorCertSha256(hash(3))
             .build()
 
     private fun withReason(reason: PathReason) =
@@ -113,7 +113,7 @@ class FindingTest {
                 "source" to { source(ChainSource.RECONSTRUCTED) },
                 "reason" to { reason(PathReason.UNANCHORED) },
                 "issuerSpkiSha256s" to { issuerSpkiSha256s(listOf(hash(5), hash(4))) },
-                "anchorSha256" to { anchorSha256(null) },
+                "anchorCertSha256" to { anchorCertSha256(null) },
             )
         for ((field, change) in changed) {
             assertNotEquals(base, base.newBuilder().change().build(), field)
@@ -123,11 +123,11 @@ class FindingTest {
     @Test
     fun `toString names every path field and prints hashes in hex`() {
         val text = everyField().toString()
-        for (field in listOf("status", "source", "reason", "issuerSpkiSha256s", "anchorSha256")) {
+        for (field in listOf("status", "source", "reason", "issuerSpkiSha256s", "anchorCertSha256")) {
             assertTrue("$field=" in text, "$field missing from $text")
         }
         assertTrue(text.startsWith("Path(status=NO_ISSUER, source=PLATFORM, reason=PLATFORM_ONLY"), text)
-        assertTrue("anchorSha256=${"03".repeat(32)}" in text, text)
+        assertTrue("anchorCertSha256=${"03".repeat(32)}" in text, text)
         assertTrue("issuerSpkiSha256s=[${"04".repeat(32)}, ${"05".repeat(32)}]" in text, text)
     }
 
@@ -140,7 +140,7 @@ class FindingTest {
                 .source(ChainSource.RECONSTRUCTED)
                 .build()
         assertNull(p.reason)
-        assertNull(p.anchorSha256)
+        assertNull(p.anchorCertSha256)
         assertEquals(emptyList(), p.issuerSpkiSha256s)
         val noSource =
             assertFailsWith<IllegalArgumentException> {
@@ -196,14 +196,14 @@ class FindingTest {
             found()
                 .newBuilder()
                 .issuerSpkiSha256s(listOf(issuer))
-                .anchorSha256(anchor)
+                .anchorCertSha256(anchor)
                 .build()
         issuer[0] = 9
         anchor[0] = 9
         p.issuerSpkiSha256s[0][0] = 9
-        p.anchorSha256!![0] = 9
+        p.anchorCertSha256!![0] = 9
         assertContentEquals(hash(4), p.issuerSpkiSha256s.single())
-        assertContentEquals(hash(3), p.anchorSha256)
+        assertContentEquals(hash(3), p.anchorCertSha256)
     }
 
     @Test

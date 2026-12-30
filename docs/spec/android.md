@@ -18,7 +18,7 @@ Android, OkHttp and Ktor rows").
   `AndroidCAStore` key store, read under `StrictMode.allowThreadDiskReads()`: the store lists no root the user disabled. It is
   null when the store cannot be read or has none (`AndroidPlatformTrustTest`; on the device, `AndroidTrustManagerDeviceTest`).
   The delegate's `getAcceptedIssuers()` is the base configuration's, so a private CA that only a `<domain-config>` trusts is in
-  neither list and its origin is unknown: a condition on shipped roots can reject its hosts, and `Exemption.anchorIn` with its
+  neither list and its origin is unknown: a condition on shipped roots can reject its hosts, and `Exemption.anchorCertIn` with its
   digest for `DISTRUST_CONDITION` lets them pass (`ConditionAttackRouteTest`). An intermediate that a `<domain-config>` trusts is not known to be a
   root: a condition on issuers gives `DISTRUST_CONDITION_UNCHECKED` there, and nothing exempts it, and one on the root's key takes it for any root's (`ConditionValuesTest`).
 - **Verified chain.** `verifiedChain(delegate, chain, host')` is
@@ -98,10 +98,10 @@ refuses with `IllegalArgumentException`, a plain one, and the class then takes t
   Android's check can read the SCTs of the TLS extension. revokt's trust managers get none, on any API level, and answer `CT_UNVERIFIED` for a server that sends its SCTs only so (§5.7, row 9).
 - `AndroidPlatformTrust` marks a root as added when it is an anchor of the default configuration that the system store does not ship. A CA that only a
   host's `<domain-config>` trusts is not among those anchors, so its origin is unknown and CT judges it (§5.7, row 3): under `STRICT` its hosts need
-  `exempt(CT_UNVERIFIED, …)` and `exempt(CT_LIST_UNUSABLE, …)`, by host or with `anchorIn(privateCa)` (`CtDeviceTest`).
+  `exempt(CT_UNVERIFIED, …)` and `exempt(CT_LIST_UNUSABLE, …)`, by host or with `anchorCertIn(privateCa)` (`CtDeviceTest`).
 
 **Starting off the main thread.** `start()` reads the disk and takes the store lock (§5.1 "Lifecycle"), so an app
-starts the instance off the main thread by one of three routes: the lifecycle observer (`observeLifecycle`, below),
+starts the instance off the main thread by one of three routes: the lifecycle observer (`syncOnForeground`, below),
 the WorkManager worker (`RevoktWork.install`, below), or `startAsync()` (§4), which returns at once on the main thread,
 runs `start()` on revokt's own start thread `revokt-start-<build sequence>`, and reads nothing on the main thread under
 `StrictMode.detectDiskReads()` (`RevoktStartAsyncMainThreadTest`, `AndroidWiringStrictModeTest`). Until the instance
@@ -109,7 +109,7 @@ is `STARTED`, a handshake gets the platform's verdict alone.
 
 **The lifecycle observer.** It is its own class, guarded on `androidx.lifecycle.ProcessLifecycleOwner` (AndroidX
 Lifecycle is `compileOnly`, §3), installed by `RevoktWork.install` when that class resolves, or by
-`RevoktAndroid.observeLifecycle(provider)` for consumers without WorkManager (`RevoktLifecycleObserverTest`).
+`RevoktAndroid.syncOnForeground(provider)` for consumers without WorkManager (`RevoktLifecycleObserverTest`).
 - On the process's `onStart` it takes the instance from the provider, starts a `CREATED` one under the worker's rule
   (§3), and calls `syncIfDue()` without waiting for it (§5.1 "The due-time gate"), so a foreground within
   `POLL_INTERVAL` − 1 h of a successful sync fetches nothing, and a later one queues behind the start task and honours
@@ -123,7 +123,7 @@ Lifecycle is `compileOnly`, §3), installed by `RevoktWork.install` when that cl
   provider again. A provider's throw is a `WARN` each time; an instance's is a `WARN` the first time and a `DEBUG` while
   that instance keeps failing, until a foreground succeeds (`RevoktLifecycleObserverTest`). Without AndroidX Lifecycle on the classpath nothing is registered,
   nothing is logged and nothing throws (`RevoktLifecycleAbsentTest`, run without Lifecycle's jars).
-- `RevoktAndroid.observeLifecycle(provider)` returns `Unit`. It registers at once on the main thread and otherwise
+- `RevoktAndroid.syncOnForeground(provider)` returns `Unit`. It registers at once on the main thread and otherwise
   posts the registration to the main looper, since `LifecycleRegistry.addObserver` refuses other threads; each call
   adds an observer, so an app calls it once, in `Application.onCreate` (`RevoktLifecycleObserverTest`).
 
@@ -136,7 +136,7 @@ as the other runs that cancel the unique work are (`RevoktSyncWorkerTest`).
   request's exponential backoff starts at WorkManager's default delay, 30 s (`RevoktSyncWorkerTest`).
 - `RevoktWork.install` registers at most one observer per name: a second `install` under a name removes the observer
   the first registered and registers one over the new provider, and `uninstall` removes it, each on the main thread or
-  posted to the main looper behind the registration, as `observeLifecycle` registers (`RevoktSyncWorkerTest`,
+  posted to the main looper behind the registration, as `syncOnForeground` registers (`RevoktSyncWorkerTest`,
   `RevoktLifecycleObserverTest`).
 - On `onStopped` or an interrupt the worker returns at once from its wait on the sync, keeping its thread's interrupt,
   and the sync it joined completes on the loader; the provider and `start()` it is in run to their end first

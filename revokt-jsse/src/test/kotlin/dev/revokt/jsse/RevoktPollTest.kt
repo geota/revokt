@@ -392,6 +392,6 @@ private fun status(
     FetchResponse
         .Builder()
         .status(status)
-        .apply { headers.forEach { (name, value) -> header(name, value) } }
+        .apply { headers.forEach { (name, value) -> addHeader(name, value) } }
         .body(ByteArray(0))
         .build()

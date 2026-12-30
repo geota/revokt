@@ -63,7 +63,7 @@ internal object ExemptionTables {
                     .status(if (reason == null) PathStatus.FOUND else PathStatus.NO_ISSUER)
                     .source(ChainSource.RECONSTRUCTED)
                     .reason(reason)
-                    .anchorSha256(root?.decodeHex()?.toByteArray())
+                    .anchorCertSha256(root?.decodeHex()?.toByteArray())
                     .build(),
             ).host(host)
             .nowMillis(1_700_000_000_000)

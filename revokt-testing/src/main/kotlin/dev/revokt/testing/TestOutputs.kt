@@ -66,7 +66,7 @@ public object TestOutputs {
         path: Finding.Path,
     ): RejectedBuilder = RejectedBuilder(rule, path)
 
-    /** A `Finding.Path`; set `reason`, `issuerSpkiSha256s` and `anchorSha256`. */
+    /** A `Finding.Path`; set `reason`, `issuerSpkiSha256s` and `anchorCertSha256`. */
     @JvmStatic
     public fun path(
         status: PathStatus,
@@ -209,7 +209,7 @@ public object TestOutputs {
         presentedChain(certificates.map { it.encoded })
 
     /**
-     * An `ExemptionContext`; set `host` (normalised as revokt normalises it) and `dataStates`. The path's `anchorSha256` counts as the
+     * An `ExemptionContext`; set `host` (normalised as revokt normalises it) and `dataStates`. The path's `anchorCertSha256` counts as the
      * root it ends at, for a `CompiledExemption` (spec §4.3).
      */
     @JvmStatic
@@ -363,7 +363,10 @@ public object TestOutputs {
         public fun issuerSpkiSha256s(issuerSpkiSha256s: List<ByteArray>): PathBuilder =
             apply { builder.issuerSpkiSha256s(issuerSpkiSha256s) }
 
-        public fun anchorSha256(anchorSha256: ByteArray?): PathBuilder = apply { builder.anchorSha256(anchorSha256) }
+        public fun anchorCertSha256(anchorCertSha256: ByteArray?): PathBuilder =
+            apply {
+                builder.anchorCertSha256(anchorCertSha256)
+            }
 
         public fun build(): Finding.Path = builder.build()
     }

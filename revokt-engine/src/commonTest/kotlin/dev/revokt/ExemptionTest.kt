@@ -12,7 +12,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** `ExemptionContext` and `Exemption.anchorIn` as spec §4 declares them (#120). */
+/** `ExemptionContext` and `Exemption.anchorCertIn` as spec §4 declares them (#120). */
 @OptIn(RevoktTestingApi::class)
 class ExemptionTest {
     private fun hash(b: Int) = ByteArray(32) { b.toByte() }
@@ -22,7 +22,7 @@ class ExemptionTest {
             .Builder()
             .status(PathStatus.FOUND)
             .source(ChainSource.RECONSTRUCTED)
-            .anchorSha256(anchor)
+            .anchorCertSha256(anchor)
             .build()
 
     private fun dataState(rules: Set<Rule> = emptySet()) =
@@ -125,19 +125,19 @@ class ExemptionTest {
     }
 
     @Test
-    fun `anchorIn matches the reported path's anchor by content`() {
-        val exemption = Exemption.anchorIn(listOf(hash(1), hash(3)))
+    fun `anchorCertIn matches the reported path's anchor by content`() {
+        val exemption = Exemption.anchorCertIn(listOf(hash(1), hash(3)))
         assertTrue(exemption.isExempt(context(hash(3))))
         assertTrue(exemption.isExempt(context(hash(3).copyOf())), "another array with the same content")
         assertFalse(exemption.isExempt(context(hash(4))))
-        assertFalse(Exemption.anchorIn(emptyList()).isExempt(context(hash(3))))
+        assertFalse(Exemption.anchorCertIn(emptyList()).isExempt(context(hash(3))))
     }
 
     @Test
-    fun `anchorIn copies its input, so a later change to an array does not change the match`() {
+    fun `anchorCertIn copies its input, so a later change to an array does not change the match`() {
         val anchor = hash(3)
         val given = mutableListOf(anchor)
-        val exemption = Exemption.anchorIn(given)
+        val exemption = Exemption.anchorCertIn(given)
         anchor[0] = 9
         given.clear()
         assertTrue(exemption.isExempt(context(hash(3))))
@@ -145,9 +145,9 @@ class ExemptionTest {
     }
 
     @Test
-    fun `a null anchorSha256 never matches`() {
-        assertFalse(Exemption.anchorIn(listOf(hash(3))).isExempt(context(null)))
-        assertFalse(Exemption.anchorIn(listOf(ByteArray(0))).isExempt(context(null)))
+    fun `a null anchorCertSha256 never matches`() {
+        assertFalse(Exemption.anchorCertIn(listOf(hash(3))).isExempt(context(null)))
+        assertFalse(Exemption.anchorCertIn(listOf(ByteArray(0))).isExempt(context(null)))
     }
 
     @Test

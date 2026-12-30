@@ -26,10 +26,10 @@ class AnchorInDateTest : ExemptionFixtures() {
     /** `STRICT` with the exempt root in each of the two helpers, by the helper's name. */
     private fun helpers(rule: Rule): Map<String, RevoktPolicy> =
         mapOf(
-            "anchorIn" to
+            "anchorCertIn" to
                 RevoktPolicy.STRICT
                     .newBuilder()
-                    .exempt(rule, Exemption.anchorIn(exempt))
+                    .exempt(rule, Exemption.anchorCertIn(exempt))
                     .build(),
             "exemptAnchors" to
                 RevoktPolicy.STRICT
@@ -52,7 +52,7 @@ class AnchorInDateTest : ExemptionFixtures() {
             assertEquals(rule, refused.rejectingRule, what)
             // The search, which the feed's CT log list starts, reports the platform's path; without it the expired one stands.
             val reported = if (feed) otherRoot else privateRoot
-            assertEquals(hash(reported), refused.path.anchorSha256?.let(::hex), what)
+            assertEquals(hash(reported), refused.path.anchorCertSha256?.let(::hex), what)
             false
         }
 

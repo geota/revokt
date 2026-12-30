@@ -106,7 +106,7 @@ class WalkerPreloadHiddenHitTest {
         assertEquals(setOf(Rule.NOT_DER), v.firedRules, "a hit on no reported path fires no rule by itself")
         assertEquals(PathStatus.NOT_DER, v.path.status)
         assertNull(v.path.reason)
-        assertNull(v.path.anchorSha256)
+        assertNull(v.path.anchorCertSha256)
         assertEquals(listOf(x.keyHash), v.path.issuerSpkiSha256s.map { it.toByteString() })
         assertEquals(1, engine.queries.size, "the leaf issuer's key is still queried")
         val detail = checkNotNull(e.decision).detail

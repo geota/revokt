@@ -358,7 +358,7 @@ class DistrustOracleTest : NoPathFixtures() {
                     .reportedPathSha256s
                     .getOrNull(1)
                     ?.let(byHash::getValue)
-            val anchor = verdict.path.anchorSha256?.toByteString()
+            val anchor = verdict.path.anchorCertSha256?.toByteString()
             // The shadow's own path shows in its anchor alone; a path named without its root ends at the CA.
             val ends = roots.withIndex().associate { (i, r) -> r.bytesHash to i } + byHash
             val shown = if (anchor == null) reported else ends[anchor]

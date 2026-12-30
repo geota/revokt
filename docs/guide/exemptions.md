@@ -167,6 +167,6 @@ An exemption must name a host or a root. revokt refuses one that would let throu
 - **An old intermediate can be in the way.** If your server still sends an expired intermediate before the renewed one, a question about the
   root can say no. With Mozilla's feed, revokt looks for the renewed one itself and usually finds it. Better remove the old one from the server.
 - **The device's clock must be right.** With a wrong one your intermediate certificate can look expired, and a question about the root then says no.
-- `Exemption.anchorIn` and `exemptAnchors`, which you write in Kotlin, have these last two limits too.
+- `Exemption.anchorCertIn` and `exemptAnchors`, which you write in Kotlin, have these last two limits too.
 - **It does not switch a rule off for you.** An exemption of `NOT_ENROLLED` does nothing about `NO_DATA`. Exempt each rule that you need.
 - A rule has one exemption: a second `exempt` for the same rule replaces the first.

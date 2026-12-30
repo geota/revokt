@@ -52,7 +52,7 @@ class RevoktPolicyTest {
                     .Builder()
                     .status(PathStatus.FOUND)
                     .source(ChainSource.RECONSTRUCTED)
-                    .anchorSha256(anchor)
+                    .anchorCertSha256(anchor)
                     .build(),
             ).nowMillis(1_700_000_000_000)
             .build()
@@ -221,7 +221,7 @@ class RevoktPolicyTest {
             val policy =
                 preset
                     .newBuilder()
-                    .exempt(Rule.ONECRL, Exemption.anchorIn(listOf(privateCa)))
+                    .exempt(Rule.ONECRL, Exemption.anchorCertIn(listOf(privateCa)))
                     .build()
             val exemption = policy.exemption(Rule.ONECRL)!!
             assertTrue(exemption.isExempt(context(privateCa)), "$preset under the private CA")
@@ -245,7 +245,7 @@ class RevoktPolicyTest {
                     message {
                         RevoktPolicy.DEFAULT
                             .newBuilder()
-                            .exempt(rule, Exemption.anchorIn(listOf(privateCa)))
+                            .exempt(rule, Exemption.anchorCertIn(listOf(privateCa)))
                             .build()
                     },
             )
@@ -254,7 +254,7 @@ class RevoktPolicyTest {
 
     @Test
     fun `a predicate that reads no anchor, passed to exempt(ONECRL), exempts a OneCRL hit`() {
-        // onecrl.md §4: any predicate passed to an explicit exempt(); anchorIn is an example, not a limit.
+        // onecrl.md §4: any predicate passed to an explicit exempt(); anchorCertIn is an example, not a limit.
         val h = Honest()
         val honest = h.fixture("honest", presented = listOf(h.leaf, h.intermediate), walk = ExpectedWalk.found(h.path))
         val listed =

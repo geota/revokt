@@ -223,7 +223,7 @@ class EvaluatorTest {
         assertContentEquals(WalkerCerts.cert(h.leaf.der).serial, engine.queries.single().serial)
         assertEquals(h.path.map { it.bytesHash }, rig.detail(v).reportedPathSha256s)
         assertEquals(TerminalKind.ANCHOR, rig.detail(v).terminalKind)
-        assertEquals(h.root.bytesHash, v.path.anchorSha256?.toByteString())
+        assertEquals(h.root.bytesHash, v.path.anchorCertSha256?.toByteString())
         assertEquals(listOf<Finding>(), v.findings.filterIsInstance<Finding.FallbackNotUsed>())
     }
 

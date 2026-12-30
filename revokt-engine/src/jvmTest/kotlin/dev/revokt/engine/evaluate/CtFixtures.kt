@@ -58,7 +58,7 @@ internal object CtFixtures {
                     .status(PathStatus.FOUND)
                     .source(ChainSource.RECONSTRUCTED)
                     .issuerSpkiSha256s(keys.map { it.toByteArray() })
-                    .anchorSha256(certs.last()?.bytesHash?.toByteArray())
+                    .anchorCertSha256(certs.last()?.bytesHash?.toByteArray())
                     .build(),
             detail =
                 PathDetail(

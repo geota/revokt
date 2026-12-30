@@ -89,7 +89,7 @@ class CtDeviceTest {
         assertTrue("$verdict", verdict is Verdict.Accepted)
         assertEquals(PathStatus.FOUND, verdict.path.status)
         val sha256 = MessageDigest.getInstance("SHA-256").digest(anchor.encoded)
-        assertArrayEquals("the anchor", sha256, verdict.path.anchorSha256)
+        assertArrayEquals("the anchor", sha256, verdict.path.anchorCertSha256)
         assertTrue("${verdict.findings}", verdict.findings.none { it is Finding.EngineError })
         assertEquals(listOfNotNull(status), verdict.findings.filterIsInstance<Finding.Ct>().map { it.status })
         val expected = setOfNotNull(rule)

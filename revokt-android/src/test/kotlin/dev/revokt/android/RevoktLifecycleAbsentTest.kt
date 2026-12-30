@@ -37,7 +37,7 @@ class RevoktLifecycleAbsentTest {
     private val absent = System.getProperty("revokt.noLifecycle") == "true"
 
     @Test
-    fun `observeLifecycle without AndroidX Lifecycle registers nothing and throws nothing`() {
+    fun `syncOnForeground without AndroidX Lifecycle registers nothing and throws nothing`() {
         if (!absent) {
             var added = 0
             InstrumentationRegistry.getInstrumentation().runOnMainSync { added = LifecyclePresentLeg.registersOne() }
@@ -46,7 +46,7 @@ class RevoktLifecycleAbsentTest {
         }
         assertThrows(ClassNotFoundException::class.java) { Class.forName("androidx.lifecycle.ProcessLifecycleOwner") }
         var asked = 0
-        RevoktAndroid.observeLifecycle { error("asked for an instance: ${++asked}") }
+        RevoktAndroid.syncOnForeground { error("asked for an instance: ${++asked}") }
         assertNull("nothing registered", RevoktAndroid.registerObserver { error("asked for an instance: ${++asked}") })
         assertTrue("no registration posted to the main looper", shadowOf(Looper.getMainLooper()).isIdle)
         assertEquals(0, asked)

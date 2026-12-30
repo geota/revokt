@@ -821,7 +821,7 @@ private fun pathless(
             .newBuilder()
             .status(status)
             .reason(PathReason.EXPLORATION_BUDGET.takeIf { status == PathStatus.PATH_BUDGET_EXCEEDED })
-            .anchorSha256(null)
+            .anchorCertSha256(null)
             .build(),
         decision.detail.notStrict(clause.takeIf { status == PathStatus.NOT_DER }),
         decision.issuerKeys,
@@ -871,7 +871,7 @@ private fun rewalked(
             // MIXED only when the paths found come from both: a re-walk that found the platform's path alone leaves it.
             .source(if (old.source == ChainSource.PLATFORM && paths.size > 1) ChainSource.MIXED else old.source)
             .issuerSpkiSha256s(keys.map { it.toByteArray() })
-            .anchorSha256(hashes.last().takeIf { path.terminal == TerminalKind.ANCHOR }?.toByteArray())
+            .anchorCertSha256(hashes.last().takeIf { path.terminal == TerminalKind.ANCHOR }?.toByteArray())
             .build()
     return PathDecision(
         finding,

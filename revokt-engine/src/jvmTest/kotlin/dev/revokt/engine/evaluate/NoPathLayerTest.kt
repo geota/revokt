@@ -356,7 +356,7 @@ class NoPathLayerTest : NoPathFixtures() {
     }
 
     @Test
-    fun `the evidence rules keep their exemptions, anchorIn matching no path, and the shadow reads the same hits`() {
+    fun `the evidence rules keep their exemptions, anchorCertIn matching no path, and the shadow reads the hits`() {
         val presented = ders(leaf, refused, h.intermediate)
 
         fun exempting(exemption: Exemption) =
@@ -364,7 +364,7 @@ class NoPathLayerTest : NoPathFixtures() {
                 .newBuilder()
                 .exempt(Rule.ONECRL, exemption)
                 .build()
-        val anchor = exempting(Exemption.anchorIn(listOf(h.root.bytesHash.toByteArray())))
+        val anchor = exempting(Exemption.anchorCertIn(listOf(h.root.bytesHash.toByteArray())))
         val listed = Dataset.ONECRL to listing(h.intermediate)
         assertIs<Verdict.Rejected>(evaluated(presented, listed, policy = anchor).verdict)
         val host = exempting(Exemption.hostSuffixIn(listOf("corp.example")))

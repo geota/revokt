@@ -91,7 +91,7 @@ internal class PathWant {
 
     fun candidatesDropped(count: Int) = apply { candidatesDropped = count }
 
-    fun anchorSha256(sha256: ByteArray?) = apply { anchor = sha256 }
+    fun anchorCertSha256(sha256: ByteArray?) = apply { anchor = sha256 }
 
     fun path(): Finding.Path {
         val s = checkNotNull(status) { "status is not set" }
@@ -101,7 +101,7 @@ internal class PathWant {
             .source(source)
             .reason(reason)
             .issuerSpkiSha256s(keys)
-            .anchorSha256(anchor)
+            .anchorCertSha256(anchor)
             .build()
     }
 
@@ -137,7 +137,7 @@ internal fun assertPath(
 internal fun PathWant.reported(vararg certs: FixtureCert): PathWant =
     reportedPathSha256s(certs.map { it.bytesHash.toByteArray() })
         .terminalKind(TerminalKind.ANCHOR)
-        .anchorSha256(certs.last().bytesHash.toByteArray())
+        .anchorCertSha256(certs.last().bytesHash.toByteArray())
 
 internal fun PathWant.keys(vararg certs: FixtureCert): PathWant =
     issuerSpkiSha256s(
