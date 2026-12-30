@@ -51,9 +51,9 @@ internal class FoundPath(
  * [distrusted] are the certificates the policy's condition distrusts, ordered as [hits], and [conditionTested] is
  * whether the path reported was tested in full with it (spec §4.1 "On a path"): false without a condition, and until
  * such a test is done. [distrustTested] is the same for the distrust dates (§4.2), whose hits are [hits] of `DISTRUST`
- * after the others; where the test was not done [rules] has `DISTRUST_UNCHECKED`. [distrustAnswered] is whether a confirmed
- * path held against the dates in full answers for the chain: a clean one, or the reported one when it is past its date.
- * `DISTRUST` in [rules] does not say so, since a path the platform refused fires it too. [rootKnown] is false when
+ * after the others; where the test was not done [rules] has `DISTRUST_UNCHECKED`. [distrustCleared] is whether a clean path
+ * was confirmed and held against the dates in full, and [heldPastDate] whether the path reported was, and is past its date.
+ * `DISTRUST` in [rules] does not say that, since a path the platform refused fires it too. [rootKnown] is false when
  * the platform can be asked about the path reported and has not accepted it, or its root was not placed for the dates.
  */
 internal data class PathLayerResult(
@@ -64,7 +64,8 @@ internal data class PathLayerResult(
     val distrusted: List<Finding.DistrustedCertificate> = emptyList(),
     val conditionTested: Boolean = false,
     val distrustTested: Boolean = false,
-    val distrustAnswered: Boolean = false,
+    val distrustCleared: Boolean = false,
+    val heldPastDate: Boolean = false,
     val rootKnown: Boolean = true,
 ) {
     companion object {
@@ -194,9 +195,6 @@ internal class PathTester(
     /** Whether [path] is confirmed and was held against the dates in full, whatever they say of it. */
     private fun held(path: Int): Boolean = rules.dates != null && isConfirmed(path) && paths[path].dates.complete
 
-    /** Whether [path] is confirmed, was held against the dates in full, and ends at a root past its date. */
-    private fun heldPastDate(path: Int): Boolean = held(path) && paths[path].dates.passed != null
-
     /** Whether the first path was held against the dates in full, so that only the platform's word on it is missing. */
     val firstHeldIfConfirmed: Boolean get() = rules.dates != null && paths.first().dates.complete
 
@@ -248,7 +246,8 @@ internal class PathTester(
                 ?: paths.indices.firstOrNull { inDate.isEmpty() && paths[it].hits.isNotEmpty() }
                 ?: aggregated.first()
         // §4.2 "Which path counts", 3: the rules of the path it replaces stay, beside those of its own hits.
-        val reported = pastDateInstead() ?: chosen
+        val pastDate = pastDateInstead()
+        val reported = pastDate ?: chosen
         val fired = if (clean != null) emptySet() else listRules(chosen, inDate.isEmpty())
         val shown = paths[reported]
         val cleared = inDate.any { paths[it].clean && held(it) }
@@ -263,7 +262,8 @@ internal class PathTester(
             distrusted = distrusted(paths, shown.condition),
             conditionTested = listOf(chosen, reported).all { it in aggregated && conditionTested(it) },
             distrustTested = distrustTested,
-            distrustAnswered = cleared || heldPastDate(reported),
+            distrustCleared = cleared,
+            heldPastDate = pastDate != null,
             rootKnown = isConfirmed(reported) && !shown.dates.unread,
         )
     }
@@ -762,7 +762,8 @@ private fun besideSetAside(
     rules: PathRules,
 ): Layered? {
     val before = layered.result
-    if (rules.dates == null || setAside == null || before.distrustAnswered) return null
+    if (rules.dates == null || setAside == null) return null
+    if (before.distrustCleared || before.heldPastDate) return null
     val tester = PathTester(PathRules(emptyMap(), dates = rules.dates))
     tester.add(FoundPath(setAside.certs, TerminalKind.ANCHOR, placed = setAside.placed))
     if (!tester.datedInDate(0)) return null
