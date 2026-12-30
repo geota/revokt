@@ -268,7 +268,8 @@ public class RevoktTrustManager internal constructor(
      * Rebuilds this instance's anchor snapshot on the loader (spec §4, §5.1 "Anchor snapshot"), for a delegate that
      * reloaded its trust store: `getAcceptedIssuers()` read again and, when the anchor set changed, the new snapshot and
      * its index published as one reference under a new `anchorSnapshotId`, used by the next handshake
-     * on; an unchanged set keeps the snapshot and its id. A rebuild starts at most once per
+     * on. So is a change in which roots the platform ships, once something has asked for them (spec §4.1). Otherwise the
+     * snapshot and its id are kept. A rebuild starts at most once per
      * `ANCHOR_REFRESH_MIN_INTERVAL` (60 s) and never while another of this instance's is in flight: a call then gets the
      * one deferred rebuild, which every call until it starts shares, and which starts at the later of the in-flight
      * rebuild's end and the interval's end. A walk that ends `NO_CANDIDATE` or `UNANCHORED` starts one too when none is

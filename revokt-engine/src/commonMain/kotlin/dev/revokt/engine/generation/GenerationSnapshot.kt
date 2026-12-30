@@ -117,7 +117,8 @@ internal class GenerationSnapshot(
  * One dataset's published generation, the inputs of its `Finding.DataState` (spec §4, §8 data rules) other than the
  * age, which the handshake computes from its own clock read; [generationId] is null when the dataset has none.
  *
- * - [pending]: the start task has not yet passed the seed step for this dataset (in-process).
+ * - [pending]: the start task has neither installed a generation for this dataset nor ended: the seed step, then the first
+ *   sync with a fetching source (in-process).
  * - [staleGateOpen]: §8's persisted `STALE` gate for a seed generation, evaluated by the loader when it writes
  *   `updater.json` (`datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`, or no fetching source), so the handshake
  *   never reads the store. Read only when [fromSeed].

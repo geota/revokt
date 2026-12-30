@@ -199,7 +199,10 @@ public sealed class Finding {
          */
         public val ageMillis: Long? = builder.ageMillis
 
-        /** True while the loader's start task has not passed the seed step; `NO_DATA` never fires. */
+        /**
+         * True until the loader's start task installs a generation for this dataset or ends: the seed step, then the first
+         * sync when a fetching source is configured. `NO_DATA` never fires while it is.
+         */
         public val pending: Boolean = builder.pending
 
         /** The seed's format, when [fromSeed]. */
