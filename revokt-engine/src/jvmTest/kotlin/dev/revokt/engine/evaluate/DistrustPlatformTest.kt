@@ -261,6 +261,14 @@ class DistrustPlatformTest : NoPathFixtures() {
         }
     }
 
+    @Test
+    fun `a dated root that both the refused path and the platform's own end at is one finding`() {
+        val loose = cw.w.withOuterAlgorithm(i, LOOSE)
+        val e = run(listOf(end, loose, cw.cross(i, a)), policy = lenient, chain = { ders(end, loose, a) })
+        assertEquals(setOf(Rule.DISTRUST, Rule.NOT_DER, unchecked), e.rules(rejected = false))
+        assertEquals(listOf(a.bytesHash to false), e.pastDate())
+    }
+
     /** A leaf of [i] with three SCTs in it, which a log's key verifies over the key of the issuer on the path. */
     private fun withScts(): FixtureCert {
         val scts = listOf(Log.A1, Log.A2, Log.B1).map { sct(it, Sig.VERIFIED, timestamp = NOW) }
