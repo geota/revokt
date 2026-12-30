@@ -378,7 +378,7 @@ class InDateLayerTest : NoPathFixtures() {
         val noScts =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exemptAnchors(listOf(b.bytesHash.toByteArray()))
+                .exemptPrivateCa(b.bytesHash)
                 .build()
 
         fun unenrolled(issuer: FixtureCert): Evaluated {

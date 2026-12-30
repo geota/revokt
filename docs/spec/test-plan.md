@@ -775,7 +775,7 @@ tests; **live checks** are informational.
   - `RevoktListenerTest`: a listener registered later sees only later events; a throwing `onVerdict` counts
     `listenerFailures` and the drain continues; an executor that is shut down removes its listener; 65 `Accepted`
     events with the listener's executor held drop the oldest (`droppedEvents == 1`); a `Rejected` event evicts an `Accepted` one; an `Exempted` event
-    overflows to the side queue; under `OBSERVE` a revoked chain → `rejectedUnderEnforce == false` and
+    overflows to the side queue; under `OBSERVE` a revoked chain → `enforcement == OBSERVE` and
     `wouldRejects[REVOKED] == 1`; `onStateChanged` sees `STARTED`, then `CLOSED`; a listener whose executor is held
     while two states publish gets only the latest, and never one state twice. The ring, the side queue and the drain
     (§5.1 "Listeners"; the listener's executor held unless stated): 65 `Rejected` events → the oldest moves to the
@@ -908,8 +908,7 @@ tests; **live checks** are informational.
     from the same properties (each output type an evaluation, a sync or the state flow produces, read from a `FakeRevokt`
     instance or a revokt-engine evaluation, rebuilt property by property), and one built with only the factory's
     arguments has the stated starting values (`timeoutMillis == FETCH_TIMEOUT`; `RevoktCounters`'s maps zero-filled);
-    `rejected(rule, path)` → `firedRules == {rule}`; `revoktEvent(…)` → `rejectedUnderEnforce` true exactly for a `Rejected` verdict
-    under `ENFORCE`; an `ExemptionContext` host of `"Foo.Example."` → `"foo.example"`; `presentedChain` with a second
+    `rejected(rule, path)` → `firedRules == {rule}`; an `ExemptionContext` host of `"Foo.Example."` → `"foo.example"`; `presentedChain` with a second
     certificate that does not parse → `parsed(1)` false and its other fields empty; each check of testing.md's
     "Checks" list → `IllegalArgumentException`, and a value revokt would never produce (`ready` true in `CREATED`)
     builds; a set collection or array changed afterwards leaves the value unchanged; reflection over revokt-engine's
@@ -1183,7 +1182,7 @@ tests; **live checks** are informational.
     a key among the preload keys → `NOT_ENROLLED` alone, for any other key → `ISSUER_UNKNOWN_TO_MOZILLA` alone; with no
     `INTERMEDIATES` generation → `NOT_ENROLLED`; a leaf issued directly by a snapshot root → `ISSUER_UNKNOWN_TO_MOZILLA`;
     two evaluated keys, one of each → both rules, each on its own key; `STRICT` rejects either, `DEFAULT` allows both,
-    and `STRICT.newBuilder().exemptAnchors(privateCa)` exempts both under that anchor; on the upki engine (§9.3) neither
+    and `STRICT` with the private CA's recipe (core §8) exempts both under that anchor; on the upki engine (§9.3) neither
     fires, the key's answer being `NOT_COVERED`.
   - `PreloadIndexTest` (§7.4 "The preload set"): an install republishes every live trust manager's index under a new
     `AnchorSnapshot.id` whose `preloadGenerationId` is the generation's, `getAcceptedIssuers()` not called, and the next
@@ -1344,10 +1343,10 @@ tests; **live checks** are informational.
     JSON each release wrote. `RevoktCelExemptionTest`: the table equals direct CEL evaluation for generated expressions, and the refusals.
   - `CompiledExemptionStageTest`: each exemptable rule lifted by root and by host, on a path of its own, and each other rule left; a throw; the cases that hide the root, from `anchorCertIn` too;
     a platform path whose last certificate is not known to be the root, after a re-walk too → `anchorCertIn` lifts and the compiled exemption does not; the shadow policy, on a path of its own too; the place of the root worked out only when one asks;
-    a path out of date → the root hidden for every rule, from `anchorCertIn`, `exemptAnchors` and an app's own exemption too, and kept in the verdict, in the shadow too; one that takes no anchor for a match lifts; an expired cross-certificate of the exempt root before another root's chain → nothing lifted; an old intermediate beside the renewed one.
-  - `AnchorInDateTest` [TLS]: that chain under `STRICT`, with `anchorCertIn` and with `exemptAnchors`, with and without a source of the CT log list, whose search reports the other root, for each rule `exemptAnchors` covers but those of CT and `MTC_UNCHECKED` → refused; the private CA's own server → accepted.
+    a path out of date → the root hidden for every rule, from `anchorCertIn`, core §8's recipe and an app's own exemption too, and kept in the verdict, in the shadow too; one that takes no anchor for a match lifts; an expired cross-certificate of the exempt root before another root's chain → nothing lifted; an old intermediate beside the renewed one.
+  - `AnchorInDateTest` [TLS]: that chain under `STRICT`, with `anchorCertIn`, with and without a source of the CT log list, whose search reports the other root, for each rule of core §8's recipe but those of CT and `MTC_UNCHECKED` → refused; the private CA's own server → accepted.
   - `ExemptionGuideTest` [JDK trust manager], over `docs/guide/exemptions.md`: each JSON parses and names the CEL beside it; a private CA under `STRICT`, and a chain only the platform
-    completes → accepted for the company's hosts alone; over TLS, a public server with an expired certificate of the company's root → refused; watched first → nothing changes and the listener reports it.
+    completes → accepted for the company's hosts alone; each rule exempted by root → that root's servers accepted and another's refused; over TLS, a public server with an expired certificate of the company's root → refused; watched first → nothing changes and the listener reports it.
   - `PrivateCaGuideTest` [JDK trust manager, TLS], over `docs/guide/private-ca.md`: the JDK's `PKIXRevocationChecker` inside the delegate, with an OCSP responder on loopback. Each row of the page's
     table, with and without soft fail → refused by the delegate with nothing evaluated or counted, or evaluated: accepted under `DEFAULT`, `NO_SCTS` under `STRICT`, accepted there once the root is exempt;
     a revoked certificate under each `Enforcement` → refused; a resumed session → no lookup; an issuing CA without a responder → refused, but for `ONLY_END_ENTITY`; a stapled answer → used in place of the lookup.
@@ -1425,7 +1424,7 @@ tests; **live checks** are informational.
     week: the 38,953 with an SCT extension meet the policy but for one test certificate with an empty list, and none of a sample does under another issuer's key; the 141 without one do not.
 - **M3: the CT rules** (§5.7 "The decision", "The shadow"):
   - `CtLayerTest`: each row, and each pair of neighbouring rows that can hold together → the earlier one's answer; invented SCTs that name real logs → `CT_NOT_MET` where
-    TLS was observed and `CT_UNVERIFIED` where it was not, also with `CT_LIST_UNUSABLE` allowed; `exemptAnchors` covers the two non-answers and not `CT_NOT_MET`;
+    TLS was observed and `CT_UNVERIFIED` where it was not, also with `CT_LIST_UNUSABLE` allowed; core §8's recipe covers the two non-answers and not `CT_NOT_MET`;
     the verifier's failures → findings of their own, any other throw, as the leaf is hashed too → `ENGINE_ERROR` beside a CRLite rejection; `DEFAULT` accepts all of it.
   - `CtDecisionOracleTest`: the table stated a second time over each of 4,320 combinations of root, MTC, list, embedded SCTs and TLS SCTs.
   - `CtExpiredPathTest`: a path with an expired intermediate to an added root → judged, and one in date beside it → reported and judged, or excused under an added root,
@@ -1459,7 +1458,7 @@ tests; **live checks** are informational.
   - `MtcRevocationTest`: a denylist, OneCRL or CRLSet hit on the MTC or its CA → `Rejected` in both presets; with no
     platform path, a listed MTC CA in the trust store → `Rejected`; a re-walk that reports another path, one with an MTC
     path's certificates included → as for any leaf; the MTC or its CA expired by revokt's clock → the same verdict.
-  - `MtcExemptionTest`: `STRICT` with `exemptAnchors(mtcCa)` accepts its certificates and no other CA's; an exemption of
+  - `MtcExemptionTest`: `STRICT` with `MTC_UNCHECKED` exempted under the private MTC CA accepts its certificates and no other CA's; an exemption of
     `NO_SCTS` covers none.
   - `MtcRouteTest` [Robolectric]: the socket, engine and three-argument overloads with a host, and `evaluate` with a
     `verifiedPath` → `MTC_UNCHECKED`; no host, the two-argument overload, a plain delegate, a platform path that throws,

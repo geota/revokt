@@ -218,8 +218,8 @@ The first row that matches answers.
 | Rule | Class | Exemptable | `DEFAULT` | `STRICT` | `BasicReason` |
 |---|---|---|---|---|---|
 | `CT_NOT_MET` | `EVIDENCE` | by an explicit `exempt()` | allow | **reject** | `UNSPECIFIED` |
-| `CT_UNVERIFIED` | `NON_ANSWER` | yes, `exemptAnchors` included | allow | **reject** | `UNDETERMINED_REVOCATION_STATUS` |
-| `CT_LIST_UNUSABLE` | `NON_ANSWER` | yes, `exemptAnchors` included | allow | **reject** | `UNDETERMINED_REVOCATION_STATUS` |
+| `CT_UNVERIFIED` | `NON_ANSWER` | yes | allow | **reject** | `UNDETERMINED_REVOCATION_STATUS` |
+| `CT_LIST_UNUSABLE` | `NON_ANSWER` | yes | allow | **reject** | `UNDETERMINED_REVOCATION_STATUS` |
 
 **Why a third rule.** In a trust manager `CT_UNVERIFIED` is CT's whole enforcement. If an outage fired it too, an app
 that allows it to survive outages would also accept too few SCTs. Now it allows `CT_LIST_UNUSABLE` alone. The
@@ -230,8 +230,7 @@ The spec has the first two after one allowing minor (`:1416-1417`). The minor is
 already rejects sites with no embedded SCTs (`NO_SCTS`), and no measured certificate had some but too few. To look
 first, an app rejects only in its `shadowPolicy`.
 
-`CT_NOT_MET` becomes exemptable, unlike in the spec. Where the platform does not mark its roots, CT applies to a private CA, and
-`exemptAnchors` skips evidence rules (`PolicyForm.kt:68`).
+`CT_NOT_MET` becomes exemptable, unlike in the spec. Where the platform does not mark its roots, CT applies to a private CA.
 
 ### 7.2 `STRICT` without the list
 

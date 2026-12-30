@@ -333,20 +333,6 @@ class TestOutputsTest {
     }
 
     @Test
-    fun `an event is enforced exactly for a Rejected verdict under ENFORCE`() {
-        val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).build()
-        for (verdict in listOf(TestOutputs.accepted(path).build(), TestOutputs.rejected(Rule.REVOKED, path).build())) {
-            for (enforcement in Enforcement.entries) {
-                val event = TestOutputs.revoktEvent(1, 2, ByteArray(32), verdict, enforcement).build()
-                assertEquals(
-                    verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE,
-                    event.rejectedUnderEnforce,
-                )
-            }
-        }
-    }
-
-    @Test
     fun `an ExemptionContext host is normalised, and a chain keeps a certificate that does not parse`() {
         val path = TestOutputs.path(PathStatus.FOUND, ChainSource.RECONSTRUCTED).build()
         val context = TestOutputs.exemptionContext(Rule.NO_ISSUER, chainOf(), path, 5).host("Foo.Example.").build()

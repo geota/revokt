@@ -49,8 +49,8 @@ import java.security.cert.X509Certificate
  * [IllegalArgumentException] exactly where that builder does and checks nothing more, and its value equals the one
  * revokt builds from the same properties. A property a factory does not take starts at null, empty, 0 or false (a
  * counter map zero-filled), except `FetchRequest.timeoutMillis`, which starts at `RevoktLimits.FETCH_TIMEOUT`. A
- * collection or array is copied when set. Derived properties have no setter: `RevoktEvent.rejectedUnderEnforce` follows the verdict
- * and the enforcement, and the internal `generationEpoch` is 0.
+ * collection or array is copied when set. The internal `generationEpoch` has no
+ * setter and is 0.
  */
 @RevoktTestingApi
 @Suppress("TooManyFunctions") // One factory per spec §4 output type (testing.md).
@@ -259,7 +259,7 @@ public object TestOutputs {
         atMillis: Long,
     ): SyncResultBuilder = SyncResultBuilder(outcome, atMillis)
 
-    /** A `RevoktEvent`; set `policyEpoch`, `host`, `leafSerial` and `shadowVerdict`. `rejectedUnderEnforce` follows the arguments. */
+    /** A `RevoktEvent`; set `policyEpoch`, `host`, `leafSerial` and `shadowVerdict`. */
     @JvmStatic
     public fun revoktEvent(
         sequence: Long,

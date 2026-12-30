@@ -250,12 +250,12 @@ class CtLayerTest {
     }
 
     @Test
-    fun `exemptAnchors covers the two non-answers, and CT needs an exemption of its own`() {
+    fun `an exemption of the two non-answers does not cover CT_NOT_MET, which needs its own`() {
         val root = onPath(Root.UNKNOWN.name).bytesHash.toByteArray()
         val anchors =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exemptAnchors(listOf(root))
+                .exemptPrivateCa(root.toByteString())
                 .build()
         assertIs<Verdict.Accepted>(evaluate(path(bad, Root.UNKNOWN), policy = anchors))
         assertIs<Verdict.Accepted>(evaluate(path(bad, Root.UNKNOWN), withLogs(logs(null)), policy = anchors))

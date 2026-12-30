@@ -362,12 +362,6 @@ class ConditionPathTest {
             ).evaluate()
             .rejectedBy(Rule.DISTRUST_CONDITION, Rule.DISTRUST_CONDITION_UNCHECKED)
         assertEquals(listOf(true, false), seen)
-        // exemptAnchors covers no evidence rule.
-        val anchors = RevoktPolicy.STRICT.newBuilder().exemptAnchors(listOf(a.bytesHash.toByteArray()))
-        cw
-            .run(listOf(leaf, i), listOf(a), anchors.distrustWhen(P256_ISSUERS).build())
-            .evaluate()
-            .rejectedBy(Rule.DISTRUST_CONDITION)
     }
 
     @Test

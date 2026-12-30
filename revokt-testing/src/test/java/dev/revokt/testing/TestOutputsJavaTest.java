@@ -142,7 +142,7 @@ class TestOutputsJavaTest {
                 .leafSerial(new byte[] {1})
                 .shadowVerdict(accepted)
                 .build();
-        assertTrue(event.getRejectedUnderEnforce());
+        assertEquals(Enforcement.ENFORCE, event.getEnforcement());
 
         RevoktCounters counters = TestOutputs.revoktCounters()
                 .evaluations(1L)

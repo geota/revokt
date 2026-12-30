@@ -346,16 +346,6 @@ class PathLayerTest {
         assertEquals(listOf(Rule.ONECRL), exempted(exempt))
         assertEquals(listOf(hit(Rule.ONECRL, h.intermediate, true, "rec-i")), hits(exempt), "the hit is still reported")
         assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(under(h.intermediate.bytesHash)).rejectingRule)
-        // exemptAnchors never writes an evidence rule's exemption (spec §4), so it leaves the hit rejected.
-        val anchors =
-            RevoktPolicy.DEFAULT
-                .newBuilder()
-                .exemptAnchors(listOf(h.root.bytesHash.toByteArray()))
-                .build()
-        assertEquals(
-            Rule.ONECRL,
-            assertIs<Verdict.Rejected>(Run.of(honest, anchors, snapshot).evaluate().verdict).rejectingRule,
-        )
         // An ALLOW outcome applies after the aggregation, to the rule fired on the reported path.
         val allow =
             RevoktPolicy.DEFAULT

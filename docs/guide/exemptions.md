@@ -68,6 +68,31 @@ fun strictExceptCompany(exemptionJson: String): RevoktPolicy {
 }
 ```
 
+`STRICT` refuses your servers for other reasons too, such as `NO_DATA` before the first download. In Kotlin you can also ask for the root
+without any CEL. This lets every server under your root through, for each rule of `STRICT` that means "no clear answer" about a complete path:
+
+<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/ExemptionGuideExamples.kt#root -->
+```kotlin
+// Revokt { ...; policy = strictExceptUnder(privateRoot) }
+fun strictExceptUnder(privateRoot: X509Certificate): RevoktPolicy {
+    val sha256 = MessageDigest.getInstance("SHA-256").digest(privateRoot.encoded)
+    val root = Exemption.anchorCertIn(listOf(sha256))
+    return RevoktPolicy.STRICT
+        .newBuilder()
+        .exempt(Rule.NO_SCTS, root)
+        .exempt(Rule.NOT_ENROLLED, root)
+        .exempt(Rule.ISSUER_UNKNOWN_TO_MOZILLA, root)
+        .exempt(Rule.NO_DATA, root)
+        .exempt(Rule.STALE, root)
+        .exempt(Rule.CT_UNVERIFIED, root)
+        .exempt(Rule.CT_LIST_UNUSABLE, root)
+        .exempt(Rule.MTC_UNCHECKED, root)
+        .build()
+}
+```
+
+Leave out the rules that you want to keep. There is no call that exempts a root from all rules at once, so your code shows what you gave up.
+
 This prints the hash of a root's certificate:
 
 ```sh
@@ -167,6 +192,6 @@ An exemption must name a host or a root. revokt refuses one that would let throu
 - **An old intermediate can be in the way.** If your server still sends an expired intermediate before the renewed one, a question about the
   root can say no. With Mozilla's feed, revokt looks for the renewed one itself and usually finds it. Better remove the old one from the server.
 - **The device's clock must be right.** With a wrong one your intermediate certificate can look expired, and a question about the root then says no.
-- `Exemption.anchorCertIn` and `exemptAnchors`, which you write in Kotlin, have these last two limits too.
+- `Exemption.anchorCertIn`, which you write in Kotlin, has these last two limits too.
 - **It does not switch a rule off for you.** An exemption of `NOT_ENROLLED` does nothing about `NO_DATA`. Exempt each rule that you need.
 - A rule has one exemption: a second `exempt` for the same rule replaces the first.

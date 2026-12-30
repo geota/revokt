@@ -198,8 +198,8 @@ enforces: `ENFORCE` refuses a policy that lowers an evidence rule below its pres
 instance under `OBSERVE`.
 
 - Existing `revokt-denylist` users get the dates with an ordinary update, so the release notes lead with that.
-- `exemptAnchors` never covers `DISTRUST_AFTER`, since it skips evidence rules. `DISTRUST_AFTER_UNCHECKED` joins `NO_ISSUER` in
-  the set it skips for having no anchor to match.
+- `DISTRUST_AFTER` is exempted by anchor. `DISTRUST_AFTER_UNCHECKED` joins `NO_ISSUER` in the rules marked "empty path", for having no
+  anchor to match.
 - **The date applies whatever the anchor's origin.** Browsers exempt a root the user added. `ADDED` is not the same:
   an app's own bundle of public roots gets it too, and there the date should apply. An operator who means it writes
   `exempt(Rule.DISTRUST_AFTER, Exemption.anchorCertIn(...))`.

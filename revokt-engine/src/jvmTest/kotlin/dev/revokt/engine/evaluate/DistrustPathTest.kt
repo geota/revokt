@@ -306,13 +306,6 @@ class DistrustPathTest {
         val old = cw.expired { cw.cross(i, a) }
         val lenient = exempt.newBuilder().rule(Rule.DISTRUST_AFTER_UNCHECKED, Outcome.ALLOW).build()
         run(end, old, policy = lenient).rejectedBy(Rule.DISTRUST_AFTER, Rule.DISTRUST_AFTER_UNCHECKED)
-        // exemptAnchors covers no evidence rule.
-        val anchors =
-            RevoktPolicy.STRICT
-                .newBuilder()
-                .exemptAnchors(listOf(a.bytesHash.toByteArray()))
-                .build()
-        run(end, i, policy = anchors).rejectedBy(Rule.DISTRUST_AFTER)
     }
 
     @Test

@@ -314,7 +314,7 @@ class CtExpiredPathTest {
         val all =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exemptAnchors(listOf(root.bytesHash.toByteArray()))
+                .exemptPrivateCa(root.bytesHash)
                 .build()
         assertIs<Verdict.Accepted>(evaluate(i, added = false, all))
         assertIs<Verdict.Rejected>(evaluate(old, added = false, all))

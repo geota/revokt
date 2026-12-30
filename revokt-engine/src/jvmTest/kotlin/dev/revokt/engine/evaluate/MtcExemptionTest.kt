@@ -27,8 +27,8 @@ class MtcExemptionTest {
             .build()
 
     @Test
-    fun `exemptAnchors over a private MTC CA accepts its certificates, and no other CA's`() {
-        val policy = strict { exemptAnchors(listOf(ca)) }
+    fun `MTC_UNCHECKED exempted under a private MTC CA accepts its certificates, and no other CA's`() {
+        val policy = strict { exempt(Rule.MTC_UNCHECKED, Exemption.anchorCertIn(listOf(ca))) }
         val other = MtcWorld()
         for (route in PlatformRoute.entries) {
             val rig = mtcRig(listOf(BoringMtc.ca, other.ca.der), policy)

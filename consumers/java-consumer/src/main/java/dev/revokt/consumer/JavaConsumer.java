@@ -198,7 +198,7 @@ public final class JavaConsumer {
             if (first == null || second == null) {
                 throw new IllegalStateException("onVerdict did not see both verdicts: " + first + ", " + second);
             }
-            if (!first.getVerdict().equals(rejected) || !first.getRejectedUnderEnforce()) {
+            if (!first.getVerdict().equals(rejected) || first.getEnforcement() != Enforcement.ENFORCE) {
                 throw new IllegalStateException("the first event is not the enforced rejection: " + first);
             }
 

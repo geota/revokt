@@ -44,23 +44,6 @@ class PolicyFormTest {
     }
 
     @Test
-    fun `exemptAnchors covers the exemptable non-evidence rules off the empty path`() {
-        assertEquals(
-            listOf(
-                Rule.NO_DATA,
-                Rule.NOT_ENROLLED,
-                Rule.NO_SCTS,
-                Rule.ISSUER_UNKNOWN_TO_MOZILLA,
-                Rule.MTC_UNCHECKED,
-                Rule.CT_UNVERIFIED,
-                Rule.CT_LIST_UNUSABLE,
-                Rule.STALE,
-            ),
-            Rule.entries.filter { it.anchorExemptable() },
-        )
-    }
-
-    @Test
     fun `neither preset's form has a diagnostic`() {
         for (preset in Preset.entries) {
             for (enforcement in Enforcement.entries) {

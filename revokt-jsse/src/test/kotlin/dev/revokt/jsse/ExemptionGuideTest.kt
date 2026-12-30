@@ -45,7 +45,7 @@ class ExemptionGuideTest : ExemptionFixtures() {
             assertEquals(both.json, exemption.toJson(), name)
             assertEquals("CompiledExemption(${both.cel})", exemption.toString(), name)
         }
-        assertEquals(setOf("company", "platform", "watch", "compare"), ExemptionGuide.snippets.keys)
+        assertEquals(setOf("company", "root", "platform", "watch", "compare"), ExemptionGuide.snippets.keys)
         for ((name, both) in ExemptionGuide.snippets) assertEquals(both.second, both.first, name)
         val languages = ExemptionGuide.blocks.map { it.language }.toSet()
         assertEquals(setOf("cel", "json", "kotlin", "sh"), languages)
@@ -74,6 +74,18 @@ class ExemptionGuideTest : ExemptionFixtures() {
                     rule,
                     assertIs<Verdict.Rejected>(revokt.evaluate(company, "corp.example", trusted)).rejectingRule,
                 )
+            }
+        }
+    }
+
+    @Test
+    fun `the root's servers work for each rule the guide exempts, and another root's do not`() {
+        val policy = strictExceptUnder(privateRoot.certificate)
+        for (rule in answers + Rule.NO_DATA + Rule.STALE) {
+            answering(rule, policy).use { revokt ->
+                assertIs<Verdict.Accepted>(revokt.evaluate(company, null, trusted), "$rule")
+                val refused = revokt.evaluate(other, null, trusted)
+                assertEquals(rule, assertIs<Verdict.Rejected>(refused, "$rule").rejectingRule)
             }
         }
     }

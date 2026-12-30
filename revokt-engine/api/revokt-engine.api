@@ -641,7 +641,6 @@ public final class dev/revokt/RevoktEvent {
 	public final fun getHost ()Ljava/lang/String;
 	public final fun getLeafSerial ()[B
 	public final fun getPolicyEpoch ()J
-	public final fun getRejectedUnderEnforce ()Z
 	public final fun getSequence ()J
 	public final fun getShadowVerdict ()Ldev/revokt/Verdict;
 	public final fun getVerdict ()Ldev/revokt/Verdict;
@@ -708,7 +707,6 @@ public final class dev/revokt/RevoktPolicy$Builder {
 	public final fun clearStaleness (Ldev/revokt/Dataset;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun distrustWhen (Ldev/revokt/DistrustCondition;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun exempt (Ldev/revokt/Rule;Ldev/revokt/Exemption;)Ldev/revokt/RevoktPolicy$Builder;
-	public final fun exemptAnchors (Ljava/util/Collection;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun fireStaleAfter (Ldev/revokt/Dataset;Ljava/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun fireStaleAfterMillis (Ldev/revokt/Dataset;Ljava/lang/Long;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun requiredDatasets (Ljava/util/Set;)Ldev/revokt/RevoktPolicy$Builder;

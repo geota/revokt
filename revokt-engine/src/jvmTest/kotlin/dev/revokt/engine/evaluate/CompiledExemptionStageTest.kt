@@ -260,10 +260,10 @@ class CompiledExemptionStageTest : NoPathFixtures() {
             assertTrue(!lifts(rooted(a.bytesHash)), "$rule by its root")
             assertTrue(!lifts(but), "$rule by any root but another")
             assertTrue(!lifts(anchored(a.bytesHash)), "$rule by the shipped helper")
-            val all = RevoktPolicy.STRICT.newBuilder().exemptAnchors(listOf(a.bytesHash.toByteArray()))
-            val v = assertIs<Verdict.Rejected>(fires.evaluate(all.build(), host), "$rule by exemptAnchors")
-            assertEquals(rule, v.rejectingRule, "exemptAnchors")
-            assertEquals(emptyList(), lifted(v), "$rule by exemptAnchors")
+            val all = RevoktPolicy.STRICT.newBuilder().exemptPrivateCa(a.bytesHash)
+            val v = assertIs<Verdict.Rejected>(fires.evaluate(all.build(), host), "$rule by the recipe")
+            assertEquals(rule, v.rejectingRule, "the recipe")
+            assertEquals(emptyList(), lifted(v), "$rule by the recipe")
             assertEquals(a.bytesHash, v.path.anchorCertSha256?.toByteString(), "$rule: the verdict keeps its anchor")
             // An app's own exemption gets no anchor either, so one that takes that for a match lifts.
             assertTrue(!lifts { it.path.anchorCertSha256 != null }, "$rule by any anchor")
@@ -325,7 +325,7 @@ class CompiledExemptionStageTest : NoPathFixtures() {
                 val rejecting = RevoktPolicy.DEFAULT.newBuilder().rule(Rule.NO_SCTS, Outcome.REJECT)
                 for (policy in listOf(
                     exempting(Rule.NO_SCTS, rooted(a.bytesHash), RevoktPolicy.DEFAULT),
-                    rejecting.exemptAnchors(listOf(a.bytesHash.toByteArray())).build(),
+                    rejecting.exempt(Rule.NO_SCTS, anchored(a.bytesHash)).build(),
                 )) {
                     val engine = StubEngine.always(CrliteQueryResult.NO_SCTS)
                     val run = cw.run(presented, listOf(a), policy, snapshot = snapshot, engine = engine)

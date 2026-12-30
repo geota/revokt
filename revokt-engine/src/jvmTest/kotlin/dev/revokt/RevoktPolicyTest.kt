@@ -33,7 +33,7 @@ import kotlin.time.Duration.Companion.nanoseconds
 
 /**
  * `RevoktPolicy`, its `Builder` and `Staleness` as spec §4 declares them and §8 fills the presets (#123). The builder
- * cases are §4's builder comments (`exemptAnchors`, `fireStaleAfter`) and the §8 enterprise-CA recipe.
+ * cases are §4's builder comments (`exempt`, `fireStaleAfter`).
  */
 @OptIn(RevoktTestingApi::class)
 class RevoktPolicyTest {
@@ -91,77 +91,6 @@ class RevoktPolicyTest {
     }
 
     @Test
-    fun `exemptAnchors on DEFAULT covers the rejecting rules at its call, never evidence or the empty path`() {
-        val policy =
-            RevoktPolicy.DEFAULT
-                .newBuilder()
-                .rule(Rule.NO_SCTS, Outcome.REJECT)
-                .exemptAnchors(listOf(privateCa))
-                .build()
-        // STALE still allows at the call; REVOKED is evidence; NO_ISSUER is empty-path.
-        assertEquals(listOf(Rule.NO_DATA, Rule.NO_SCTS), exempted(policy))
-        for (rule in exempted(policy)) {
-            assertTrue(policy.exemption(rule)!!.isExempt(context(privateCa)), "$rule under the private CA")
-            assertFalse(policy.exemption(rule)!!.isExempt(context(ByteArray(32))), "$rule under another anchor")
-            assertFalse(policy.exemption(rule)!!.isExempt(context(null)), "$rule on an empty path")
-        }
-    }
-
-    @Test
-    fun `exemptAnchors on STRICT is the enterprise-CA recipe`() {
-        val policy =
-            RevoktPolicy.STRICT
-                .newBuilder()
-                .exemptAnchors(listOf(privateCa))
-                .build()
-        assertEquals(
-            listOf(
-                Rule.NO_DATA,
-                Rule.NOT_ENROLLED,
-                Rule.NO_SCTS,
-                Rule.ISSUER_UNKNOWN_TO_MOZILLA,
-                Rule.MTC_UNCHECKED,
-                Rule.CT_UNVERIFIED,
-                Rule.CT_LIST_UNUSABLE,
-                Rule.STALE,
-            ),
-            exempted(policy),
-        )
-    }
-
-    @Test
-    fun `exemptAnchors applies at its call position`() {
-        val narrower = Exemption { false }
-        val policy =
-            RevoktPolicy.DEFAULT
-                .newBuilder()
-                .exemptAnchors(listOf(privateCa))
-                .exempt(Rule.NO_DATA, narrower)
-                .rule(Rule.NO_SCTS, Outcome.REJECT)
-                .build()
-        assertSame(narrower, policy.exemption(Rule.NO_DATA), "a later exempt() wins")
-        assertNull(policy.exemption(Rule.NO_SCTS), "a rule raised to REJECT after the call is not covered")
-
-        val earlier =
-            RevoktPolicy.DEFAULT
-                .newBuilder()
-                .exempt(Rule.NO_DATA, narrower)
-                .exemptAnchors(listOf(privateCa))
-                .build()
-        assertNotEquals(narrower, earlier.exemption(Rule.NO_DATA), "a later exemptAnchors replaces an earlier exempt()")
-    }
-
-    @Test
-    fun `exemptAnchors copies the anchors when it is called`() {
-        val anchor = privateCa.copyOf()
-        val anchors = mutableListOf(anchor)
-        val builder = RevoktPolicy.DEFAULT.newBuilder().exemptAnchors(anchors)
-        anchor.fill(0)
-        anchors.clear()
-        assertTrue(builder.build().exemption(Rule.NO_DATA)!!.isExempt(context(privateCa)))
-    }
-
-    @Test
     fun `distrustWhen replaces the condition, null clears it, and a derived policy keeps it`() {
         fun condition(distrusts: String) =
             DistrustCondition.parse(
@@ -207,17 +136,10 @@ class RevoktPolicyTest {
     }
 
     @Test
-    fun `ONECRL is exempt only through an explicit exempt(), never exemptAnchors, and DENYLIST and CRLSET never`() {
+    fun `ONECRL is exempt only through an explicit exempt(), and DENYLIST and CRLSET never`() {
         // onecrl.md §4 "Exemptions": the enterprise-CA case, by an explicit exempt() only.
         for (preset in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
-            assertNull(
-                preset
-                    .newBuilder()
-                    .exemptAnchors(listOf(privateCa))
-                    .build()
-                    .exemption(Rule.ONECRL),
-                "$preset",
-            )
+            assertNull(preset.exemption(Rule.ONECRL), "$preset")
             val policy =
                 preset
                     .newBuilder()
@@ -227,15 +149,6 @@ class RevoktPolicyTest {
             assertTrue(exemption.isExempt(context(privateCa)), "$preset under the private CA")
             assertFalse(exemption.isExempt(context(ByteArray(32))), "$preset under another anchor")
             assertFalse(exemption.isExempt(context(null)), "$preset on an empty path")
-            // A later exemptAnchors keeps it: it never touches an evidence rule.
-            assertSame(
-                exemption,
-                policy
-                    .newBuilder()
-                    .exemptAnchors(listOf(privateCa))
-                    .build()
-                    .exemption(Rule.ONECRL),
-            )
         }
         assertTrue(Rule.ONECRL.exemptable)
         for (rule in listOf(Rule.DENYLIST, Rule.CRLSET)) {
@@ -291,16 +204,6 @@ class RevoktPolicyTest {
         assertEquals(setOf(Rule.ONECRL), exempt.firedRules)
         assertEquals(listOf(Rule.ONECRL), exempt.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
         assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(rig.presented(chain, host = "other.test")).rejectingRule)
-    }
-
-    @Test
-    fun `exemptAnchors leaves NO_ISSUER alone, since it fires only on an empty reported path`() {
-        val anchors =
-            RevoktPolicy.STRICT
-                .newBuilder()
-                .exemptAnchors(listOf(privateCa))
-                .build()
-        assertNull(anchors.exemption(Rule.NO_ISSUER))
     }
 
     @Test

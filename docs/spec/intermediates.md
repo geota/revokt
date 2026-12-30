@@ -126,7 +126,7 @@ evaluated key and the decision's index holds a preload set, the key is looked up
 them fires `NOT_ENROLLED`, any other key fires `ISSUER_UNKNOWN_TO_MOZILLA`, and never both for one key. With no
 INTERMEDIATES generation, `NOT_ENROLLED` fires. The collection holds no roots, so a leaf issued directly by a root
 fires `ISSUER_UNKNOWN_TO_MOZILLA`. The upki engine never answers `NOT_ENROLLED` (§3.2's class collapse), so neither rule
-fires on it (§9.3). Both rules are exemptable, and `exemptAnchors` covers both (§4).
+fires on it (§9.3). Both rules are exemptable, by anchor too (§4).
 
 **Android** (§5.2; `AndroidTrustManagerDeviceTest`). Where the walker meets the named residual, a missing intermediate
 or cross-certificate that the served preload set holds completes the walk: an `ANCHOR` path when it leads to an anchor,

@@ -109,9 +109,8 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
 - **The builders.** Each `…Builder` is a final class nested in `TestOutputs`. It has one setter per property the
   comment names, named after the property, taking the §4 type and returning the builder, and a `build()`. A property
   the factory does not take starts at null, empty, 0 or false, a counter map zero-filled as §4 states, except
-  `FetchRequest.timeoutMillis`, which starts at `FETCH_TIMEOUT`. A collection or array is copied when set. Derived
-  properties have no setter: `RevoktEvent.rejectedUnderEnforce` follows `verdict` and `enforcement`, and `generationEpoch` is 0
-  (`TestOutputsTest`).
+  `FetchRequest.timeoutMillis`, which starts at `FETCH_TIMEOUT`. A collection or array is copied when set. The
+  internal `generationEpoch` has no setter and is 0 (`TestOutputsTest`).
 - **Equality.** A factory's value equals the one revokt builds from the same properties (§4 equality, so
   `elapsedNanos` and `cause` aside), and the host of an `ExemptionContext` is normalised as revokt normalises it
   (`TestOutputsTest`). Its path's `anchorCertSha256` counts as the root the path ends at, so a `CompiledExemption` (core §4.3) can be asked about it.

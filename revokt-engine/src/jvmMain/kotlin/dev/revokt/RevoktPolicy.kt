@@ -9,7 +9,6 @@ import dev.revokt.engine.policy.PolicyForm
 import dev.revokt.engine.policy.PolicyTable
 import dev.revokt.engine.policy.Preset
 import dev.revokt.engine.policy.StalenessTable
-import dev.revokt.engine.policy.anchorExemptable
 import dev.revokt.engine.policy.validatePolicy
 import java.time.Duration
 
@@ -98,22 +97,6 @@ public class RevoktPolicy private constructor(
 
         /** Removes [rule]'s exemption. */
         public fun clearExemption(rule: Rule): Builder = apply { exemptions.remove(rule) }
-
-        /**
-         * `exempt(rule, Exemption.anchorCertIn(sha256s))` for every exemptable rule that is not `EVIDENCE`, is not marked
-         * "empty path" in the §8 table (`NO_ISSUER`: use `hostSuffixIn` and `platformOnly`) and
-         * whose outcome in this builder is `REJECT` now (spec §4). It applies at its call position: a later [rule] or
-         * [exempt] on the same rule wins, and a rule raised to `REJECT` after the call is not covered. Each element of
-         * [sha256s] is the SHA-256 of an anchor's DER as revokt reads it (§5.3); the set is copied now.
-         * As for `anchorCertIn`, a reported path that is out of date (onecrl.md §4 "In date") is not exempt.
-         */
-        public fun exemptAnchors(sha256s: Collection<ByteArray>): Builder =
-            apply {
-                val anchors = Exemption.anchorCertIn(sha256s)
-                for (rule in Rule.entries) {
-                    if (rule.anchorExemptable() && outcomes.getValue(rule) == Outcome.REJECT) exemptions[rule] = anchors
-                }
-            }
 
         public fun requiredDatasets(set: Set<Dataset>): Builder = apply { requiredDatasets = buildSet { addAll(set) } }
 

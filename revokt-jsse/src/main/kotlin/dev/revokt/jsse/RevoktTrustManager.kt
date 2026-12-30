@@ -366,7 +366,7 @@ public class RevoktTrustManager private constructor(
         val slot = gate.enter()
         try {
             val lifecycle = owner.lifecycleNow
-            // One read of the enforcement and the policy pair together: it drives step 4, RevoktEvent.rejectedUnderEnforce and the
+            // One read of the enforcement and the policy pair together: it drives step 4, RevoktEvent.enforcement and the
             // evaluation (spec §4).
             val settings = if (lifecycle == RevoktLifecycle.STARTED) owner.settingsNow else null
             val skipped = skipped(lifecycle, settings?.enforcement)
