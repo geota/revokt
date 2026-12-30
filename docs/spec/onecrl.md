@@ -204,7 +204,7 @@ holds: presented, the anchor snapshot's or the preload's, and on a `PLATFORM` or
 fallback's own certificates, which may be neither presented nor anchors. Each L1 and L2 dataset with a generation is
 tested; a dataset with none tests nothing, and a hit needs no other dataset.
 
-**With no path** (`NoPathLayerTest` and `NoPathAnchorTest`, fixtures (np1) to (np7); `NoPathPropertyTest`; `NoPathEvidenceTest`, over the JDK's
+**With no path** (CRLite's own rule there is spec §5.1 step 7; `NoPathLayerTest` and `NoPathAnchorTest`, fixtures (np1) to (np7); `NoPathPropertyTest`; `NoPathEvidenceTest`, over the JDK's
 trust manager and TLS; B180). When the decision ends `NO_ISSUER` or `PARSE_FAILED` with no path to test, L1 and L2 test
 every presented certificate the parser reads, and every anchor that issued a presented one, on every binding. Without
 this the holder of a listed CA's key could issue a sub-CA that revokt's issuer rules refuse and the platform accepts,

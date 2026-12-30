@@ -132,7 +132,7 @@ public abstract class Finding private constructor() {
         /** The end of the answering generation's coverage; null when the engine cannot tell (§3.2). */
         public val coverageEndMillis: Long? = builder.coverageEndMillis
 
-        /** The SHA-256 of the issuer SPKI the query was for, one of `Finding.Path.issuerSpkiSha256s`. A fresh copy. */
+        /** The SHA-256 of the issuer SPKI the query was for, one of `Finding.Path.issuerSpkiSha256s`, or a presented key on `NO_ISSUER`. A fresh copy. */
         public val issuerSpkiSha256: ByteArray? get() = issuerSpki?.toByteArray()
 
         /** A builder holding this finding's values. */

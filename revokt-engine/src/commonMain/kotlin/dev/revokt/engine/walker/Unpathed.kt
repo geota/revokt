@@ -34,6 +34,13 @@ internal interface Unpathed<C : PathMatchCertificate> {
      * read to say.
      */
     fun issuedPresented(anchor: C): Boolean
+
+    /**
+     * The distinct keys of the presented certificates other than the leaf that [revoked] holds for and that signed the
+     * leaf, in presented order (spec §5.1 step 7 "With no path"). A key is verified only once [revoked] held for it, and
+     * an undecided link is none: any key in a filter answers something for any serial.
+     */
+    fun leafIssuers(revoked: (ByteString) -> Boolean): List<ByteString>
 }
 
 /**
@@ -93,6 +100,17 @@ internal class PresentedUnpathed(
         presented.any { mayHaveIssued(it, anchor) } ||
             rejected.any { it == null || issued(it, anchor) { true } }
 
+    override fun leafIssuers(revoked: (ByteString) -> Boolean): List<ByteString> {
+        val leaf = presented.first()
+        val child = Child(leaf.bytesHash, SignedBytes(leaf.tbsSigAlg, leaf.tbs, leaf.sig))
+        // Not under the bound below, which the L1/L2 layer may have spent: MAX_PRESENTED bounds these.
+        return presented
+            .drop(1)
+            .distinctBy { it.spkiHash }
+            .filter { revoked(it.spkiHash) && verified(child, it) == VerifyResult.VERIFIED }
+            .map { it.spkiHash }
+    }
+
     /** Whether [parent]'s key signed [child]; when that is undecided, whether it can have and they are [related]. */
     private fun issued(
         child: Child,
@@ -112,10 +130,19 @@ internal class PresentedUnpathed(
     private fun verify(
         child: Child,
         parent: Cert,
+    ): VerifyResult =
+        if (verified.size >= RevoktLimits.MAX_EXPLORED && child.hash to parent.spkiHash !in verified) {
+            VerifyResult.UNSUPPORTED
+        } else {
+            verified(child, parent)
+        }
+
+    private fun verified(
+        child: Child,
+        parent: Cert,
     ): VerifyResult {
         val link = child.hash to parent.spkiHash
         verified[link]?.let { return it }
-        if (verified.size == RevoktLimits.MAX_EXPLORED) return VerifyResult.UNSUPPORTED
         val signed = child.signed
         val classified = verifier.verifyClassified(signed.algorithm, parent.spki, signed.tbs, signed.signature)
         val result = if (classified.error == null) classified.result else VerifyResult.UNSUPPORTED
@@ -153,4 +180,7 @@ internal class VerifiedUnpathed(
     ): Boolean = rest.zipWithNext().any { (c, next) -> c === child && next === parent }
 
     override fun issuedPresented(anchor: PathMatchCertificate): Boolean = false
+
+    /** None: a leaf the parser rejects has no serial to ask about. */
+    override fun leafIssuers(revoked: (ByteString) -> Boolean): List<ByteString> = emptyList()
 }

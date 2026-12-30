@@ -508,7 +508,10 @@ tests; **live checks** are informational.
   that cannot be split, is over `MAX_CERT_BYTES` or whose read throws → a hit for any listed anchor; at most `MAX_EXPLORED` verifications, a repeated certificate verified once, and past them a certificate the parser rejects → a hit for a listed anchor whose
   key family fits; a private CA with small serials signing in any of those ways → no `CRLSET`; the property (`NoPathPropertyTest`): while a listed I is presented, or a listed A issued the chain, no sub-CA, leaf or other certificate its key
   holder adds makes the verdict an accept, for each dataset and preset, one to three unlisted certificates out of date for the
-  listed one's name and key under another anchor included; **(id1)** (onecrl.md §4 "In date"; `InDateLayerTest`) leaf → I → A with I listed, and I_x, I's name and key,
+  listed one's name and key under another anchor included; **(np8)** (§5.1 step 7 "With no path"; `NoPathCrliteTest`) leaf → X as in (np1), the leaf `REVOKED` under X's key → `Rejected(REVOKED)` in both presets,
+  `rules = {REVOKED, NO_ISSUER}`, the one `Finding.Crlite` X's, wherever X stands in the presented chain; any other answer, `REVOKED` under a presented key that did not sign the leaf, or an undecided signature → `NO_ISSUER` alone and no
+  `Finding.Crlite`; the verifier called no more than by the walk until a key answers `REVOKED`, then once per such key, and a found path asks one key only; the property: whichever certificates of the issuer's name and key are presented, a revoked leaf is rejected,
+  and a leaf that is not is never `REVOKED`; **(id1)** (onecrl.md §4 "In date"; `InDateLayerTest`) leaf → I → A with I listed, and I_x, I's name and key,
   expired or not yet valid, issued by the anchor B and not listed, before I or after it → the rule, with the path through I;
   I_x in date, both ends included → accepted; **(id2)** (id1) with nothing listed → accepted, the path through I
   reported; **(id3)** leaf → I_x → B alone with nothing listed → accepted, status, path and key as if in date, `REVOKED` for
@@ -535,7 +538,7 @@ tests; **live checks** are informational.
   on the leaf's issuer field (K5), the leaf carrying a keyIdentifier AKI that matches no candidate, not the
   issuer-and-serial form (K8; revision 56, the maintainer's decision), and four unrelated junk ahead → walker-harness
   `NotFound(NO_CANDIDATE)`: an unrelated certificate is no candidate, so only the PKIX fallback can reach the honest
-  issuer (§10 residual 1); with a related, anchored attacker CA ahead → `Found` through it alone (§10 residuals 1 and
+  issuer (§10 residual 1), and with the fallback disabled `NO_ISSUER`, with `REVOKED` beside it when the presented issuer's key says so ((np8), as in (j) and (aj)); with a related, anchored attacker CA ahead → `Found` through it alone (§10 residuals 1 and
   15); (ad) leaf,
   honest issuer unrelated by encoding, six same-name mutually cross-signing junk certificates ahead →
   `Budget`, `candidatesExplored = 256`, `usedFallback = true`,
@@ -1541,7 +1544,8 @@ anchor). Properties:
   refPreloadKeys`, and its terminal is the first whose search ended (B143): no related preload certificate off the path,
   other than a loop or one that is not strict DER, that may issue there verifies it, unless the path holds
   `MAX_DEPTH + 1` certificates; a `PATH_BUDGET_EXCEEDED` decision's `issuerSpkiSha256s` are empty or the fallback path's one key, which is in `refKeys`
-  (a `Budget` walk stops before its first path, so it carries no key).
+  (a `Budget` walk stops before its first path, so it carries no key); a `NO_ISSUER` decision fires `REVOKED` exactly when the honest key is revoked, is
+  the key of a presented certificate other than the leaf, and verifies the leaf (§5.1 step 7 "With no path"), a verifier that throws excepted.
 - **P3 never-improve** (attacker mutations only, under `DEFAULT`, with the CRLite stub always
   holding data; honest is the world with its world mutations only): honest `Rejected ⇒` mutated `Rejected` with
   `rejectingRule ∈ {REVOKED, PATH_BUDGET_EXCEEDED, NOT_DER}`; if no limit was hit, `(mutated is Rejected, mutated.rejectingRule) ==

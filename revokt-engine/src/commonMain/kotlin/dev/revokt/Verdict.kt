@@ -31,7 +31,7 @@ public sealed interface Verdict {
 
     /**
      * The first `Finding.Crlite` with result `REVOKED` in `path.issuerSpkiSha256s` order; else the finding for
-     * `issuerSpkiSha256s[0]`; else null.
+     * `issuerSpkiSha256s[0]`; else null. On `NO_ISSUER`, which has no such key, the first `REVOKED` one, else null.
      */
     public val crlite: Finding.Crlite?
 

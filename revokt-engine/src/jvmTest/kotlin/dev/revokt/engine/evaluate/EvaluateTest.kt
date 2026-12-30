@@ -487,7 +487,7 @@ class EvaluateTest {
     // No keys.
 
     @Test
-    fun `with no issuer key nothing is queried, no CRLite rule fires and crlite is null, for every empty-key status`() {
+    fun `with no issuer key no CRLite rule fires and crlite is null, for every empty-key status`() {
         val leafU =
             h.w.cert(
                 "LU",
@@ -554,7 +554,12 @@ class EvaluateTest {
                 val v = Run.of(fixture, policy, engine = engine).evaluate().verdict
                 assertEquals(rule.name, v.path.status.name, case)
                 assertEquals(emptyList(), v.path.issuerSpkiSha256s, case)
-                assertEquals(emptyList(), engine.queries, "$case: never queried")
+                // On NO_ISSUER the presented issuer's key is asked about, and counts only once it verifies the leaf.
+                val asked =
+                    listOf(
+                        h.intermediate.keyHash,
+                    ).filter { fixture.presented.size > 1 && rule == Rule.NO_ISSUER }
+                assertEquals(asked, engine.queries.map { it.issuerSpkiHash.toByteString() }, case)
                 assertEquals(emptyList(), v.findings.filterIsInstance<Finding.Crlite>(), case)
                 assertNull(v.crlite, case)
                 assertEquals(setOf(rule), v.firedRules, "$case: only the status rule")

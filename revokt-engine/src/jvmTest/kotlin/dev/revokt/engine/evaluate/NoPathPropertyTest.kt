@@ -234,7 +234,8 @@ class NoPathPropertyTest {
             val rng = SplitMix64(seed)
             val h = Honest()
             val key = h.intermediate.keyHash
-            val readable = shapes.size - 1
+            // The last two shapes are the ones the parser rejects.
+            val readable = shapes.size - 2
             val issuers =
                 List(rng.nextInt(1, 4)) { n ->
                     val shape = shapes[rng.nextInt(if (n == 0) readable else shapes.size)]

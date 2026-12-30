@@ -6,6 +6,7 @@ package dev.revokt.engine.evaluate
 import dev.revokt.ChainSource
 import dev.revokt.CrliteQuery
 import dev.revokt.CrliteQueryResult
+import dev.revokt.CrliteSct
 import dev.revokt.Dataset
 import dev.revokt.EngineErrorProducer
 import dev.revokt.ExemptionContext
@@ -18,6 +19,7 @@ import dev.revokt.Rule
 import dev.revokt.SignatureVerifier
 import dev.revokt.Verdict
 import dev.revokt.engine.ct.SctSignatures
+import dev.revokt.engine.generation.CrliteHandle
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.ParsedCertificate
@@ -262,7 +264,7 @@ internal class Answered(
  *   but for a path out of date with a source of the CT log list. It runs before step 7
  *   because every path the re-walk completes adds its leaf-issuer key, which step 7 queries; the decision it leaves
  *   (its reported path, keys and detail) is the evaluation's from then on.
- * - **Step 7:** [queryCrlite], once per distinct leaf-issuer key.
+ * - **Step 7:** [queryCrlite], once per distinct leaf-issuer key, or, on `NO_ISSUER`, per presented key.
  * - **The CT layer (spec §5.7):** [ctLayer] over the path then reported, in its own guard, with [verifier] for the logs'
  *   signatures and [memo] for those verified before. It needs a clock read.
  * - **Step 8:** [fire] over the facts gathered, then the exemptions for fired, exemptable `REJECT` rules, then the
@@ -349,7 +351,7 @@ private class CtInputs(
 /**
  * Step 8's path rules under [policy] over [walked], the decision of steps 1 to 6, then step 7, into [acc]. Step 7 asks
  * about the keys of the decision the path rules left, every path the re-walk completed included, even when they
- * recorded the boundary's error: that error stands beside the answers. [known] are answers this evaluation already has. The CT layer is last: it reads the path those rules chose.
+ * recorded the boundary's error: that error stands beside the answers. [known] are the answers this evaluation already has, null on the enforced run. The CT layer is last: it reads the path those rules chose.
  */
 private fun testPaths(
     walked: PathDecision,
@@ -357,7 +359,7 @@ private fun testPaths(
     policy: PolicyForm,
     acc: Accumulator,
     ct: CtInputs,
-    known: List<Finding.Crlite> = emptyList(),
+    known: List<Finding.Crlite>? = null,
 ) {
     acc.decision = walked
     guarded(acc) {
@@ -422,43 +424,81 @@ private class Outcomes(
  * leaf's SCTs)` per distinct leaf-issuer key, in `issuerSpkiSha256s` order, each asked of the one generation [snapshot]
  * holds, whatever is published meanwhile, and a `Finding.Crlite` per key. With no CRLite generation in the snapshot
  * nothing is asked: the finding is synthesised as `NO_DATA`, which fires nothing. With no key, or on an MTC path (spec
- * §5.1 step 3), nothing is queried. A key among [known] keeps that answer.
+ * §5.1 step 3), nothing is queried, but [queryPresented] on `NO_ISSUER`. A key among [known], the answers of the
+ * evaluation a shadow re-runs, keeps that answer.
  */
 @OptIn(RevoktInternalApi::class)
 private fun queryCrlite(
     decision: PathDecision,
     snapshot: GenerationSnapshot,
     acc: Accumulator,
-    known: List<Finding.Crlite>,
+    known: List<Finding.Crlite>?,
 ) {
+    if (decision.path.status == PathStatus.NO_ISSUER) {
+        // No policy changes what was presented, so a shadow's answers are the evaluation's.
+        acc.crlite += known ?: queryPresented(decision, snapshot)
+        return
+    }
     // On an MTC path no published filter answers for the leaf, so MTC_UNCHECKED fires in place of an answer.
     if (decision.issuerKeys.isEmpty() || decision.mtc) return
     val serial = requireNotNull(decision.serial) { "a decision with leaf-issuer keys carries the leaf's serial" }
     val generation = snapshot.crlite
     for (key in decision.issuerKeys) {
-        val asked = known.firstOrNull { it.issuerSpkiSha256?.toByteString() == key }
+        val asked = known?.firstOrNull { it.issuerSpkiSha256?.toByteString() == key }
         if (asked != null) {
             acc.crlite += asked
             continue
         }
-        val result =
-            generation?.prepared?.query(
-                CrliteQuery
-                    .Builder()
-                    .issuerSpkiHash(key.toByteArray())
-                    .serial(serial)
-                    .scts(decision.scts)
-                    .build(),
-            ) ?: CrliteQueryResult.NO_DATA
-        acc.crlite +=
-            Finding.Crlite
-                .Builder()
-                .result(result)
-                .issuerSpkiSha256(key.toByteArray())
-                .coverageEndMillis(generation?.coverageEndMillis)
-                .build()
+        val result = generation?.query(key, serial, decision.scts) ?: CrliteQueryResult.NO_DATA
+        acc.crlite += crliteFinding(result, key, generation)
     }
 }
+
+/**
+ * Step 7 on `NO_ISSUER` (spec §5.1 step 7 "With no path"): no path names the leaf's issuer, so the leaf is asked about
+ * under each other presented key, and `REVOKED` under one that signed it is the only answer kept. The filter is asked
+ * first and a signature verified only after a `REVOKED`, so a leaf that is not revoked costs no verification.
+ */
+private fun queryPresented(
+    decision: PathDecision,
+    snapshot: GenerationSnapshot,
+): List<Finding.Crlite> {
+    val generation = snapshot.crlite ?: return emptyList()
+    val serial = decision.serial ?: return emptyList()
+    val signers =
+        decision.unpathed?.leafIssuers { key ->
+            generation.query(key, serial, decision.scts) == CrliteQueryResult.REVOKED
+        }
+    return signers.orEmpty().map { crliteFinding(CrliteQueryResult.REVOKED, it, generation) }
+}
+
+@OptIn(RevoktInternalApi::class)
+private fun CrliteHandle.query(
+    key: ByteString,
+    serial: ByteArray,
+    scts: List<CrliteSct>,
+): CrliteQueryResult =
+    prepared.query(
+        CrliteQuery
+            .Builder()
+            .issuerSpkiHash(key.toByteArray())
+            .serial(serial)
+            .scts(scts)
+            .build(),
+    )
+
+@OptIn(RevoktInternalApi::class)
+private fun crliteFinding(
+    result: CrliteQueryResult,
+    key: ByteString,
+    generation: CrliteHandle?,
+): Finding.Crlite =
+    Finding.Crlite
+        .Builder()
+        .result(result)
+        .issuerSpkiSha256(key.toByteArray())
+        .coverageEndMillis(generation?.coverageEndMillis)
+        .build()
 
 /**
  * The path an exemption of [rule] sees: [PathDecision.path], without its anchor when that path is not in date, whatever the

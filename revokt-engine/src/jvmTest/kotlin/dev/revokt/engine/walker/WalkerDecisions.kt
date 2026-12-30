@@ -58,6 +58,12 @@ internal enum class Verdicts(
     /** `NO_ISSUER`, no key evaluated; `DEFAULT` allows it. */
     NO_ISSUER(VerdictWant(setOf(Rule.NO_ISSUER), null), VerdictWant(setOf(Rule.NO_ISSUER), null)),
 
+    /** `NO_ISSUER` with the honest issuer presented: only its `REVOKED` counts (§5.1 step 7 "With no path"). */
+    NO_ISSUER_HONEST(
+        VerdictWant(setOf(Rule.REVOKED, Rule.NO_ISSUER), Rule.REVOKED),
+        VerdictWant(setOf(Rule.NO_ISSUER), null),
+    ),
+
     /** `PATH_BUDGET_EXCEEDED`, no key evaluated: rejected whatever the honest key's state. */
     BUDGET(
         VerdictWant(setOf(Rule.PATH_BUDGET_EXCEEDED), Rule.PATH_BUDGET_EXCEEDED),
@@ -121,7 +127,8 @@ internal data class Want(
         fun noIssuer(
             reason: NoIssuerReason,
             notUsed: FallbackReason = FallbackReason.FAILED,
-        ): Want = Want(PathStatus.NO_ISSUER, Verdicts.NO_ISSUER, noIssuerReason(reason), reason, notUsed = notUsed)
+            verdict: Verdicts = Verdicts.NO_ISSUER,
+        ): Want = Want(PathStatus.NO_ISSUER, verdict, noIssuerReason(reason), reason, notUsed = notUsed)
 
         /** A walk `Budget` with no fallback path: no key, no reported path. */
         fun budget(notUsed: FallbackReason?): Want =
@@ -256,7 +263,8 @@ internal object WalkerDecisionRunner {
             if (expected.rule == null) assertIs<Verdict.Accepted>(v, case)
             // The relation to the honest chain: REVOKED fires exactly when the honest key is evaluated (s2, revision 49).
             if (revoked && row.crlite?.generationId != null) {
-                assertEquals(row.honestKey in d.issuerKeys, Rule.REVOKED in v.firedRules, "$case: REVOKED ⇔ honest key")
+                val evaluated = row.honestKey in d.issuerKeys || want.verdict == Verdicts.NO_ISSUER_HONEST
+                assertEquals(evaluated, Rule.REVOKED in v.firedRules, "$case: REVOKED ⇔ honest key")
             }
         }
     }
