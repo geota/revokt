@@ -263,7 +263,7 @@ public final class JavaConsumer {
 
     /** The {@code @JvmSynthetic} members (spec §4) are synthetic in the bytecode, so Java cannot name them. */
     private static void synthetic() {
-        for (String name : Arrays.asList("awaitReady", "sync", "resetState")) {
+        for (String name : Arrays.asList("awaitReady", "sync", "resetStoredData")) {
             boolean found = false;
             for (Method m : Revokt.class.getDeclaredMethods()) {
                 if (m.getName().equals(name)) {

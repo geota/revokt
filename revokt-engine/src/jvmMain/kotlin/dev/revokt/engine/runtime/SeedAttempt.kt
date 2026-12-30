@@ -49,7 +49,7 @@ internal data class SeedAttempt(
 
 /**
  * One cancellation boundary for the commits of `start()`'s decode (spec §4 S bullet, §5.1 outcome (i); #567), of the
- * start task's store step and of `resetState()`'s re-run (B179): the `ONECRL` part's durable writes (its generation
+ * start task's store step and of `resetStoredData()`'s re-run (B179): the `ONECRL` part's durable writes (its generation
  * file, pointer and `updater.json`) and `CRLITE`'s publish are one unit.
  * [cancelled] (`close()`'s signal, or the read's fatal slot) wins only before the first write of that unit is admitted;
  * once one is, every later write is admitted and `CRLITE` publishes (`start()` then throws `closed` with the data

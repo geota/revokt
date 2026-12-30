@@ -780,7 +780,7 @@ public class CrliteRuntime internal constructor(
     }
 
     /**
-     * `resetState()`'s data side (spec §4), on the loader after any in-flight install; the binding schedules the first
+     * `resetStoredData()`'s data side (spec §4), on the loader after any in-flight install; the binding schedules the first
      * sync after it. In order:
      * 1. Every key the store lists but `store.version` deleted ([deleteForReset]), `updater.json` included, so the
      *    rollback watermark restarts from the seed's `<ts>`, or from nothing without a seed (§10). A delete that throws
@@ -836,7 +836,7 @@ public class CrliteRuntime internal constructor(
         val boundary = CommitBoundary { syncsCancelled() || read.fatalSeen() != null || reloaded.swapFailure != null }
         val clocks = PartClocks(nowMillis)
         val fatal =
-            logger.guarded("resetState()'s store step threw") {
+            logger.guarded("resetStoredData()'s store step threw") {
                 // The read's own fatal error: not even the probe of the store runs.
                 read.fatalSeen()?.let { throw it }
                 val part =
@@ -918,7 +918,7 @@ public class CrliteRuntime internal constructor(
      * seed install, `previous` or nothing is not), and the start's store failures: the chain's, and each pass's new
      * ones through one fault set ([SeedLoader.load]'s `faults`), so each fault is counted once across passes. A fatal error propagates, for the
      * start task to rethrow after `pending` is cleared. [ref] is the generation reference the step reads and publishes
-     * through, and [seedLoader] the seed loader over it: the published one, or `resetState()`'s private one ([reset]).
+     * through, and [seedLoader] the seed loader over it: the published one, or `resetStoredData()`'s private one ([reset]).
      */
     @Suppress("TooGenericExceptionCaught", "ReturnCount", "CyclomaticComplexMethod") // One arm per way a step ends.
     private fun recover(

@@ -158,7 +158,7 @@ internal fun install(
 
 /**
  * A [StorageBackend] whose every write and delete [admit]s first, immediately before the call: once [admit] is false it
- * throws [InstallCancelled] and writes nothing (`resetState()`'s OneCRL part under `close()`; CRLSet's `admit`, #557).
+ * throws [InstallCancelled] and writes nothing (`resetStoredData()`'s OneCRL part under `close()`; CRLSet's `admit`, #557).
  * [failed] is told of an admitted write that throws, before the throw goes on.
  */
 internal class AdmittedStorage(
@@ -401,7 +401,7 @@ private class RecordsInstall(
         try {
             steps()
         } catch (t: InstallCancelled) {
-            // A write the store refused once cancelled (an admitting store, resetState()): no store failure.
+            // A write the store refused once cancelled (an admitting store, resetStoredData()): no store failure.
             fail(SyncFailure.INTERNAL_ERROR, t, counted = false)
         } catch (t: StoreReadThrew) {
             val cause = checkNotNull(t.cause)

@@ -42,7 +42,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * onecrl.md §2 "The seed" in the runtime beyond fixture (oc5): the `ONECRL` part's seed `STALE` gate (§8), `resetState()`,
+ * onecrl.md §2 "The seed" in the runtime beyond fixture (oc5): the `ONECRL` part's seed `STALE` gate (§8), `resetStoredData()`,
  * `sync()`'s re-check of each part on its own, and the seed-load rule's guards on the `ONECRL` store.
  */
 internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
@@ -208,10 +208,10 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
         }
     }
 
-    // resetState() and the OneCRL part.
+    // resetStoredData() and the OneCRL part.
 
     @Test
-    fun `resetState() is all or nothing - an unresolved read of either dataset keeps both old generations`() {
+    fun `resetStoredData() is all or nothing - an unresolved read of either dataset keeps both old generations`() {
         for (failing in listOf("onecrl/all/current", pointerKey)) {
             storage.failRead = { null }
             storage.inner.names().forEach(storage.inner::delete)
@@ -234,7 +234,7 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `resetState() over a seed that no longer carries OneCRL drops the seed-only ONECRL dataset`() {
+    fun `resetStoredData() over a seed that no longer carries OneCRL drops the seed-only ONECRL dataset`() {
         val formatTwo = seed2().bytes()
         val formatOne = Seed().bytes()
         var current = formatTwo

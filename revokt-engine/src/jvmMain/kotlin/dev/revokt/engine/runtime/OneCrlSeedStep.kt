@@ -119,7 +119,7 @@ internal class OneCrlSeedStep(
      * Whether `start()` ran the part's store step itself, in the sole-seed configuration for `ONECRL`, and it left an
      * `ONECRL` generation published ([decoded]): the start task then runs it no more. Set only once that check passes, so
      * a decode that threw leaves it clear; each `start()` attempt ([beginAttempt]) clears it unless an `ONECRL` generation is still
-     * published, so a retry after a failed decode decodes the part again (fail closed). `resetState()`'s re-run clears it,
+     * published, so a retry after a failed decode decodes the part again (fail closed). `resetStoredData()`'s re-run clears it,
      * being the start task's own.
      */
     @Volatile
@@ -355,7 +355,7 @@ internal class OneCrlSeedStep(
     }
 
     /**
-     * Whether the `ONECRL` store reads (its pointer and `updater.json`) at [nowMillis]: `resetState()` checks it before
+     * Whether the `ONECRL` store reads (its pointer and `updater.json`) at [nowMillis]: `resetStoredData()` checks it before
      * `CRLITE`'s re-run can publish anything, so a read that would stay unresolved ends the reset first. True with no
      * `ONECRL` chain. A fatal error propagates.
      */
@@ -374,7 +374,7 @@ internal class OneCrlSeedStep(
     }
 
     /**
-     * `resetState()`'s re-run of the part against [ref], the private reference the re-run publishes to, as a fresh
+     * `resetStoredData()`'s re-run of the part against [ref], the private reference the re-run publishes to, as a fresh
      * loader's start step runs it, over [read]: the dataset's own chain (so a read that stays unresolved leaves it
      * unresolved, for the next sync to re-read) with a seed loader over [ref], run between `CRLITE`'s `prepare` and
      * its publish ([SeedRead.Read.stageOthers]), else after `CRLITE`'s re-run ([Reseed.finish]), and never once

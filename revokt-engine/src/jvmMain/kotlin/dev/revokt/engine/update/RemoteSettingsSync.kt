@@ -148,7 +148,7 @@ internal class RemoteSettingsSync(
         return base.copy(sources = base.sources + (sourceId to source))
     }
 
-    /** `resetState()` deleted the store: no dataset's start-time read is left unresolved. */
+    /** `resetStoredData()` deleted the store: no dataset's start-time read is left unresolved. */
     fun resolved() {
         datasets.forEach { it.resolved() }
     }

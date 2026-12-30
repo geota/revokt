@@ -258,15 +258,15 @@ tests; **live checks** are informational.
   pre-start instances whose second delegate throws once → the first `start()` throws, the second
   succeeds and all three report a snapshot; `trustManager(d)` racing `start()` → built by exactly
   one of the two, never left without a snapshot; a seed-only configuration with an empty default trust store →
-  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 28: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never published, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after the publish, the stored generation is complete, and the retry keeps serving the published generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
-  manager and the next handshake evaluates against the new snapshot; `resetState()` → `anchorSnapshotId` unchanged on every live trust manager, the next
+  `start()` succeeds, and the same configuration after `revokt.trustManager` was read before `start()` → `start()` throws `IllegalStateException`; `revokt.evaluator.evaluate(...)` in `CREATED` and after `close()` → `IllegalStateException`; Android instrumented on API 28: `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStoredDataAsync()` → every future completes exceptionally, no `NoSuchMethodError`; `limits { maxTrustManagers = 2 }` → the third distinct delegate throws, and after the second client is dropped and collected the third succeeds without waiting for the `ReferenceQueue`; the `STARTING` racers: a second `start()` entering during the sole-seed decode returns after the first completes and throws iff the first threw, with one `prepare` call on the engine; `close()` entering during the decode → the prepared generation is closed, never published, the store lock released, lifecycle `CLOSED`, `engine.close()` called once after the decode thread returned; a gap trust manager whose delegate throws → `start()` throws after the publish, the stored generation is complete, and the retry keeps serving the published generation, its start task skips the chain and the seed is not verified a second time; `refreshAnchors()` succeeds → `anchorSnapshotId` advances, when the anchor set changed, on that trust
+  manager and the next handshake evaluates against the new snapshot; `resetStoredData()` → `anchorSnapshotId` unchanged on every live trust manager, the next
   handshake evaluates against the new generation; Android instrumented,
   wired on the main thread under `StrictMode.detectDiskReads()` → no violation on a
   cold process (the `start()` warm-up), after a trust-store change (the guarded delegate call) and
   with a Conscrypt `TrustManagerImpl` over `AndroidCAStore` as delegate;
-  `resetState()` on a seeded `DEFAULT` instance → the next handshake is served by the seed, never
-  `NO_DATA`; `ResetStateTest` (the data side's rows in `CrliteRuntimeResetTest`): `resetStateAsync()`,
-  `resetStateBlocking()` and `resetState()` in `CREATED` and after `close()` → `IllegalStateException`; a reset over a
+  `resetStoredData()` on a seeded `DEFAULT` instance → the next handshake is served by the seed, never
+  `NO_DATA`; `ResetStoredDataTest` (the data side's rows in `CrliteRuntimeResetTest`): `resetStoredDataAsync()`,
+  `resetStoredDataBlocking()` and `resetStoredData()` in `CREATED` and after `close()` → `IllegalStateException`; a reset over a
   synced generation → the seed served at `generationEpoch` + 1, every key but `store.version` gone (`.lock` kept), the
   watermark at the seed's `<ts>`, no store failure counted; during the reset the old generation stays published and
   served, and a handshake is never `NO_DATA`; no local source yielding a generation → the empty snapshot published,
@@ -283,7 +283,7 @@ tests; **live checks** are informational.
   handshake during it sees the synced generation, the next one the seed; the first sync runs with no `sync()` call although a success was just
   recorded, and a `sync()` after the reset joins it; the future completes on the io executor, a second call during a
   reset joins it, and `close()` fails a pending call of every form with `IllegalStateException("closed")`;
-  `resetStateBlocking()` on the loader thread → `IllegalStateException`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's
+  `resetStoredDataBlocking()` on the loader thread → `IllegalStateException`; two listeners registered before the first handshake each receive every event in sequence order; an enqueue racing a drain's
   flag clear is still delivered without a further handshake.
   (i) (M2, §7.4 "Records" and "Attachments"; `PreloadSyncTest`, `PreloadSchemaTest`, `PreloadBundleTest`,
   `PreloadIndexTest`) the corpus intermediates changeset (1,903 records) and its bundle with no generation loaded (the
@@ -756,7 +756,7 @@ tests; **live checks** are informational.
     `nextSyncAtMillis` set after the first sync; `signedSourceFailing` and `signedSourceFailingSinceMillis` set after
     `signedSourceFailingAfter` of `ROLLBACK_REFUSED` polls (§7.1), since the seed's install; after three failed polls, a
     restart whose first sync the due-time gate skips → both still set, from the store step's publish on, with
-    `lastSync == null`, until a sync succeeds or `resetState()` deletes the record; the count is the highest any
+    `lastSync == null`, until a sync succeeds or `resetStoredData()` deletes the record; the count is the highest any
     dataset's `updater.json` holds, the time `CRLITE`'s file's, else the first other dataset's that has one
     (`OneCrlSeedRuntimeTest`), and one whose read throws leaves the start unharmed; a `syncBlocking()` caller
     reads its result on `state.value.lastSync`; a collector sees `CLOSED` after `close()`, with no warnings or
@@ -1137,7 +1137,7 @@ tests; **live checks** are informational.
     `timeoutMillis`. Each other row is an instance's first sync against a loopback server under
     the test APK's trusted CA, and a 503 from that server is the control (`FAILED` with `httpStatus` 503).
   - `AndroidFuturesApi28Test` [emulator, every image; API 28's libcore has only Java 8's `CompletableFuture`] ((h)):
-    `startAsync()` completes; then `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStateAsync()` → every future completes
+    `startAsync()` completes; then `close()` with a pending `readyFuture()`, a pending `syncAsync()` and a `resetStoredDataAsync()` → every future completes
     exceptionally, no `NoSuchMethodError`.
   - `AndroidPssVerifierDeviceTest` [emulator] (§3 "`id-RSASSA-PSS`"): `JcaSignatureVerifier` over the platform
     `AndroidOpenSSL` alone and over the installed providers: `id-RSASSA-PSS` is not in `unsupportedOids()`, a

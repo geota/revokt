@@ -160,7 +160,7 @@ internal class DatasetStartTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `resetState leaves every dataset with no generation and none unresolved`() {
+    fun `resetStoredData leaves every dataset with no generation and none unresolved`() {
         val runtime = runtime(server())
         runtime.startTask(loadSeed = false) { ts + hour }
         assertEquals("$ts", runtime.generation(Dataset.ONECRL).generationId)

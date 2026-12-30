@@ -157,7 +157,7 @@ internal class CrlSetSync(
         return failures
     }
 
-    /** Forgets a start-time read that threw: `resetState()` deleted the store, so there is nothing left to re-read. */
+    /** Forgets a start-time read that threw: `resetStoredData()` deleted the store, so there is nothing left to re-read. */
     fun resolved() {
         unresolved = false
         unresolvedReReads = 0
@@ -185,7 +185,7 @@ internal class CrlSetSync(
         }
 
     /**
-     * Keeps every trigger due until a sync succeeds (spec §5.1): after a `resetState()` that failed or deleted the
+     * Keeps every trigger due until a sync succeeds (spec §5.1): after a `resetStoredData()` that failed or deleted the
      * store, whose healing sync the gate must not skip.
      */
     fun holdDue() {

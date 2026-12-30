@@ -90,7 +90,7 @@ private fun generatedWorld() {
 /**
  * The `@JvmSynthetic` sugar Java cannot see (spec §4): the `Revokt { }` block with its `sources { }` and
  * `limits { }` blocks and assignment-style `var`s, `awaitData` and the policy's `kotlin.time.Duration` overloads, the
- * `suspend` `awaitReady()`, `sync()` and `resetState()`, and `state` collected as a flow.
+ * `suspend` `awaitReady()`, `sync()` and `resetStoredData()`, and `state` collected as a flow.
  */
 private fun facade() {
     val policy =
@@ -125,7 +125,7 @@ private fun facade() {
                 val result = it.sync()
                 it.state.first { s -> s.lastSync != null }
                 check(result.outcome == it.state.value.lastSync?.outcome) { "sync() and state disagree: $result" }
-                it.resetState()
+                it.resetStoredData()
             }
             check(revokt.state.first { it.lifecycle == RevoktLifecycle.CLOSED }.lifecycle == RevoktLifecycle.CLOSED)
         }

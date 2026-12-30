@@ -163,8 +163,8 @@ public class Revokt private constructor(
     /** The sync schedule and its request plumbing (spec §4 `sync`, §5.1 "The sync schedule"). */
     internal val schedule = SyncSchedule(this)
 
-    /** The reset path (spec §4 `resetState`). */
-    private val resets = StateReset(this)
+    /** The reset path (spec §4 `resetStoredData`). */
+    private val resets = StoredDataReset(this)
 
     /** The `startAsync()` attempts and their start threads (spec §4 `startAsync`). */
     private val starts = AsyncStart(this)
@@ -700,7 +700,7 @@ public class Revokt private constructor(
      * only thread of a single-thread `ioExecutor` deadlocks, as it does for [syncAsync]: the completion is queued behind
      * it. Cancelling or completing the future touches only it, never the start.
      */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>, as readyFuture() and resetStateAsync() (spec §4).
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>, as readyFuture() and resetStoredDataAsync() (spec §4).
     public fun startAsync(): CompletableFuture<Void> {
         // start()'s caller checks, here on the calling thread: on the start thread the new thread would wait for the
         // caller's own start(), and a get() on the future would never return.
@@ -869,7 +869,7 @@ public class Revokt private constructor(
      * returns once the first has done everything else. In order: the flip to `CLOSED` (under the factory lock, so a `close()` racing [start] waits for its
      * synchronous part; one that finds [start] decoding the seed with the lock released cancels that decode and waits,
      * unconditionally, for it to end, and that [start] throws `IllegalStateException("closed")`); a pending [sync],
-     * [syncAsync] or [syncBlocking] call, and a pending [resetState], [resetStateAsync] or [resetStateBlocking] call,
+     * [syncAsync] or [syncBlocking] call, and a pending [resetStoredData], [resetStoredDataAsync] or [resetStoredDataBlocking] call,
      * failed with `IllegalStateException("closed")`; the loader cancelled, and an in-flight install and the loader
      * thread's exit awaited, without a deadline, so the engine is never closed while it prepares a generation
      * and no loader thread outlives `close()`; every dataset still `pending` published as not pending; the readiness
@@ -1034,9 +1034,10 @@ public class Revokt private constructor(
     }
 
     /**
-     * Resets the local state (spec §4 `resetState`): in `STARTED` only, on the loader after any in-flight install. Every
-     * key the store lists but `store.version` is deleted (never `.lock`), `updater.json` included, so the rollback
-     * watermark restarts from the seed's timestamp, or from nothing without a seed (§10). While the published generation
+     * Deletes the stored data and loads the seed again, so rollback protection starts again from the seed, or from
+     * nothing without one (spec §4 `resetStoredData`, §10). In `STARTED` only, on the loader after any in-flight install.
+     * Every key the store lists but `store.version` is deleted (never `.lock`), `updater.json` with the rollback
+     * watermark included. While the published generation
      * stays served, the loader's start task runs again (the seed), then the new generation replaces the old in one
      * write, `generationEpoch++`; only when no local source yields a generation is the empty snapshot published. An
      * evaluation that read the old generation finishes on it. A handshake during the reset is never `NO_DATA` while the
@@ -1053,28 +1054,30 @@ public class Revokt private constructor(
     @JvmSynthetic
     // It suspends in kotlinx.coroutines.future.await, which detekt's type resolution does not resolve.
     @Suppress("RedundantSuspendModifier")
-    public suspend fun resetState() {
+    public suspend fun resetStoredData() {
         io.dependent(resets.requestReset()).await()
     }
 
     /**
-     * [resetState] as a future: a fresh one per call, completed on the I/O executor (`ioExecutor`), never on the loader,
-     * so its dependent stages do not run there. Cancelling or completing it touches only this future. [close] completes
+     * [resetStoredData] as a future: the stored data is deleted, and rollback protection starts again from the seed. A
+     * fresh future per call, completed on the I/O executor (`ioExecutor`), never on the loader, so its dependent stages
+     * do not run there. Cancelling or completing it touches only this future. [close] completes
      * a pending one exceptionally with `IllegalStateException("closed")`. Throws [IllegalStateException] at once in
      * `CREATED` and after [close].
      */
-    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStateAsync(): CompletableFuture<Void>`.
-    public fun resetStateAsync(): CompletableFuture<Void> = io.dependent(resets.requestReset())
+    @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `resetStoredDataAsync(): CompletableFuture<Void>`.
+    public fun resetStoredDataAsync(): CompletableFuture<Void> = io.dependent(resets.requestReset())
 
     /**
-     * [resetState], blocking the calling thread until the reset ends. Throws [IllegalStateException] as [resetState]
+     * [resetStoredData], blocking the calling thread until the reset ends: the stored data is deleted, and rollback
+     * protection starts again from the seed. Throws [IllegalStateException] as [resetStoredData]
      * does, and on the loader thread, where it would wait for itself; an interrupt throws [InterruptedException] and
      * leaves the reset running.
      */
     @Throws(InterruptedException::class)
-    public fun resetStateBlocking() {
+    public fun resetStoredDataBlocking() {
         check(Thread.currentThread() !== loaderThread) {
-            "resetStateBlocking() on the revokt loader thread, which it would wait for (spec §4)"
+            "resetStoredDataBlocking() on the revokt loader thread, which it would wait for (spec §4)"
         }
         val future = resets.requestReset()
         try {

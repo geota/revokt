@@ -51,7 +51,7 @@ import kotlin.test.assertTrue
 /**
  * One evaluation, one CRLite generation (#576; spec §3.2 "Ownership", §5.1 flow step 2): the snapshot an evaluation
  * read decides every CRLite answer, coverage end and data state of it, whatever is installed or reset meanwhile, and a
- * publish that throws ends no generation a reader can hold. The other dataset's part and `resetState()` are here too,
+ * publish that throws ends no generation a reader can hold. The other dataset's part and `resetStoredData()` are here too,
  * since their publishes carry it. Each interleaving is forced from a hook the evaluation or the loader itself runs.
  */
 internal class OneGenerationTest : OneCrlSeedFixture() {
@@ -154,7 +154,7 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
         assertEquals(setOf(Rule.REVOKED), rig.presented(honest.presented).firedRules)
     }
 
-    // resetState().
+    // resetStoredData().
 
     private fun CrliteRuntime.handle(): CrliteHandle? = snapshot.snapshot.crlite
 
@@ -263,7 +263,7 @@ internal class OneGenerationTest : OneCrlSeedFixture() {
     @Test
     fun `a failed reset delivers its first fatal error, whatever the logger throws while it is reported`() {
         val reported = OutOfMemoryError("logger")
-        val failing = RevoktLogger { _, message, _ -> if (message.startsWith("resetState()")) throw reported }
+        val failing = RevoktLogger { _, message, _ -> if (message.startsWith("resetStoredData()")) throw reported }
         val first = OutOfMemoryError("first")
         val arms =
             listOf<Pair<String, (CrliteRuntime) -> Unit>>(

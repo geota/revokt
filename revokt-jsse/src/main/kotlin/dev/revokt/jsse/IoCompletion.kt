@@ -16,7 +16,7 @@ import java.util.concurrent.RejectedExecutionException
 
 /**
  * Where [owner] completes the futures it hands to callers (spec §4): `startAsync()`'s, `syncAsync()`'s,
- * `resetStateAsync()`'s, `readyFuture()`'s and `refreshAnchors()`'s, each on the configured I/O dispatcher, never on
+ * `resetStoredDataAsync()`'s, `readyFuture()`'s and `refreshAnchors()`'s, each on the configured I/O dispatcher, never on
  * the loader.
  */
 internal class IoCompletion(

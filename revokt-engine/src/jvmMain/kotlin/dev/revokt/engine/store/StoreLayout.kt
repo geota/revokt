@@ -242,6 +242,6 @@ internal class StoreLayout(
 
 internal const val SHA256_BYTES: Int = 32
 
-/** This layout over [wrap] of its storage (an admitting one, `resetState()`'s OneCRL part), all else the same. */
+/** This layout over [wrap] of its storage (an admitting one, `resetStoredData()`'s OneCRL part), all else the same. */
 internal fun StoreLayout.over(wrap: (StorageBackend) -> StorageBackend): StoreLayout =
     StoreLayout(wrap(storage), dataset, channel, maxJsonBytes, maxChangesetRecords, places, blobsOf)

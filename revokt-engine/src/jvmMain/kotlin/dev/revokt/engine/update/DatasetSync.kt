@@ -195,7 +195,7 @@ internal abstract class DatasetSync(
             throw StoreReadThrew(t)
         }
 
-    /** [DatasetChain.resolved]: `resetState()` deleted the store, so there is nothing left to re-read. */
+    /** [DatasetChain.resolved]: `resetStoredData()` deleted the store, so there is nothing left to re-read. */
     fun resolved() = chain.resolved()
 
     /**

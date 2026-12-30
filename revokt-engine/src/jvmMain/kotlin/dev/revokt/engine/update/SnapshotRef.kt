@@ -40,12 +40,12 @@ internal open class SnapshotRef(
     /**
      * Whether the reference handshakes read holds [prepared], by identity: from then on a reader may query it, so the
      * loader no longer closes it, even when the publish that exposed it threw afterwards ([beforePublish] runs on both
-     * sides of the write). `resetState()`'s private reference answers for the published one.
+     * sides of the write). `resetStoredData()`'s private reference answers for the published one.
      */
     @OptIn(RevoktInternalApi::class)
     open fun exposes(prepared: PreparedGeneration): Boolean = snapshot.crlite?.prepared === prepared
 
-    /** Publishes [next]; `resetState()`'s private reference swaps a new `CRLITE` generation into the published one. */
+    /** Publishes [next]; `resetStoredData()`'s private reference swaps a new `CRLITE` generation into the published one. */
     open fun publish(next: GenerationSnapshot) {
         val visible = carry?.invoke(next) ?: next
         val hook = beforePublish

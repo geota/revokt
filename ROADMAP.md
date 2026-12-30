@@ -102,7 +102,7 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
 |---|---|---|---|
 | ✅ | Durable store | Filters kept on disk, crash-safe, locked between processes and content-addressed, loaded within §6.4's budget. ~~The C2SP mirror and the system cache as bootstrap-only sources~~ are cut by #218 | #287, #330, #340, #333, #372 |
 | ✅ | `RevoktTrustManager` and per-delegate trust managers | The trust manager a TLS client installs: it runs after the platform's, one per delegate for private CAs, with fresh evaluation, anchor refreshes and the acceptance memo Android's chain cleaner needs | #358, #368, #369, #370, #381, #431 |
-| ✅ | Lifecycle and readiness | `start()` and `close()` under one lock, the readiness future a handshake waits on for the first data, `resetState()` | #366, #367, #371, #449 |
+| ✅ | Lifecycle and readiness | `start()` and `close()` under one lock, the readiness future a handshake waits on for the first data, `resetStoredData()` | #366, #367, #371, #449 |
 | ✅ | Sync | Public `sync()`, the due-time gate every automatic sync shares, the seed re-checked without a fetching source | #356, #363, #426 |
 | ✅ | Operability | `state`, `status()`, events to listeners, `OBSERVE`, a `shadowPolicy` measured beside the enforced one, enforcement and policy replaced at runtime | #357, #359, #360, #361, #362 |
 | ✅ | Strict DER | A certificate that is not strict DER is rejected in every preset (`NOT_DER`), as webpki and Firefox do | #471 |

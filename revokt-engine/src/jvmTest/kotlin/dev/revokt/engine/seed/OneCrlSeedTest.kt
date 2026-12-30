@@ -553,7 +553,7 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `resetState() seeds the ONECRL part again into the fresh store`() {
+    fun `resetStoredData() seeds the ONECRL part again into the fresh store`() {
         val runtime = runtime(seed2())
         start(runtime)
         val before = runtime.snapshot.snapshot.generationEpoch

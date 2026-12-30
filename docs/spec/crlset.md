@@ -51,7 +51,7 @@ to 6 h; a fatal one rethrown after scheduling). The one `SyncResult` takes the f
 `INSTALLED` result's `sourceId`, `dataset`, `httpStatus` and `cause` as it has them, nulls included, else the first
 `UNCHANGED` with the last response's status; `installed` holds both, and the next sync is the earlier time. The
 due-time gate reads only the sources that sync (a CRLite channel alone is none), the CRLSet held due while its store
-step served no `live` generation or after a `resetState()`, until a sync of it succeeds; `signedSourceFailing` stays
+step served no `live` generation or after a `resetStoredData()`, until a sync of it succeeds; `signedSourceFailing` stays
 Remote Settings'. A CRLSet without Remote Settings polls alone. `close()`'s signal, which the loader's interrupt cannot
 lose, admits no CRLSet request after it, and a CRLSet install cancelled before its commit point (the last check of the
 signal, just before the publish) writes, publishes and flips nothing more, keeping a CRX it staged for reuse or prune;

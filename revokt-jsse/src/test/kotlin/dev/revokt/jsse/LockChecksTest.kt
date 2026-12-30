@@ -96,7 +96,7 @@ class LockChecksTest {
     fun `each Locked function throws without the factory lock and runs under it`() {
         val factory = revokt.factory
         val delegate = revokt.config.defaultDelegate
-        val resets = StateReset(revokt)
+        val resets = StoredDataReset(revokt)
         val takePending = Revokt::class.java.getDeclaredMethod("takePendingLocked").apply { isAccessible = true }
         assertTrue(!revokt.lock.isHeldByCurrentThread)
         assertGuardFails("TrustManagerFactory.purgeLocked") { factory.purgeLocked() }
@@ -104,7 +104,7 @@ class LockChecksTest {
         assertGuardFails("TrustManagerFactory.snapshotsLocked") { factory.snapshotsLocked(LinkedHashMap(), null) }
         assertGuardFails("SyncSchedule.firstQueuedLocked") { revokt.schedule.firstQueuedLocked(null) }
         assertGuardFails("SyncSchedule.takeLocked") { revokt.schedule.takeLocked() }
-        assertGuardFails("StateReset.takeLocked") { resets.takeLocked() }
+        assertGuardFails("StoredDataReset.takeLocked") { resets.takeLocked() }
         assertGuardFails("Revokt.takePendingLocked") { takePending.invoke(revokt) }
         revokt.lock.withLock {
             factory.purgeLocked()

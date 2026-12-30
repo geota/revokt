@@ -86,7 +86,7 @@ internal class SeedAges(
 }
 
 /**
- * `resetState()`'s clock, [nowMillis], with each part's last reading kept for its seed age, so that noting one reads no
+ * `resetStoredData()`'s clock, [nowMillis], with each part's last reading kept for its seed age, so that noting one reads no
  * clock that could throw once the swap committed.
  */
 internal class PartClocks(

@@ -505,7 +505,7 @@ class PreloadIndexWiringTest {
         revokt.awaitIntermediates()
         val installed = early.snapshotId()
         fetcher.failing = true
-        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS)
         // The reset's first sync, queued before it completed, has run once a later loader task has.
         checkNotNull(revokt.loader).submit {}.get(30, TimeUnit.SECONDS)
         assertNull(
@@ -545,7 +545,7 @@ class PreloadIndexWiringTest {
                 }
             }
         }
-        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS)
         checkNotNull(revokt.loader).submit {}.get(30, TimeUnit.SECONDS)
         assertNull(revokt.indexed?.snapshot?.preloadGenerationId)
         assertNotSame(assertNotNull(meanwhile), context.clientSessionContext)
@@ -558,7 +558,7 @@ class PreloadIndexWiringTest {
         revokt.start()
         val generation = revokt.awaitIntermediates()
         val installed = early.snapshotId()
-        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS)
         checkNotNull(revokt.loader).submit {}.get(30, TimeUnit.SECONDS)
         assertEquals(
             generation,

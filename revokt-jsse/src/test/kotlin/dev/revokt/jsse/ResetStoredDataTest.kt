@@ -59,14 +59,14 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * `resetState()`, `resetStateBlocking()` and `resetStateAsync()` as `Revokt` wires them (spec §4 `resetState`, test-plan
+ * `resetStoredData()`, `resetStoredDataBlocking()` and `resetStoredDataAsync()` as `Revokt` wires them (spec §4 `resetStoredData`, test-plan
  * (h)): `STARTED` only, a loader task that keeps `store.version` and `.lock`, re-serves the seed with the anchor
  * snapshots untouched, is never `NO_DATA` while the previous generation is
  * published, queues the first sync before it completes, completes on the I/O executor and is failed by `close()`. The
  * data side's rules (the delete, the swap, the empty snapshot) are `CrliteRuntimeResetTest`'s.
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
-class ResetStateTest {
+class ResetStoredDataTest {
     @TempDir
     lateinit var dir: Path
 
@@ -212,14 +212,14 @@ class ResetStateTest {
                 ).revocationEngine(StubEngine())
                 .build()
                 .also { opened += it }
-        assertFailsWith<IllegalStateException> { revokt.resetStateAsync() }
-        assertFailsWith<IllegalStateException> { revokt.resetStateBlocking() }
-        assertFailsWith<IllegalStateException> { runBlocking { revokt.resetState() } }
+        assertFailsWith<IllegalStateException> { revokt.resetStoredDataAsync() }
+        assertFailsWith<IllegalStateException> { revokt.resetStoredDataBlocking() }
+        assertFailsWith<IllegalStateException> { runBlocking { revokt.resetStoredData() } }
         revokt.start()
         revokt.close()
-        assertFailsWith<IllegalStateException> { revokt.resetStateAsync() }
-        assertFailsWith<IllegalStateException> { revokt.resetStateBlocking() }
-        assertFailsWith<IllegalStateException> { runBlocking { revokt.resetState() } }
+        assertFailsWith<IllegalStateException> { revokt.resetStoredDataAsync() }
+        assertFailsWith<IllegalStateException> { revokt.resetStoredDataBlocking() }
+        assertFailsWith<IllegalStateException> { runBlocking { revokt.resetStoredData() } }
     }
 
     @Test
@@ -231,7 +231,7 @@ class ResetStateTest {
         val first = revokt.evaluate(chain)
         revokt.evaluate(chain)
         val anchors = AnchorSnapshots.anchorMaterial(assertNotNull(tm.anchors).snapshot)
-        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS)
         val after = revokt.evaluate(chain)
         // The anchors are untouched; the id advances only as the reset unpublishes the preload set (spec §7.4).
         assertSame(anchors, AnchorSnapshots.anchorMaterial(assertNotNull(tm.anchors).snapshot))
@@ -270,7 +270,7 @@ class ResetStateTest {
         val revokt = seeded(held.seed).started()
         val seedId = revokt.crliteId()
         held.armed = true
-        val reset = revokt.resetStateAsync()
+        val reset = revokt.resetStoredDataAsync()
         held.awaitEntered()
         val during = AtomicReference<Verdict>()
         thread(name = "reset-handshake") { during.set(revokt.evaluate(chain)) }.join(30_000)
@@ -298,7 +298,7 @@ class ResetStateTest {
         // The start task's first sync succeeded just now: an automatic trigger is skipped.
         assertNull(revokt.syncIfDue().get(30, TimeUnit.SECONDS))
         fetcher.polled = CountDownLatch(1)
-        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS)
         assertTrue(fetcher.polled.await(30, TimeUnit.SECONDS), "the reset's first sync ran, with no sync() call")
     }
 
@@ -310,7 +310,7 @@ class ResetStateTest {
         val held = CountDownLatch(1).also { holds += it }
         fetcher.hold = held
         val polls = fetcher.polls.get()
-        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS)
         // The reset completed with its first sync queued; the sync() below finds it queued or running, never ended.
         val joined = revokt.syncAsync()
         assertTrue(fetcher.entered.await(30, TimeUnit.SECONDS), "the first sync ran")
@@ -366,7 +366,7 @@ class ResetStateTest {
         val failures = revokt.status().storeFailures
         backend.failing = true
         fetcher.polled = CountDownLatch(1)
-        val e = assertFailsWith<ExecutionException> { revokt.resetStateAsync().get(30, TimeUnit.SECONDS) }
+        val e = assertFailsWith<ExecutionException> { revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS) }
         assertIs<IOException>(assertIs<IllegalStateException>(e.cause).cause)
         assertEquals(seedId, revokt.crliteId(), "the live generation is kept")
         val verdict = revokt.evaluate(chain)
@@ -399,7 +399,10 @@ class ResetStateTest {
                     if (failing) throw thrown
                 }
                 armed.set(true)
-                val e = assertFailsWith<ExecutionException>(what) { revokt.resetStateAsync().get(30, TimeUnit.SECONDS) }
+                val e =
+                    assertFailsWith<ExecutionException>(
+                        what,
+                    ) { revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS) }
                 val cause = if (thrown is Error) e.cause else assertIs<IllegalStateException>(e.cause).cause
                 assertSame(thrown, cause, what)
                 assertEquals(exposed, ref.snapshot.crlite !== before, what)
@@ -424,7 +427,7 @@ class ResetStateTest {
         val before = revokt.crlite(revokt.evaluate(chain))
         assertFalse(before.fromSeed, "the stored synced generation is served")
         held.armed = true
-        val reset = revokt.resetStateAsync()
+        val reset = revokt.resetStoredDataAsync()
         held.awaitEntered()
         val during = AtomicReference<Verdict>()
         thread(name = "reset-handshake") { during.set(revokt.evaluate(chain)) }.join(30_000)
@@ -444,7 +447,7 @@ class ResetStateTest {
         val revokt = seeded(held.seed, engine = engine).started()
         val before = revokt.runtime.snapshot.snapshot.generationEpoch
         held.armed = true
-        val reset = revokt.resetStateAsync()
+        val reset = revokt.resetStoredDataAsync()
         held.awaitEntered()
         // close() fails the call, then interrupts the loader, which is waiting in the re-run's seed open.
         revokt.close()
@@ -457,17 +460,17 @@ class ResetStateTest {
     }
 
     @Test
-    fun `resetStateAsync completes on the io executor, and a second call during a reset joins it`() {
+    fun `resetStoredDataAsync completes on the io executor, and a second call during a reset joins it`() {
         val held = HeldSeed()
         val engine = CountingEngine()
         val revokt = seeded(held.seed, engine = engine).started()
-        val completedOn = revokt.resetStateAsync().thenApply { Thread.currentThread().name }
+        val completedOn = revokt.resetStoredDataAsync().thenApply { Thread.currentThread().name }
         assertTrue(completedOn.get(30, TimeUnit.SECONDS).startsWith("reset-io-"), completedOn.get())
         val prepares = engine.prepares.get()
         held.armed = true
-        val first = revokt.resetStateAsync()
+        val first = revokt.resetStoredDataAsync()
         held.awaitEntered()
-        val joined = revokt.resetStateAsync()
+        val joined = revokt.resetStoredDataAsync()
         held.held.countDown()
         first.get(30, TimeUnit.SECONDS)
         joined.get(30, TimeUnit.SECONDS)
@@ -479,7 +482,7 @@ class ResetStateTest {
         val held = HeldSeed()
         val revokt = seeded(held.seed).started()
         held.armed = true
-        val async = revokt.resetStateAsync()
+        val async = revokt.resetStoredDataAsync()
         held.awaitEntered()
         val blocking = AtomicReference<Throwable?>()
         val suspending = AtomicReference<Throwable?>()
@@ -487,9 +490,9 @@ class ResetStateTest {
             listOf(
                 thread(
                     name = "reset-blocking",
-                ) { blocking.set(runCatching { revokt.resetStateBlocking() }.exceptionOrNull()) },
+                ) { blocking.set(runCatching { revokt.resetStoredDataBlocking() }.exceptionOrNull()) },
                 thread(name = "reset-suspend") {
-                    suspending.set(runCatching { runBlocking { revokt.resetState() } }.exceptionOrNull())
+                    suspending.set(runCatching { runBlocking { revokt.resetStoredData() } }.exceptionOrNull())
                 },
             )
         // Both joined the held reset before close() runs: each is queued on the one pending future.
@@ -508,7 +511,7 @@ class ResetStateTest {
     }
 
     @Test
-    fun `resetStateBlocking on the loader thread throws instead of waiting for itself`() {
+    fun `resetStoredDataBlocking on the loader thread throws instead of waiting for itself`() {
         val thrown = AtomicReference<Throwable?>()
         val caught = CountDownLatch(1)
         val revokt = seeded().started()
@@ -519,25 +522,25 @@ class ResetStateTest {
 
                 override fun onStateChanged(state: RevoktState) {
                     if (Thread.currentThread().name.startsWith("revokt-loader")) {
-                        thrown.compareAndSet(null, runCatching { revokt.resetStateBlocking() }.exceptionOrNull())
+                        thrown.compareAndSet(null, runCatching { revokt.resetStoredDataBlocking() }.exceptionOrNull())
                         caught.countDown()
                     }
                 }
             },
         ) { it.run() }
         // The reset's publish, or its first sync's, is on the loader.
-        revokt.resetStateAsync().get(30, TimeUnit.SECONDS)
+        revokt.resetStoredDataAsync().get(30, TimeUnit.SECONDS)
         assertTrue(caught.await(30, TimeUnit.SECONDS), "a state published on the loader")
         val error = assertIs<IllegalStateException>(thrown.get())
         assertTrue("loader thread" in error.message.orEmpty(), error.message)
-        revokt.resetStateBlocking()
+        revokt.resetStoredDataBlocking()
         assertNotNull(revokt.crliteId())
     }
 
     @Test
     fun `the suspend form resets and returns once the seed is served again`() {
         val revokt = seeded().started()
-        runBlocking { revokt.resetState() }
+        runBlocking { revokt.resetStoredData() }
         assertNotNull(revokt.crliteId())
     }
 }

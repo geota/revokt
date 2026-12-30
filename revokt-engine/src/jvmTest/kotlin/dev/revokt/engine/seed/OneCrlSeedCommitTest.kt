@@ -34,7 +34,7 @@ import kotlin.test.assertTrue
  * onecrl.md §2's write everything, then publish once (B172, B178): the commit gate passes the archive whole before
  * either part writes, staging `CRLITE`'s verified attachments as unreferenced blobs that its install reads (the archive
  * is never read again), and the `ONECRL` part writes between `CRLITE`'s `prepare` and its publish, so that one publish
- * carries both datasets, at `start()` and at `resetState()`.
+ * carries both datasets, at `start()` and at `resetStoredData()`.
  */
 internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     /** A runtime over [scripted] started at [now], with its opens reset to 0. */
@@ -113,7 +113,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
     }
 
     @Test
-    fun `resetState() over an archive that fails after one attachment writes neither part, one blob unreferenced`() {
+    fun `a reset over an archive that fails after one attachment writes neither part, one blob unreferenced`() {
         val scripted = Scripted(seed2().bytes())
         val runtime = started(scripted)
         scripted.bytes = newer()
@@ -125,7 +125,7 @@ internal class OneCrlSeedCommitTest : OneCrlSeedFixture() {
         assertEquals(emptySet(), store.generationNames())
         assertEquals(emptySet(), oneCrlStore.generationNames())
         // A seed that does not load is a re-run that resolved with no generation: the empty snapshot (spec §4
-        // resetState()), never a part of the faulted archive.
+        // resetStoredData()), never a part of the faulted archive.
         assertNull(runtime.dataset(Dataset.CRLITE)?.generationId)
         assertNull(runtime.dataset(Dataset.ONECRL)?.generationId)
     }

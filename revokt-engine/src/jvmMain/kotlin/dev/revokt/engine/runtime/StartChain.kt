@@ -204,7 +204,7 @@ internal class BundledStep<T>(
     }
 
     /**
-     * `resetState()`'s empty snapshot (spec §4), `generationEpoch++`, with this file's generation and those of [beside]
+     * `resetStoredData()`'s empty snapshot (spec §4), `generationEpoch++`, with this file's generation and those of [beside]
      * where one loaded: a bundled file is never stored, so the reset deletes nothing of it (onecrl.md §3).
      */
     fun clear(vararg beside: BundledStep<*>) {

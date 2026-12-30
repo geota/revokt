@@ -132,8 +132,8 @@ class DenylistStartTest {
             assertEquals(RevoktLifecycle.STARTED, state.lifecycle, case)
             assertNull(state.dataStates[Dataset.DENYLIST], case)
             assertEquals(1, state.denylistWarnings().size, case)
-            // Sticky: still there after a resetState(), which re-runs the start task but not the denylist read.
-            revokt.resetStateBlocking()
+            // Sticky: still there after a resetStoredData(), which re-runs the start task but not the denylist read.
+            revokt.resetStoredDataBlocking()
             assertEquals(
                 1,
                 revokt.state.value
@@ -146,10 +146,10 @@ class DenylistStartTest {
     }
 
     @Test
-    fun `the generation is kept for the instance's life, a resetState that yields nothing included`() {
+    fun `the generation is kept for the instance's life, a resetStoredData that yields nothing included`() {
         val revokt = withDenylist(denylist().encodeToByteArray()) { started() }
         val before = revokt.state.value.dataStates[Dataset.DENYLIST]
-        revokt.resetStateBlocking()
+        revokt.resetStoredDataBlocking()
         val after = assertNotNull(revokt.state.value.dataStates[Dataset.DENYLIST])
         assertEquals(before?.generationId, after.generationId)
         assertEquals(before?.sourceTimestampMillis, after.sourceTimestampMillis)
@@ -360,7 +360,7 @@ class DenylistStartTest {
             val verdict = assertIs<Verdict.Rejected>(instance.evaluate(chain))
             assertEquals(Rule.DENYLIST, verdict.rejectingRule)
             assertEquals(listOf(expected), verdict.findings.filterIsInstance<Finding.PathHit>())
-            instance.resetStateBlocking()
+            instance.resetStoredDataBlocking()
             val after = assertIs<Verdict.Rejected>(instance.evaluate(chain))
             assertEquals(listOf(expected), after.findings.filterIsInstance<Finding.PathHit>())
             instance.close()

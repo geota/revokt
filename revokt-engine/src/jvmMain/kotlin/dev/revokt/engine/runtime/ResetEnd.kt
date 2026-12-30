@@ -20,7 +20,7 @@ import dev.revokt.engine.walker.restoreInterrupt
 import dev.revokt.safeLog
 
 /**
- * How [CrliteRuntime.reset] ended (spec §4 `resetState`): [failure] when it did not reset (a delete threw), which fails
+ * How [CrliteRuntime.reset] ended (spec §4 `resetStoredData`): [failure] when it did not reset (a delete threw), which fails
  * the call, and a fatal error it caught ([fatal]), which the binding rethrows once the call is completed.
  */
 @RevoktInternalApi
@@ -30,7 +30,7 @@ public class ResetEnd internal constructor(
 )
 
 /**
- * `resetState()`'s delete over [storage] ([StoreReset]): null once every key but `store.version` is gone, else the
+ * `resetStoredData()`'s delete over [storage] ([StoreReset]): null once every key but `store.version` is gone, else the
  * reset's end. A delete that throws stops it there, part-deleted: one store failure counted on [counters] and logged
  * at `WARN`, and [ResetEnd.failure] set, so nothing is re-run and the live generation is kept; a fatal one is also
  * [ResetEnd.fatal].
@@ -50,13 +50,13 @@ internal fun deleteForReset(
             ResetEnd(t, t)
         } else {
             counters.storeFailures(1)
-            logger.safeLog(LogLevel.WARN, "resetState(): a delete threw; the live generation is kept", t)
-            ResetEnd(IllegalStateException("resetState() could not delete the store (the cause is logged)", t))
+            logger.safeLog(LogLevel.WARN, "resetStoredData(): a delete threw; the live generation is kept", t)
+            ResetEnd(IllegalStateException("resetStoredData() could not delete the store (the cause is logged)", t))
         }
     }
 
 /**
- * `resetState()`'s end when its re-run yielded nothing and did not resolve: logged at `WARN` with [cause], and the call
+ * `resetStoredData()`'s end when its re-run yielded nothing and did not resolve: logged at `WARN` with [cause], and the call
  * failed with [fatal], else with an `IllegalStateException` over [cause]; the live generation is kept.
  */
 internal fun reloadFailed(
@@ -68,16 +68,16 @@ internal fun reloadFailed(
         firstFatal(fatal) {
             logger.safeLog(
                 LogLevel.WARN,
-                "resetState(): the reload did not resolve; the live generation is kept",
+                "resetStoredData(): the reload did not resolve; the live generation is kept",
                 cause,
             )
         }
-    val failure = IllegalStateException("resetState() could not reload the store (the cause is logged)", cause)
+    val failure = IllegalStateException("resetStoredData() could not reload the store (the cause is logged)", cause)
     return ResetEnd(first ?: failure, first)
 }
 
 /**
- * `resetState()`'s end when a swap into the published reference threw ([ResetRef.swapFailure]): logged at `WARN`, and
+ * `resetStoredData()`'s end when a swap into the published reference threw ([ResetRef.swapFailure]): logged at `WARN`, and
  * the call failed with [fatal], else with an `IllegalStateException` over [cause], whether or not handshakes read the
  * new snapshot by then.
  */
@@ -87,14 +87,16 @@ private fun swapFailed(
     fatal: Throwable?,
 ): ResetEnd {
     val first =
-        firstFatal(fatal) { logger.safeLog(LogLevel.WARN, "resetState(): publishing the reloaded store threw", cause) }
+        firstFatal(
+            fatal,
+        ) { logger.safeLog(LogLevel.WARN, "resetStoredData(): publishing the reloaded store threw", cause) }
     val failure =
-        IllegalStateException("resetState() could not publish the reloaded store (the cause is logged)", cause)
+        IllegalStateException("resetStoredData() could not publish the reloaded store (the cause is logged)", cause)
     return ResetEnd(first ?: failure, first)
 }
 
 /**
- * The end of `resetState()`'s re-run (spec §4) onto this, the published reference, in one write, `generationEpoch++`:
+ * The end of `resetStoredData()`'s re-run (spec §4) onto this, the published reference, in one write, `generationEpoch++`:
  * when [reloaded] holds a generation, every dataset as it holds it, and each of [owned] (the datasets the store holds,
  * whose files the reset deleted) that it does not hold dropped; when it holds none, the empty snapshot, which [clear]
  * publishes. A handshake that read the old snapshot finishes on the `CRLITE` generation it holds.
@@ -112,7 +114,7 @@ internal fun SnapshotRef.swapIn(
 }
 
 /**
- * `resetState()`'s private generation reference ([CrliteRuntime.reset]), which the re-run publishes to: a staging area,
+ * `resetStoredData()`'s private generation reference ([CrliteRuntime.reset]), which the re-run publishes to: a staging area,
  * so what only it holds is served to nobody. A publish that brings a new `CRLITE` generation (`CRLITE`'s install's,
  * before its pointer flip, with every other part already written into this reference, onecrl.md §2) is [swap]ped into
  * [public], the published reference, at once: that swap is the reset's commit ([committed]).

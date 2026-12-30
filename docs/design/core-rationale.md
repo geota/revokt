@@ -55,7 +55,7 @@ passes by construction.
 - **`http` on Android.** Android's `HttpsURLConnection` answers a 407 from the VM-global `Authenticator.getDefault()`
   with no per-connection suppression (§10 residual 12), which is why the OkHttp fetcher is preferred.
 - **`cache(null)` on the OkHttp fetcher.** A consumer disk cache would serve the first ETag-less request, on a fresh
-  install or after `resetState()`, from its own max-age.
+  install or after `resetStoredData()`, from its own max-age.
 
 ## 5.1 Common flow
 

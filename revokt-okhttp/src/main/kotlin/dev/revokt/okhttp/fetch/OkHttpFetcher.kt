@@ -50,7 +50,7 @@ import javax.net.ssl.SSLSocketFactory
  *   factory), paired with a plain trust manager, cannot be told from the platform's.
  * - **Forced:** `followRedirects(false)` and `followSslRedirects(false)`, so a 3xx is returned unfollowed (§7.1);
  *   `authenticator(NONE)`, `cookieJar(NO_COOKIES)` and `cache(null)`, so no consumer disk cache serves a request that
- *   carries no `If-None-Match` (a fresh install, after `resetState()`) from its own `max-age`.
+ *   carries no `If-None-Match` (a fresh install, after `resetStoredData()`) from its own `max-age`.
  * - **Inherited, consumer-owned:** proxy, proxy selector and proxy authenticator, dns, connection pool and dispatcher,
  *   `certificatePinner`, and the application and network interceptors, which see every revokt request: the consumer
  *   must not attach credential-adding interceptors to the base client.

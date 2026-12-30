@@ -250,7 +250,7 @@ internal class SeedLoader(
     channel: CrliteChannel? = null,
     private val serve: ((StoredGeneration, UpdaterRecord?) -> DatasetGeneration?)? = null,
     crliteStore: StoreLayout? = null,
-    /** `close()`'s cancellation every [load] checks by default before each write (`resetState()`'s OneCRL part). */
+    /** `close()`'s cancellation every [load] checks by default before each write (`resetStoredData()`'s OneCRL part). */
     private val cancelled: () -> Boolean = { false },
 ) {
     private val dataset: Dataset = store.dataset
@@ -353,7 +353,7 @@ internal class SeedLoader(
         refused: MutableSet<String> = HashSet(),
     ): SeedLoad =
         Attempt(nowMillis, unloadable, excluded, faults, cancelled, sync, read, refused).run().also { load ->
-            // A fatal cause any load of the read met is the logical load's: resetState() reports it (#563 review).
+            // A fatal cause any load of the read met is the logical load's: resetStoredData() reports it (#563 review).
             val cause = (load as? SeedLoad.Failed)?.cause ?: (load as? SeedLoad.Unreadable)?.cause
             if (cause != null && isFatal(cause)) (read as? SeedRead.Read)?.noteFatal(cause)
         }
@@ -1164,7 +1164,7 @@ internal class SeedLoader(
                     val detail = "the install failed: $result"
                     // A cancelled install (spec §5.1 outcome (i)) is no seed fault: Failed, not served, not logged.
                     // Nor is a fatal error: it stays Failed with its cause, never an unreadable seed, so it stops
-                    // resetState()'s publish (#563 review). CRLite's up to and in prepare keeps store.md's reading.
+                    // resetStoredData()'s publish (#563 review). CRLite's up to and in prepare keeps store.md's reading.
                     val fatal = result.cause?.let(::isFatal) == true
                     val kept = result.cause is InstallCancelled || (fatal && (oneCrl || result.prepared))
                     if (!result.served && result.failure != SyncFailure.STORE_FAILED && !kept) {
