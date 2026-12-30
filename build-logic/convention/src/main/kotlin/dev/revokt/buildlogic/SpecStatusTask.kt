@@ -26,7 +26,9 @@ import java.util.Locale
  * spec's §11 deliverables (docs/spec/revokt-spec.md) against the test tree, written to docs/dev/status.md. In check mode the committed file must be current and the implemented-fixture
  * count may not decrease (a ratchet, CONTRIBUTING §3).
  *
- * Test names carry `<list> (<id>)`, e.g. `walker (k) same-key decoy with garbage signature` (CONTRIBUTING §6).
+ * Test names carry `<list> (<id>)`, e.g. `walker (k) same-key decoy with garbage signature` (CONTRIBUTING §6). A test
+ * that covers only some of its row's columns says `<list> (<id>, part)`; a row with no other test is listed in part and
+ * is not counted as implemented (#162).
  */
 abstract class SpecStatusTask : DefaultTask() {
     /** The normative core: the §11 milestone table. */
@@ -89,13 +91,16 @@ abstract class SpecStatusTask : DefaultTask() {
         var total = 0
         for ((list, ids) in sections) {
             val done = ids.filter { id -> implementedNames.any { it.startsWith("${list.name} ($id)") } }
+            val inPart = ids.filter { id -> id !in done && implementedNames.any { it.startsWith("${list.name} ($id, part)") } }
             implementedTotal += done.size
             total += ids.size
-            sb.appendLine("## ${list.name} fixtures: ${done.size} / ${ids.size} implemented")
+            val partCount = if (inPart.isEmpty()) "" else ", ${inPart.size} in part"
+            sb.appendLine("## ${list.name} fixtures: ${done.size} / ${ids.size} implemented$partCount")
             sb.appendLine()
             for (id in ids) {
                 val mark = if (id in done) "x" else " "
-                sb.appendLine("- [$mark] ($id)")
+                val part = if (id in inPart) ", in part" else ""
+                sb.appendLine("- [$mark] ($id)$part")
             }
             sb.appendLine()
         }
