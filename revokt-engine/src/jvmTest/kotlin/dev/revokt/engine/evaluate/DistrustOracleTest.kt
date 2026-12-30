@@ -202,24 +202,31 @@ class DistrustOracleTest : NoPathFixtures() {
         // With no path in date every presented certificate is tested by L1 and L2 (onecrl.md §4 "In date").
         val beside = setOf(Rule.ONECRL).filter { !oracle.inDate && ways.any(Way::listed) }
         val base = Outcome(strict[plain.reported], plain.rules + beside, plain.asked.map(strict::get))
+        val taken =
+            setOfNotNull(
+                Rule.PATH_BUDGET_EXCEEDED.takeIf { oracle.spent },
+                Rule.NOT_DER.takeIf { hidden(ways, named, oracle, base.rules, dates) },
+            )
+        if (taken.isEmpty()) return base
         // With no path reported a condition was tested on none (§4.1). Every rule already fired stays.
         val open = setOfNotNull(Rule.POLICY_UNCHECKED.takeIf { asked != null })
-        val spent = if (oracle.spent) open + Rule.PATH_BUDGET_EXCEEDED else emptySet()
-        if (strict.size ==
-            ways.size
-        ) {
-            return if (oracle.spent) Outcome(NO_PATH, base.rules + spent, base.asked) else base
-        }
+        return Outcome(NO_PATH, base.rules + open + taken, base.asked)
+    }
 
+    /** Whether a hit is hidden above a loose certificate of [ways], beside what [oracle] says and the rules [fired]. */
+    private fun hidden(
+        ways: List<Way>,
+        named: Boolean,
+        oracle: Oracle,
+        fired: Set<Rule>,
+        dates: Boolean,
+    ): Boolean {
+        if (ways.all { it.strict }) return false
         val own = named && !ways[0].strict && !oracle.answered
-        val hidden =
-            (own && Rule.DISTRUST in ways[0].adds(emptySet(), dates)) ||
-                (
-                    !oracle.inDate && !oracle.spent &&
-                        hides(ways.filter { it.placed }.map { it.inDate to it.adds(base.rules, dates) })
-                )
-        if (!hidden && !oracle.spent) return base
-        return Outcome(NO_PATH, base.rules + open + spent + setOf(Rule.NOT_DER).filter { hidden }, base.asked)
+        if (own && Rule.DISTRUST in ways[0].adds(emptySet(), dates)) return true
+        // A spent budget leaves no second search.
+        if (oracle.inDate || oracle.spent) return false
+        return hides(ways.filter { it.placed }.map { it.inDate to it.adds(fired, dates) })
     }
 
     /** The rules a path adds to those [fired]. */
