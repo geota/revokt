@@ -377,6 +377,7 @@ class DistrustOracleTest : NoPathFixtures() {
     /** Every combination of strict ones, or with [loose] those of which some, not all, are not strict DER. */
     private fun each(
         loose: Boolean = false,
+        modes: List<Mode> = Mode.entries,
         check: (List<Way>, Mode) -> Unit,
     ) {
         val flags = listOf(false, true)
@@ -387,7 +388,7 @@ class DistrustOracleTest : NoPathFixtures() {
             flags.flatMap { listed ->
                 flags.map { Way(true, it, listed, false) } + Way(true, false, listed, false, placed = false)
             }
-        for (mode in Mode.entries) {
+        for (mode in modes) {
             // The platform is asked about strict paths only.
             fun with(ways: List<Way>) =
                 if (loose) ways + ways.filter { !it.accepted }.map { it.copy(strict = false) } else ways
@@ -406,9 +407,22 @@ class DistrustOracleTest : NoPathFixtures() {
         assertEquals(62_244, compare(loose = false))
     }
 
+    // The same combinations with certificates that are not strict DER: one test for each mode, since all of them in one
+    // test come near the time limit on a slow machine.
+
     @Test
-    fun `a certificate that is not strict DER hides no dated root, in every such combination`() {
-        assertTrue(compare(loose = true) > 50_000)
+    fun `a certificate that is not strict DER hides no dated root, where the platform names a path`() {
+        assertEquals(30_816, compare(loose = true, modes = listOf(Mode.NAMED)))
+    }
+
+    @Test
+    fun `a certificate that is not strict DER hides no dated root, where the platform fails`() {
+        assertEquals(56_832, compare(loose = true, modes = listOf(Mode.FAILS)))
+    }
+
+    @Test
+    fun `a certificate that is not strict DER hides no dated root, where there is no host`() {
+        assertEquals(56_832, compare(loose = true, modes = listOf(Mode.NO_HOST)))
     }
 
     @Test
@@ -421,9 +435,10 @@ class DistrustOracleTest : NoPathFixtures() {
     private fun compare(
         loose: Boolean,
         decoys: Boolean = false,
+        modes: List<Mode> = Mode.entries,
     ): Int {
         var compared = 0
-        each(loose) { ways, mode ->
+        each(loose, modes) { ways, mode ->
             if (decoys && ways.size == PATHS) return@each
             for ((asked, chains) in conditions) {
                 val at = "$mode $asked $ways"
