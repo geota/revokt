@@ -948,15 +948,13 @@ test ([onecrl.md](onecrl.md) §4), and also when neither has a generation. Two r
   test clears it, so a throw leaves it set. With no path it does not fire: the path's own rule speaks (`NO_ISSUER`, for example).
 
 Only the root is tested, as Firefox, Chrome and the JDK do. A dated root that is an intermediate on the path, cross-signed by a root with
-no date, is no hit. An unreadable certificate between the leaf and the root takes nothing from the answer, where the root is an anchor of the snapshot. A leaf that is itself
+no date, is no hit. An unreadable certificate between the leaf and the root takes nothing from the answer. A leaf that is itself
 the anchor is held against its own date.
 
 **A full test** is of an aggregated path in date (onecrl.md §4 "In date"), whose leaf can be read and whose last certificate is the root
 the path ends at. The walker's paths and the PKIX fallback's always end at an anchor of the snapshot. The last certificate of a path the
 platform or the caller named counts as its root when it is such an anchor by canonical subject and key, or is self-signed: subject
-and issuer are one name, by their bytes or in canonical form, its own key verifies it, and every link of the path verifies, as with a root that one Android `<domain-config>` alone trusts. So
-the list a server sent, returned by a trust manager as its path, does not end at an unrelated self-signed certificate at its end. A link whose algorithm the verifier does not support, a Merkle Tree Certificate's
-among them, does not verify. A path that ends at an anchor costs no signature check, and any other at most one for each of its certificates, up to the first that fails (`PlacedRootTest`). Any other last certificate can be an issuer whose own issuer was
+and issuer are one name, by their bytes or in canonical form, and its own key verifies it, as with a root that one Android `<domain-config>` alone trusts. The path itself is trusted, not verified (§10 residual 20). Any other last certificate can be an issuer whose own issuer was
 left out, and that one can be a dated root (`DistrustPlatformTest`). A path that ends at a preload certificate has no root to test. A hit
 on a root that is known stands beside a test that is not full, of a path out of date for example, and both rules then fire. A last
 certificate that is not known to be the root is no hit, whatever date its key has.
@@ -2265,8 +2263,8 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      the platform may have validated the first. The cross-certificate is real: its issuer signed that name and key. A
      condition that holds for every root and position leaves only a path with no such key.
      A condition judges the path the trust manager names, so a custom one must return the path it verified, never the list the server
-     sent ([trust-managers.md](trust-managers.md) "What a delegate returns"). revokt sees through such a list only where it ends at no anchor of the store: a server that
-     appends a public root of the store to its chain still has that one taken for the root, by a condition, the dates and an exemption by anchor. A key hash names one encoding: the holder of a blocked root's key can write it in another, which counts only where the
+     sent ([trust-managers.md](trust-managers.md) "What a delegate returns"). revokt trusts that list and does not verify it: a delegate that returns the server's list lets the
+     server choose the root that a condition, the dates and an exemption see, with a public root or a self-signed certificate of its own at the end. A key hash names one encoding: the holder of a blocked root's key can write it in another, which counts only where the
      platform names that copy as the root. Conscrypt names its store's copy.
      A last certificate that the platform names counts as a root of the store by name and key, not by its bytes (§4.2). So where a platform names the
      server's own copy of a root, an exemption for every root but that one lifts under it, since the copy has another hash (§4.3). And

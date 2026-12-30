@@ -101,19 +101,16 @@ class NamedRootErrorTest : NoPathFixtures() {
                 Triple("all of them", exempting.distrusting(Conditions.P256_ISSUERS), dates) to
                     setOf(Rule.POLICY_UNCHECKED, Rule.DISTRUST_UNCHECKED),
             )
-        for (failing in listOf(own, under, end)) {
-            for ((asks, unchecked) in asking) {
-                val (who, policy, snapshot) = asks
-                val at = "$who, ${failing.label}"
-                assertEquals(emptySet(), run(null, policy, snapshot).verdict.rules - Rule.NO_SCTS, at)
-                assertEquals(emptyList(), errors(run(null, policy, snapshot).verdict), at)
-                val v = run(failing, policy, snapshot).verdict
-                assertEquals(unchecked, v.rules - Rule.NO_SCTS, at)
-                assertEquals(emptyList(), v.findings.filterIsInstance<Finding.Exempted>(), at)
-                assertEquals(listOf(error), errors(v), at)
-            }
-            assertEquals(emptyList(), errors(run(failing, RevoktPolicy.DEFAULT).verdict), "nobody asked")
+        for ((asks, unchecked) in asking) {
+            val (who, policy, snapshot) = asks
+            assertEquals(emptySet(), run(null, policy, snapshot).verdict.rules - Rule.NO_SCTS, who)
+            assertEquals(emptyList(), errors(run(null, policy, snapshot).verdict), who)
+            val v = run(own, policy, snapshot).verdict
+            assertEquals(unchecked, v.rules - Rule.NO_SCTS, who)
+            assertEquals(emptyList(), v.findings.filterIsInstance<Finding.Exempted>(), who)
+            assertEquals(listOf(error), errors(v), who)
         }
+        assertEquals(emptyList(), errors(run(own, RevoktPolicy.DEFAULT).verdict), "nobody asked")
     }
 
     @Test

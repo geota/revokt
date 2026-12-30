@@ -3136,11 +3136,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `RevoktHostnameVerifiers` in revokt-jsse, as it knows socket factories.
 - 2026-12-29 (builder, private CA guide; for the maintainer to confirm): **the example asks over OCSP alone and refuses when it gets no answer (B310).** The guide's delegate trusts the private root only, sets `NO_FALLBACK`, so a failed lookup never becomes a CRL
   download, and leaves soft fail to the caller: soft fail also accepts a revoked certificate whenever somebody blocks the lookup. The cost: an app that copies the example as it is cannot connect while the responder is down. The page says so beside the option.
-- 2026-12-29 (agent, #646; for the maintainer to confirm): **a named path that ends at no anchor of the snapshot has a known root only when every link verifies (B292).** Before, a self-signed last certificate was enough, so a trust manager
-  that returns the server's list let the server choose the root. The root's own signature is checked first, then the links from the leaf up, and the first failure ends it: at most one check for each certificate, and none on a path that
-  ends at an anchor, as Android's own do but for a root of one `<domain-config>`. A link the verifier does not support fails too, a Merkle Tree Certificate's included: under a private root that the snapshot lacks, such a chain now gets
-  `DISTRUST_UNCHECKED`, and `POLICY_UNCHECKED` under a condition on issuers. A list that ends at an anchor is still not checked, so a server that appends a public root still chooses it: checking that would cost every handshake its
-  signatures, and only a delegate that breaks its contract needs it (§10 residual 20).
+- 2026-12-29 (team lead, #646; for the maintainer to confirm): **what a delegate must return is documented, not checked (B292).** revokt trusts the path that the platform or the caller names, so a trust manager that returns the
+  server's list lets the server choose the root. #646 asked for a check that every link verifies where the last certificate is no anchor of the snapshot. It was built and taken out, for two reasons. It stops only a server that does not
+  know of it, since one public root appended to the list passes. And an honest chain under a private root that the snapshot lacks, with a link the verifier does not support, a Merkle Tree Certificate's for one, would get
+  `DISTRUST_UNCHECKED` or `POLICY_UNCHECKED`. Checking in full, on paths that end at an anchor too, would cost up to one signature check for each link on every handshake where something asks for the root, for a delegate that breaks
+  its contract. The root rule stays: an anchor by name and key, or self-signed. The contract is in trust-managers.md, android.md, §10 residual 20, the guide and the KDoc.
 - 2026-12-29 (agent, #675; for the maintainer to confirm): **a verifier's throw while a named root is worked out is added to the findings when the verdict is made (B293).** The answer is lazy and asked from three places, the last of
   them an exemption, after the other findings are collected. So the decision keeps it, and hands it on when another path is reported. It stands beside any that the walk met, as those stand beside each other. The shadow shares
   the decision, so it shows the finding also when only the enforced policy asked.

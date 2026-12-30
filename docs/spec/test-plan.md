@@ -1374,8 +1374,7 @@ tests; **live checks** are informational.
     both in the shadow too; dates of an unrelated root beside a refused path → the report and its anchor's exemptions as before; a OneCRL
     hit lifted by a path the platform refuses → accepted with `DISTRUST_UNCHECKED`; two clean alternatives, the store's refused →
     rejected; the platform's own path not strict DER and dated, beside
-    one it refuses, an expired one or one it accepts with an allowed OneCRL hit → `NOT_DER`; the server's list with an unrelated self-signed certificate at its end, named as the path → unchecked, `POLICY_UNCHECKED` under a
-    condition, and `DISTRUST` where the platform verifies the path to the dated root; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
+    one it refuses, an expired one or one it accepts with an allowed OneCRL hit → `NOT_DER`; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
     that is neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date →
     no hit and no anchor for an exemption; a dated path in place of a clean one, itself listed by the denylist, OneCRL or a CRLSet →
     that rule too; a delegate that leaves a dated root out → a hit when it verifies the whole path, else unchecked;
@@ -1391,9 +1390,8 @@ tests; **live checks** are informational.
   - `DistrustOldStoreTest` [real certificates]: SSL.com's root cross-signed by Entrust G2, on a store without it → rejected; with
     the preload's or the server's other certificate of the root → accepted.
   - `PlacedRootTest`: which last certificate is a root: an anchor by name and key with nothing verified; a self-issued one its key
-    verifies, its name in one encoding or two, at the end of links that all verify; one link that does not, or a certificate that cannot be read → none, and nothing
-    verified after it; any other, or a verifier that throws → none.
-  - `NamedRootErrorTest`: a verifier that throws for the root's own signature or for a link, asked by a condition, the dates, a compiled exemption and all three →
+    verifies, its name in one encoding or two; any other, or a verifier that throws → none.
+  - `NamedRootErrorTest`: a verifier that throws for the root's own signature, asked by a condition, the dates, a compiled exemption and all three →
     one `VerifierError`, and the root not known; nobody asks → none; the shadow alone asks → in its verdict alone; another path reported, the platform's path set aside, a `verifiedPath` → one.
   - `DistrustLoadTest`, `DistrustStartTest`: each malformed file → `SEED_UNREADABLE` with `dataset = DISTRUST` and no generation, the
     denylist loaded beside it, and the reverse; absent → no generation and no warning.

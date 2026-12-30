@@ -50,10 +50,10 @@ import okio.ByteString.Companion.toByteString
  * fallback validated any other. After a re-walk a path aggregated must be in date too.
  * [confirms] asks the platform about [reportedPath] (spec §4.1 "On Android"), and is null when the platform or the
  * caller verified that path, or the platform names no path. [placed] says whether the last certificate of
- * [reportedPath] is the root it ends at ([NamedPath.placed]), which a condition (§4.1) and the distrust dates (§4.2) ask: a path of the walker's
+ * [reportedPath] is the root it ends at ([NamedRoot.placed]), which a condition (§4.1) and the distrust dates (§4.2) ask: a path of the walker's
  * or the fallback's always ends at an anchor of the index.
  * [setAside] is a path the platform named that was not used, since it is not strict DER, for the distrust dates.
- * [rootError] is what the verifier threw when either was asked for its root, null until then ([NamedPath.error]).
+ * [rootError] is what the verifier threw when either was asked for its root, null until then ([NamedRoot.error]).
  * [mtc]: [reportedPath] is an [mtcPath] that the platform or the caller verified, whose keys and serial are here though
  * step 7 does not ask CRLite.
  */
@@ -371,8 +371,8 @@ private class Decider(
     /** The step-4 path of [notDerPath], when that is the one. */
     private var setAside: SetAside? = null
 
-    /** The path step 4's platform named, used or set aside. */
-    private var named: NamedPath? = null
+    /** The end of the path step 4's platform named, used or set aside. */
+    private var named: NamedRoot? = null
 
     /** The leaf's failing keyability clause, once step 3 found it outside the profile (B139): it is walked, never queried. */
     private var unkeyable: KeyabilityClause? = null
@@ -467,10 +467,10 @@ private class Decider(
         val issuers = ders.drop(1).map(CertificateParser::parse)
         val read = issuers.map { (it as? CertificateParse.Parsed)?.certificate }
         val certs = listOf(leaf) + read.map { it?.let(MatchKeys::of) }
-        val path = NamedPath(listOf(parses[0]) + read, index, context.verifier).also { named = it }
+        val root = NamedRoot((listOf(parses[0]) + read).last(), index, context.verifier).also { named = it }
         issuers.withIndex().firstNotNullOfOrNull { (i, r) -> derViolation(r, ders[i + 1]) }?.let {
             notDerPath = it
-            setAside = SetAside(it, certs) { path.placed }
+            setAside = SetAside(it, certs) { root.placed }
             return null
         }
         val key = if (ders.size == 1) leaf.spkiHash else certs[1]?.spkiHash
@@ -480,7 +480,7 @@ private class Decider(
                 pathsFound = 1
                 reportedPath = certs
                 mtc = mtcPath(certs)
-                placed = { path.placed }
+                placed = { root.placed }
                 // On a PLATFORM chain the re-walk is step 5's walk, over the presented certificates read only then.
                 rewalk = Rewalk({ presented(leaf) }, reads, index, context, memo, question, afterPreload = false)
             },
