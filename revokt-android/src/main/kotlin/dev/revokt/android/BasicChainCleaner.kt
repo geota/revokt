@@ -44,7 +44,8 @@ import javax.security.auth.x500.X500Principal
  * is a [CertificateException] (with the same message), an empty chain is one too (OkHttp's `removeFirst()` throws
  * `NoSuchElementException`), and the unused host argument is dropped. And a self-signed anchor ends the path whatever its
  * `basicConstraints` are, as in OkHttp 4.12: OkHttp 5 tests them against the path, and where they are too low appends the
- * same root until it throws (B322). `PlainDelegateChainTest` runs it against OkHttp 5.5.1's and 4.12's own classes.
+ * same root until it throws (B322). As in OkHttp, the path is this class's own and may not be the one the delegate accepted
+ * the chain by: no date is looked at here, for one, and the delegate names no path to compare it with. `PlainDelegateChainTest` runs it against OkHttp 5.5.1's and 4.12's own classes.
  *
  * Starting from the leaf, each step takes an anchor that signed the last certificate, by issuer name and signature, and
  * appends it unless the chain is that one anchor; a self-signed anchor ends the path. Without one, it takes the first

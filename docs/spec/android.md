@@ -79,7 +79,7 @@ refuses with `IllegalArgumentException`, a plain one, and the class then takes t
   is the path the cleaner builds (`PlainDelegateChainTest`, its differential rows against OkHttp 5.5.1, and against 4.12
   for every chain whose signers are CAs with no `pathLenConstraint`). One difference: a self-signed anchor ends the path whatever its basic constraints
   are, as in 4.12, where OkHttp 5 refuses the chain as too long if they are below the path (`PlainDelegateChainTest`, a root of
-  `pathLenConstraint` 0 over its own key rollover certificate or an intermediate, and a root without basicConstraints). `anchors` are those of the trust manager's anchor
+  `pathLenConstraint` 0 over its own key rollover certificate or an intermediate, and a root without basicConstraints). As in OkHttp the path is the cleaner's own, and may not be the one the delegate accepted the chain by. `anchors` are those of the trust manager's anchor
   snapshot (§5.1 "Anchor snapshot"), or `getAcceptedIssuers()` read at the call before the trust manager has one, and
   a throw from that read is a `CertificateException` (`PlainDelegateChainTest`). The path is built in every lifecycle
   state and under every `Enforcement`, since the return value is flow step 1's (`PlainDelegateChainTest`).
