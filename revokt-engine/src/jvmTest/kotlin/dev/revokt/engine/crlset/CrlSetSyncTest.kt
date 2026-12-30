@@ -7,8 +7,8 @@ import dev.revokt.ChromeCrlSet
 import dev.revokt.Dataset
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.ClientResult
 import dev.revokt.engine.fetch.ScriptedFetcher
 import dev.revokt.engine.fetch.assertFailed
@@ -84,8 +84,8 @@ class CrlSetSyncTest {
         val ok = client.updateCheck("10968")
         assertNull(ok.assertOk())
         assertEquals(204, ok.httpStatus)
-        client.updateCheck(null).assertFailed(SyncFailure.UPDATE_CHECK, "no live version")
-        client.updateCheck("").assertFailed(SyncFailure.UPDATE_CHECK, "no live version")
+        client.updateCheck(null).assertFailed(SyncStopReason.UPDATE_CHECK, "no live version")
+        client.updateCheck("").assertFailed(SyncStopReason.UPDATE_CHECK, "no live version")
     }
 
     @Test
@@ -121,12 +121,12 @@ class CrlSetSyncTest {
             )
         for (location in refused) {
             val (client, fetcher) = client { redirect(location) }
-            client.updateCheck("1").assertFailed(SyncFailure.UPDATE_CHECK, "Location")
+            client.updateCheck("1").assertFailed(SyncStopReason.UPDATE_CHECK, "Location")
             assertEquals(1, fetcher.requests.size, location)
         }
         // Missing or doubled.
-        client { redirect() }.first.updateCheck("1").assertFailed(SyncFailure.UPDATE_CHECK, "0 Location")
-        client { redirect(crx, crx) }.first.updateCheck("1").assertFailed(SyncFailure.UPDATE_CHECK, "2 Location")
+        client { redirect() }.first.updateCheck("1").assertFailed(SyncStopReason.UPDATE_CHECK, "0 Location")
+        client { redirect(crx, crx) }.first.updateCheck("1").assertFailed(SyncStopReason.UPDATE_CHECK, "2 Location")
         // A mirror's domain is allowed only once configured.
         val mirror =
             ChromeCrlSet.FULL
@@ -135,17 +135,17 @@ class CrlSetSyncTest {
                 .build()
         val url = "https://crx.mirror.example/a.crx3"
         assertEquals(url, client(mirror) { redirect(url) }.first.updateCheck("1").assertOk())
-        client(mirror) { redirect(crx) }.first.updateCheck("1").assertFailed(SyncFailure.UPDATE_CHECK, "HOST")
+        client(mirror) { redirect(crx) }.first.updateCheck("1").assertFailed(SyncStopReason.UPDATE_CHECK, "HOST")
     }
 
     @Test
     fun `any other answer to the check, a failed fetch included, is UPDATE_CHECK`() {
         for (status in listOf(200, 301, 303, 304, 307, 404, 500)) {
-            val failed = client { response(status) }.first.updateCheck("1").assertFailed(SyncFailure.UPDATE_CHECK)
+            val failed = client { response(status) }.first.updateCheck("1").assertFailed(SyncStopReason.UPDATE_CHECK)
             assertEquals(status, failed.httpStatus)
         }
         val boom = IllegalStateException("boom")
-        val threw = client { throw boom }.first.updateCheck("1").assertFailed(SyncFailure.UPDATE_CHECK, "threw")
+        val threw = client { throw boom }.first.updateCheck("1").assertFailed(SyncStopReason.UPDATE_CHECK, "threw")
         assertEquals(boom, threw.cause)
         // A body over the check's cap.
         val big = ByteArray((RevoktLimits.MAX_JSON_BYTES + 1).toInt())
@@ -155,7 +155,7 @@ class CrlSetSyncTest {
                 big,
                 "Location" to crx,
             )
-        }.first.updateCheck("1").assertFailed(SyncFailure.UPDATE_CHECK, "cap")
+        }.first.updateCheck("1").assertFailed(SyncStopReason.UPDATE_CHECK, "cap")
     }
 
     @Test
@@ -172,12 +172,16 @@ class CrlSetSyncTest {
             client { response(404) }
                 .first
                 .fetchCrx(crx)
-                .assertFailed(SyncFailure.CRX_FETCH)
+                .assertFailed(SyncStopReason.CRX_FETCH)
                 .httpStatus,
         )
-        client { throw IllegalStateException("boom") }.first.fetchCrx(crx).assertFailed(SyncFailure.CRX_FETCH, "threw")
+        client {
+            throw IllegalStateException(
+                "boom",
+            )
+        }.first.fetchCrx(crx).assertFailed(SyncStopReason.CRX_FETCH, "threw")
         val over = ByteArray((RevoktLimits.MAX_CRX_BYTES + 1).toInt())
-        client { response(200, over) }.first.fetchCrx(crx).assertFailed(SyncFailure.CRX_FETCH, "cap")
+        client { response(200, over) }.first.fetchCrx(crx).assertFailed(SyncStopReason.CRX_FETCH, "cap")
         // A raised cap takes the larger body.
         val raised = crlSetClient(ChromeCrlSet.FULL, ScriptedFetcher { response(200, over) }, over.size.toLong())
         assertEquals(over.size, raised.fetchCrx(crx).assertOk().size)
@@ -188,7 +192,7 @@ class CrlSetSyncTest {
         val waited = client { response(204, ByteArray(0), "Retry-After" to "60") }.first.updateCheck("1")
         assertEquals(60_000L, waited.backoffMillis)
         val failed = client { response(503, ByteArray(0), "Backoff" to "120") }.first.updateCheck("1")
-        assertEquals(120_000L, failed.assertFailed(SyncFailure.UPDATE_CHECK).backoffMillis)
+        assertEquals(120_000L, failed.assertFailed(SyncStopReason.UPDATE_CHECK).backoffMillis)
         val found =
             client {
                 response(
@@ -217,7 +221,7 @@ class CrlSetSyncTest {
 
         f.serve(CrlSetFixture.crx(99))
         val older = f.sync(CrlSetFixture.NOW + 1).result
-        assertEquals(SyncFailure.ROLLBACK_REFUSED, older.failure)
+        assertEquals(SyncStopReason.ROLLBACK_REFUSED, older.stopReason)
         assertEquals(Dataset.CRLSET, older.dataset)
         assertEquals("100", f.live()!!.generationId)
 
@@ -263,7 +267,7 @@ class CrlSetSyncTest {
         val older = "https://dl.google.com/old/crl-set.crx3"
         f.serve(CrlSetFixture.crx(100), older)
         f.check = { response(302, ByteArray(0), "Location" to older) }
-        assertEquals(SyncFailure.ROLLBACK_REFUSED, f.sync(CrlSetFixture.NOW + 1).result.failure)
+        assertEquals(SyncStopReason.ROLLBACK_REFUSED, f.sync(CrlSetFixture.NOW + 1).result.stopReason)
         assertEquals("101", f.live()!!.generationId)
     }
 
@@ -282,7 +286,7 @@ class CrlSetSyncTest {
         assertEquals(1, f.fetcher.requests.count { it.url == CrlSetFixture.CRX_URL })
         // And with none loaded, a 204 is UPDATE_CHECK.
         val fresh = CrlSetFixture().apply { check = { response(204) } }
-        assertEquals(SyncFailure.UPDATE_CHECK, fresh.sync().result.failure)
+        assertEquals(SyncStopReason.UPDATE_CHECK, fresh.sync().result.stopReason)
     }
 
     @Test
@@ -295,14 +299,14 @@ class CrlSetSyncTest {
                 TestZip().apply { add(CrxArchive.MANIFEST, TestCrlSet.manifest(), TestZip.STORED) }.bytes(),
             ).bytes()
         val steps =
-            listOf<Pair<SyncFailure, () -> Unit>>(
-                SyncFailure.UPDATE_CHECK to { f.check = { response(500) } },
-                SyncFailure.CRX_FETCH to {
+            listOf<Pair<SyncStopReason, () -> Unit>>(
+                SyncStopReason.UPDATE_CHECK to { f.check = { response(500) } },
+                SyncStopReason.CRX_FETCH to {
                     f.check = { response(302, ByteArray(0), "Location" to CrlSetFixture.CRX_URL) }
                     f.crxs.clear()
                 },
-                SyncFailure.CRX_INVALID to { f.serve(unsigned.bytes()) },
-                SyncFailure.CRLSET_MALFORMED to { f.serve(noCrlSet) },
+                SyncStopReason.CRX_INVALID to { f.serve(unsigned.bytes()) },
+                SyncStopReason.CRLSET_MALFORMED to { f.serve(noCrlSet) },
             )
         var now = CrlSetFixture.NOW
         for ((i, step) in steps.withIndex()) {
@@ -311,7 +315,7 @@ class CrlSetSyncTest {
             // Each sync waits out the backoff the one before wrote.
             now += 7L * 60 * 60 * 1_000
             val run = f.sync(now)
-            assertEquals(failure, run.result.failure, "${run.result}")
+            assertEquals(failure, run.result.stopReason, "${run.result}")
             assertEquals(SyncOutcome.FAILED, run.result.outcome)
             assertEquals(Dataset.CRLSET, run.result.dataset)
             val source = f.updater()!!.sources.getValue("chrome-crlset")
@@ -337,7 +341,7 @@ class CrlSetSyncTest {
                 .backoffUntilMillis,
         )
         val skipped = f.sync(CrlSetFixture.NOW + 30_000).result
-        assertEquals(SyncFailure.BACKOFF, skipped.failure)
+        assertEquals(SyncStopReason.BACKOFF, skipped.stopReason)
         assertEquals(1, f.checks().size)
     }
 
@@ -349,7 +353,7 @@ class CrlSetSyncTest {
         // An interrupted install of 105 left the watermark ahead of the served generation.
         f.store.writeUpdater(f.updater()!!.copy(watermarkMillis = 105), CrlSetFixture.NOW)
         f.serve(CrlSetFixture.crx(104))
-        assertEquals(SyncFailure.ROLLBACK_REFUSED, f.sync(CrlSetFixture.NOW + 1).result.failure)
+        assertEquals(SyncStopReason.ROLLBACK_REFUSED, f.sync(CrlSetFixture.NOW + 1).result.stopReason)
         // A relabelled source over the same store reads the same dataset floor.
         val mirror =
             CrlSetFixture(
@@ -360,7 +364,7 @@ class CrlSetSyncTest {
                     .build(),
             )
         mirror.serve(CrlSetFixture.crx(104))
-        assertEquals(SyncFailure.ROLLBACK_REFUSED, mirror.sync(CrlSetFixture.NOW + 2).result.failure)
+        assertEquals(SyncStopReason.ROLLBACK_REFUSED, mirror.sync(CrlSetFixture.NOW + 2).result.stopReason)
         // At the watermark it installs (Firefox's strict <).
         mirror.serve(CrlSetFixture.crx(105))
         assertEquals(SyncOutcome.INSTALLED, mirror.sync(CrlSetFixture.NOW + 3).result.outcome)
@@ -379,13 +383,13 @@ class CrlSetSyncTest {
             val f = CrlSetFixture(storage)
             storage.readFails += target
             val ordinary = f.sync(CrlSetFixture.NOW + 1)
-            assertEquals(SyncFailure.STORE_FAILED, ordinary.result.failure, key)
+            assertEquals(SyncStopReason.STORE_FAILED, ordinary.result.stopReason, key)
             assertEquals(1, ordinary.storeFailures, key)
             assertTrue(f.sync.unresolved)
             storage.fault = { OutOfMemoryError("injected") }
             storage.readFails += target
             val fatal = f.sync(CrlSetFixture.NOW + 2)
-            assertEquals(SyncFailure.INTERNAL_ERROR, fatal.result.failure, key)
+            assertEquals(SyncStopReason.INTERNAL_ERROR, fatal.result.stopReason, key)
             assertTrue(f.sync.unresolved)
             assertTrue(f.fetcher.requests.isEmpty(), "nothing fetched while unresolved")
             assertNull(fatal.updater, "nothing written")
@@ -415,7 +419,7 @@ class CrlSetSyncTest {
         storage.readFails += "crlset/full/generations/${pointer.previous}"
         val f = CrlSetFixture(storage)
         val fatal = f.sync(CrlSetFixture.NOW + 2)
-        assertEquals(SyncFailure.INTERNAL_ERROR, fatal.result.failure)
+        assertEquals(SyncStopReason.INTERNAL_ERROR, fatal.result.stopReason)
         assertEquals(1, fatal.storeFailures, "the malformed live, counted before the fatal read; the fatal read is not")
         // The next re-read resolves on previous and counts the malformed live no second time.
         f.check = { response(204) }
@@ -441,7 +445,7 @@ class CrlSetSyncTest {
         f.sync.recover()
         assertTrue(f.sync.servedNoLive, "recovery fell to previous")
         f.check = { response(500) }
-        assertEquals(SyncFailure.UPDATE_CHECK, f.sync(at).result.failure)
+        assertEquals(SyncStopReason.UPDATE_CHECK, f.sync(at).result.stopReason)
         assertEquals(at, f.updater()!!.datasetLastSuccessAtMillis)
         assertTrue(f.sync.servedNoLive, "a failed attempt keeps the hold whatever the stamp")
         // A successful one clears it.
@@ -485,7 +489,7 @@ class CrlSetSyncTest {
             f.serve(CrlSetFixture.crx(100))
             val run = f.sync()
             assertTrue(f.fetcher.requests.isEmpty(), "read $admissionRead: no request reached the fetcher")
-            assertEquals(SyncFailure.INTERNAL_ERROR, run.result.failure, "${run.result}")
+            assertEquals(SyncStopReason.INTERNAL_ERROR, run.result.stopReason, "${run.result}")
             assertTrue(run.result.cause is dev.revokt.engine.update.InstallCancelled, "${run.result.cause}")
             assertNull(f.updater(), "nothing written")
         }

@@ -10,7 +10,7 @@ import dev.revokt.LogLevel
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.denylist.BundledLoad
 import dev.revokt.engine.denylist.BundledLoader
@@ -128,7 +128,7 @@ internal class StartPasses(
         val serves =
             load is SeedLoad.Installed || load is SeedLoad.Adopted || (load as? SeedLoad.Failed)?.served == true
         return SeedLoad.Failed(
-            SyncFailure.INTERNAL_ERROR,
+            SyncStopReason.INTERNAL_ERROR,
             "stopped by a fatal error",
             fatal,
             serves,

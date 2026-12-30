@@ -6,7 +6,7 @@ package dev.revokt.engine.fetch
 import dev.revokt.CrliteChannel
 import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import okio.ByteString.Companion.toByteString
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -54,7 +54,7 @@ class RecordsAndAttachmentsTest {
         client(ScriptedFetcher { error("the record check fetches nothing") }).checkRecords(records.map(::json), channel)
 
     private fun rejected(vararg records: String) {
-        val failed = check(*records).assertFailed(SyncFailure.SCHEMA_REJECTED)
+        val failed = check(*records).assertFailed(SyncStopReason.SCHEMA_REJECTED)
         assertNull(failed.httpStatus)
     }
 
@@ -227,7 +227,7 @@ class RecordsAndAttachmentsTest {
         val compats = List(cap + 1) { record(id = "c$it", channel = "compat") }
         assertEquals(cap, check(*(defaults + compats).toTypedArray()).assertOk().size)
         check(*(defaults + compats).toTypedArray(), channel = CrliteChannel.COMPAT)
-            .assertFailed(SyncFailure.TOO_MANY_RECORDS)
+            .assertFailed(SyncStopReason.TOO_MANY_RECORDS)
         val raised = FetchLimits(maxChangesetRecords = cap + 1)
         val ok =
             client(ScriptedFetcher { error("unused") }, limits = raised)
@@ -270,17 +270,17 @@ class RecordsAndAttachmentsTest {
         val flipped = body.copyOf().also { it[0] = (it[0] + 1).toByte() }
         client(ScriptedFetcher { response(200, flipped) })
             .fetchAttachment(crlite(), BASE)
-            .assertFailed(SyncFailure.ATTACHMENT_MISMATCH, "SHA-256 differs")
+            .assertFailed(SyncStopReason.ATTACHMENT_MISMATCH, "SHA-256 differs")
         client(ScriptedFetcher { response(200, body.copyOf(body.size - 1)) })
             .fetchAttachment(crlite(), BASE)
-            .assertFailed(SyncFailure.ATTACHMENT_MISMATCH, "signed size")
+            .assertFailed(SyncStopReason.ATTACHMENT_MISMATCH, "signed size")
         client(ScriptedFetcher { response(200, body + 0) })
             .fetchAttachment(crlite(), BASE)
-            .assertFailed(SyncFailure.ATTACHMENT_FETCH, "bytes, cap")
+            .assertFailed(SyncStopReason.ATTACHMENT_FETCH, "bytes, cap")
         // The right bytes under a wrong signed hash fail too.
         client(ScriptedFetcher { response(200, body) })
             .fetchAttachment(crlite(sha256 = "0".repeat(64)), BASE)
-            .assertFailed(SyncFailure.ATTACHMENT_MISMATCH, "SHA-256 differs")
+            .assertFailed(SyncStopReason.ATTACHMENT_MISMATCH, "SHA-256 differs")
         // An empty attachment is checked the same way.
         val empty = ByteArray(0).toByteString().sha256().hex()
         assertEquals(
@@ -299,18 +299,18 @@ class RecordsAndAttachmentsTest {
         val failed =
             client(fetcher)
                 .fetchAttachment(crlite(size = RevoktLimits.MAX_FILTER_BYTES + 1), BASE)
-                .assertFailed(SyncFailure.ATTACHMENT_OVER_CAP)
+                .assertFailed(SyncStopReason.ATTACHMENT_OVER_CAP)
         assertEquals(0, fetcher.requests.size)
         // At the cap the fetch runs, capped at the signed size.
         client(fetcher)
             .fetchAttachment(crlite(size = RevoktLimits.MAX_FILTER_BYTES), BASE)
-            .assertFailed(SyncFailure.ATTACHMENT_MISMATCH, "signed size")
+            .assertFailed(SyncStopReason.ATTACHMENT_MISMATCH, "signed size")
         assertEquals(RevoktLimits.MAX_FILTER_BYTES, fetcher.requests.single().maxBodyBytes)
         // A raised cap admits it.
         val raised = FetchLimits(maxFilterBytes = RevoktLimits.MAX_FILTER_BYTES + 1)
         client(fetcher, limits = raised)
             .fetchAttachment(crlite(size = RevoktLimits.MAX_FILTER_BYTES + 1), BASE)
-            .assertFailed(SyncFailure.ATTACHMENT_MISMATCH, "signed size")
+            .assertFailed(SyncStopReason.ATTACHMENT_MISMATCH, "signed size")
         assertEquals(2, fetcher.requests.size)
     }
 
@@ -319,16 +319,16 @@ class RecordsAndAttachmentsTest {
         val failed =
             client(ScriptedFetcher { response(401, headers = arrayOf("Retry-After" to "3")) })
                 .fetchAttachment(crlite(), BASE)
-                .assertFailed(SyncFailure.ATTACHMENT_FETCH, "status ")
+                .assertFailed(SyncStopReason.ATTACHMENT_FETCH, "status ")
         assertEquals(401 to 3_000L, failed.httpStatus to failed.backoffMillis)
         client(
             ScriptedFetcher {
                 response(302)
             },
-        ).fetchAttachment(crlite(), BASE).assertFailed(SyncFailure.ATTACHMENT_FETCH, "status ")
+        ).fetchAttachment(crlite(), BASE).assertFailed(SyncStopReason.ATTACHMENT_FETCH, "status ")
         client(ScriptedFetcher { throw IllegalStateException() })
             .fetchAttachment(crlite(), BASE)
-            .assertFailed(SyncFailure.ATTACHMENT_FETCH, "the fetcher")
+            .assertFailed(SyncStopReason.ATTACHMENT_FETCH, "the fetcher")
         assertTrue(crlite().toString().contains(hash))
     }
 

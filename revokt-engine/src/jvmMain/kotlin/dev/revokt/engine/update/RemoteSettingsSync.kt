@@ -14,9 +14,9 @@ import dev.revokt.RevoktLimits
 import dev.revokt.RevoktLogger
 import dev.revokt.RevoktWarning
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.fetch.ChangesListing
 import dev.revokt.engine.fetch.ChangesetVerifier
@@ -86,7 +86,7 @@ internal class RemoteSettingsSync(
      * 5. The source's one backoff and count from the sync's outcome, written into each dataset's `updater.json` with
      *    that dataset's own fields (an install's record again only when they changed).
      *
-     * `SyncResult.installed` lists every dataset installed; `outcome`, `failure`, `httpStatus` and `cause` are the first
+     * `SyncResult.installed` lists every dataset installed; `outcome`, `stopReason`, `httpStatus` and `cause` are the first
      * `FAILED` dataset's in order, else the first `SKIPPED` dataset's, else `INSTALLED` when any dataset installed and
      * `UNCHANGED` otherwise, with the last response's status; `dataset` names the dataset they come from, null for
      * `INSTALLED`, `UNCHANGED` and a whole-sync `SKIPPED`. Each dataset's `CAP_NEAR_LIMIT` warnings follow the poll's.
@@ -240,7 +240,7 @@ internal class RemoteSettingsSync(
             if (d.unresolved) storeFailures += d.recover(now, if (seeded) seedRead() else null)
             if (d.unresolved) {
                 logger.safeLog(LogLevel.WARN, "$sourceId ${d.store.root}: the store read is still unresolved")
-                ends[d] = Ended(d, stopped(SyncFailure.STORE_FAILED, d.dataset, null, null), null, threw = true)
+                ends[d] = Ended(d, stopped(SyncStopReason.STORE_FAILED, d.dataset, null, null), null, threw = true)
                 return null
             }
             return try {
@@ -261,9 +261,9 @@ internal class RemoteSettingsSync(
             loaded: LoadedUpdater?,
             t: Throwable,
         ): Ended {
-            val result = stopped(SyncFailure.INTERNAL_ERROR, d.dataset, null, t)
+            val result = stopped(SyncStopReason.INTERNAL_ERROR, d.dataset, null, t)
             loaded ?: return Ended(d, result, null, threw = true)
-            val record = UpdaterTransitions.after(loaded.record, sourceId, SyncFailure.INTERNAL_ERROR, now)
+            val record = UpdaterTransitions.after(loaded.record, sourceId, SyncStopReason.INTERNAL_ERROR, now)
             return Ended(d, result, DatasetRun(result, loaded.storeFailures, record, false, null), threw = false)
         }
 
@@ -274,9 +274,9 @@ internal class RemoteSettingsSync(
         ): Ended {
             val fatal = isFatal(t)
             if (!fatal) storeFailures++
-            val failure = if (fatal) SyncFailure.INTERNAL_ERROR else SyncFailure.STORE_FAILED
-            logger.safeLog(LogLevel.WARN, "$sourceId ${d.store.root}: $failure: reading updater.json threw", t)
-            return Ended(d, stopped(failure, d.dataset, null, t), null, threw = true)
+            val stopReason = if (fatal) SyncStopReason.INTERNAL_ERROR else SyncStopReason.STORE_FAILED
+            logger.safeLog(LogLevel.WARN, "$sourceId ${d.store.root}: $stopReason: reading updater.json threw", t)
+            return Ended(d, stopped(stopReason, d.dataset, null, t), null, threw = true)
         }
 
         /**
@@ -285,17 +285,17 @@ internal class RemoteSettingsSync(
          */
         private fun backedOff(loaded: Map<DatasetSync, LoadedUpdater?>): SyncRun {
             val records = loaded.values.filterNotNull().map { it.record }
-            val source = UpdaterTransitions.sourceAfter(records, sourceId, SyncFailure.BACKOFF, now, null)
+            val source = UpdaterTransitions.sourceAfter(records, sourceId, SyncStopReason.BACKOFF, now, null)
             var first: UpdaterRecord? = null
             for ((d, updater) in loaded) {
                 storeFailures += updater?.storeFailures ?: continue
-                val next = UpdaterTransitions.after(updater.record, sourceId, SyncFailure.BACKOFF, now)
+                val next = UpdaterTransitions.after(updater.record, sourceId, SyncStopReason.BACKOFF, now)
                 val kept = write(d, patched(next, source))
                 // A SKIPPED/BACKOFF sync is a completed attempt (B10): each other dataset's seed gate opens on it too.
                 if (kept != null && d.dataset != Dataset.CRLITE) d.openSeedGate(kept)
                 if (d == datasets.first()) first = kept
             }
-            return SyncRun(stopped(SyncFailure.BACKOFF, null, null, null), storeFailures, first)
+            return SyncRun(stopped(SyncStopReason.BACKOFF, null, null, null), storeFailures, first)
         }
 
         /**
@@ -313,7 +313,7 @@ internal class RemoteSettingsSync(
                 (
                     counted.firstOrNull { it.outcome == SyncOutcome.FAILED }
                         ?: counted.firstOrNull { it.outcome == SyncOutcome.SKIPPED }
-                )?.failure
+                )?.stopReason
             val source = UpdaterTransitions.sourceAfter(records, sourceId, failure, now, serverBackoff)
             var first: UpdaterRecord? = null
             for (e in ordered) {
@@ -393,7 +393,7 @@ internal class RemoteSettingsSync(
                 .installed(installed)
                 .sourceId(sourceId)
                 .dataset(first?.dataset)
-                .failure(first?.failure)
+                .stopReason(first?.stopReason)
                 // The first FAILED or SKIPPED dataset's status, else the last response's (§7.1).
                 .httpStatus(
                     if (first !=
@@ -408,20 +408,20 @@ internal class RemoteSettingsSync(
                 .build()
         }
 
-        /** A sync or dataset that stopped with [failure] before it fetched anything. */
+        /** A sync or dataset that stopped with [stopReason] before it fetched anything. */
         private fun stopped(
-            failure: SyncFailure,
+            stopReason: SyncStopReason,
             dataset: Dataset?,
             httpStatus: Int?,
             cause: Throwable?,
         ): SyncResult =
             SyncResult
                 .Builder()
-                .outcome(failure.outcome)
+                .outcome(stopReason.outcome)
                 .atMillis(now)
                 .sourceId(sourceId)
                 .dataset(dataset)
-                .failure(failure)
+                .stopReason(stopReason)
                 .httpStatus(httpStatus)
                 .cause(cause)
                 .build()

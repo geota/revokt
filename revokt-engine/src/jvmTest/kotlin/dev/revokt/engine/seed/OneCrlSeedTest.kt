@@ -13,8 +13,8 @@ import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.evaluate.dataStates
 import dev.revokt.engine.fetch.client
@@ -256,7 +256,7 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
         storage.failWrite = { if ("/blobs/" in it && it.startsWith("crlite/")) java.io.IOException("full") else null }
         val (crlite, one) = loadBoth(seed2())
         val failed = assertIs<SeedLoad.Failed>(crlite, "$crlite")
-        assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, failed.stopReason)
         assertEquals("$oneTs", installed(one).generationId, "the archive verified whole: the OneCRL part loads")
     }
 
@@ -484,7 +484,7 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
                 assertSame(cause, (read as SeedRead.Read).fatal, "classified fatal: noted on the read")
             } else {
                 val failed = assertIs<SeedLoad.Failed>(load, "$load")
-                assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+                assertEquals(SyncStopReason.STORE_FAILED, failed.stopReason)
                 assertSame(cause, failed.cause, "the inner cause, not the wrapper")
             }
         }
@@ -535,7 +535,7 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
         val chain = chain(refused = setOf(name))
         val load = oneCrlLoader(SeedSource.of { ByteArrayInputStream(bytes) }, chain = chain).load(now, sync = true)
         val failed = assertIs<SeedLoad.Failed>(load, "$load")
-        assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, failed.stopReason)
         assertTrue("does not serve" in failed.detail, failed.detail)
         assertEquals("garbage", storage.inner.read("onecrl/all/current")?.decodeToString())
     }
@@ -597,7 +597,7 @@ internal class OneCrlSeedTest : OneCrlSeedFixture() {
         assertFalse(state.warnings.any { it.dataset == Dataset.CRLITE }, "${state.warnings}")
         val recheck = runtime.syncStep(now + hour).result
         assertEquals(SyncOutcome.FAILED, recheck.outcome)
-        assertEquals(SyncFailure.SEED_UNREADABLE, recheck.failure)
+        assertEquals(SyncStopReason.SEED_UNREADABLE, recheck.stopReason)
         assertEquals(Dataset.ONECRL, recheck.dataset)
     }
 

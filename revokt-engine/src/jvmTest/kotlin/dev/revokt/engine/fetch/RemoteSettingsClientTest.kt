@@ -7,7 +7,7 @@ import dev.revokt.Dataset
 import dev.revokt.FetchResponse
 import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.json.JsonString
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,7 +71,7 @@ class RemoteSettingsClientTest {
         )) {
             client(
                 ScriptedFetcher { ok(body) },
-            ).pollChanges().assertFailed(SyncFailure.CHANGESET_MALFORMED)
+            ).pollChanges().assertFailed(SyncStopReason.CHANGESET_MALFORMED)
         }
         // Other buckets and malformed neighbours do not count.
         assertEquals(
@@ -160,7 +160,7 @@ class RemoteSettingsClientTest {
         val fetcher = ScriptedFetcher { response(304) }
         client(fetcher)
             .fetchChangeset(1793980622465, 1793900000000, ifNoneMatch = false)
-            .assertFailed(SyncFailure.CHANGESET_FETCH, "status 304")
+            .assertFailed(SyncStopReason.CHANGESET_FETCH, "status 304")
         val request = fetcher.requests.single()
         assertEquals("$changesetUrl?_expected=1793980622465&_since=1793900000000", request.url)
         assertEquals(mapOf("User-Agent" to "revokt"), request.headers)
@@ -171,10 +171,10 @@ class RemoteSettingsClientTest {
     fun `a 304 to a request without If-None-Match is FAILED`() {
         client(ScriptedFetcher { response(304) })
             .fetchChangeset(1, null)
-            .assertFailed(SyncFailure.CHANGESET_FETCH, "status ")
+            .assertFailed(SyncStopReason.CHANGESET_FETCH, "status ")
         client(
             ScriptedFetcher { response(304) },
-        ).pollChanges().assertFailed(SyncFailure.CHANGESET_FETCH, "status ")
+        ).pollChanges().assertFailed(SyncStopReason.CHANGESET_FETCH, "status ")
     }
 
     @Test
@@ -187,7 +187,7 @@ class RemoteSettingsClientTest {
             val failed =
                 client(
                     fetcher,
-                ).fetchChangeset(1, null).assertFailed(SyncFailure.CHANGESET_FETCH, "status ")
+                ).fetchChangeset(1, null).assertFailed(SyncStopReason.CHANGESET_FETCH, "status ")
             assertEquals(status, failed.httpStatus)
             assertEquals(1, fetcher.requests.size, "status $status: one request, no redirect followed")
         }
@@ -197,8 +197,8 @@ class RemoteSettingsClientTest {
     fun `_expected and _since must be integers of at least 0 before they enter a query string`() {
         val fetcher = ScriptedFetcher { ok(changeset) }
         val c = client(fetcher)
-        c.fetchChangeset(-1, null).assertFailed(SyncFailure.CHANGESET_FETCH, "not integers")
-        c.fetchChangeset(1, -1).assertFailed(SyncFailure.CHANGESET_FETCH, "not integers")
+        c.fetchChangeset(-1, null).assertFailed(SyncStopReason.CHANGESET_FETCH, "not integers")
+        c.fetchChangeset(1, -1).assertFailed(SyncStopReason.CHANGESET_FETCH, "not integers")
         assertEquals(0, fetcher.requests.size)
         c.fetchChangeset(0, 0).assertOk()
         assertEquals("$changesetUrl?_expected=0&_since=0", fetcher.requests.single().url)
@@ -222,7 +222,7 @@ class RemoteSettingsClientTest {
         )) {
             client(
                 ScriptedFetcher { ok(body) },
-            ).fetchChangeset(1, null).assertFailed(SyncFailure.CHANGESET_MALFORMED)
+            ).fetchChangeset(1, null).assertFailed(SyncStopReason.CHANGESET_MALFORMED)
         }
     }
 
@@ -232,20 +232,20 @@ class RemoteSettingsClientTest {
         val failed =
             client(ScriptedFetcher { response(200, over) })
                 .fetchChangeset(1, null)
-                .assertFailed(SyncFailure.CHANGESET_FETCH, "bytes, cap")
+                .assertFailed(SyncStopReason.CHANGESET_FETCH, "bytes, cap")
         assertEquals(200, failed.httpStatus)
         client(
             ScriptedFetcher {
                 response(200, over)
             },
-        ).pollChanges().assertFailed(SyncFailure.CHANGESET_FETCH, "bytes, cap")
+        ).pollChanges().assertFailed(SyncStopReason.CHANGESET_FETCH, "bytes, cap")
         // At the cap exactly the body is parsed (and here fails as JSON, not as a size).
         val atCap = ByteArray(RevoktLimits.MAX_JSON_BYTES.toInt()) { ' '.code.toByte() }
         client(
             ScriptedFetcher {
                 response(200, atCap)
             },
-        ).fetchChangeset(1, null).assertFailed(SyncFailure.CHANGESET_MALFORMED)
+        ).fetchChangeset(1, null).assertFailed(SyncStopReason.CHANGESET_MALFORMED)
     }
 
     @Test
@@ -258,12 +258,12 @@ class RemoteSettingsClientTest {
                     .userAgent(ua)
                     .build()
             val c = client(fetcher, source)
-            c.pollChanges().assertFailed(SyncFailure.CHANGESET_FETCH, "holds a CR or LF")
-            c.fetchChangeset(1, 2).assertFailed(SyncFailure.CHANGESET_FETCH, "holds a CR or LF")
+            c.pollChanges().assertFailed(SyncStopReason.CHANGESET_FETCH, "holds a CR or LF")
+            c.fetchChangeset(1, 2).assertFailed(SyncStopReason.CHANGESET_FETCH, "holds a CR or LF")
             c
                 .fetchX5u(
                     "https://content-signature-2.cdn.mozilla.net/x.chain",
-                ).assertFailed(SyncFailure.X5U_FETCH, "holds a CR or LF")
+                ).assertFailed(SyncStopReason.X5U_FETCH, "holds a CR or LF")
             assertEquals(0, fetcher.requests.size)
         }
         // Other control characters are the fetcher's to refuse; a tab is a legal header character.
@@ -284,7 +284,7 @@ class RemoteSettingsClientTest {
             val failed =
                 client(ScriptedFetcher { throw thrown })
                     .fetchChangeset(1, null)
-                    .assertFailed(SyncFailure.CHANGESET_FETCH, "the fetcher")
+                    .assertFailed(SyncStopReason.CHANGESET_FETCH, "the fetcher")
             assertSame(thrown, failed.cause)
             assertNull(failed.httpStatus)
         }
@@ -404,7 +404,7 @@ class RemoteSettingsClientTest {
         client(
             fetcher,
             limits = raised,
-        ).fetchChangeset(1, null).assertFailed(SyncFailure.CHANGESET_MALFORMED)
+        ).fetchChangeset(1, null).assertFailed(SyncStopReason.CHANGESET_MALFORMED)
         assertEquals(RevoktLimits.MAX_JSON_BYTES * 2, fetcher.requests.single().maxBodyBytes)
     }
 }

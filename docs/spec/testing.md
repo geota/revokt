@@ -122,7 +122,7 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
     when it is one, or whose own status is another;
   - `AlgorithmIdMismatch`: a negative `certIndex`;
   - `EngineError`: producer `ENGINE` with no `engineName`;
-  - `SyncResult`: a `failure` set unless the outcome is `SKIPPED` or `FAILED`, missing when it is one, or of the other
+  - `SyncResult`: a `stopReason` set unless the outcome is `SKIPPED` or `FAILED`, missing when it is one, or of the other
     outcome;
   - `FetchRequest`: a negative `maxBodyBytes`, or a `timeoutMillis` that is not positive.
 

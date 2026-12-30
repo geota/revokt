@@ -3,7 +3,7 @@
 
 package dev.revokt.engine.update
 
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.store.SourceRecord
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.store.UpdaterRecord
@@ -130,7 +130,7 @@ class SyncRulesTest {
             UpdaterTransitions.after(
                 before,
                 RS,
-                SyncFailure.CHANGESET_FETCH,
+                SyncStopReason.CHANGESET_FETCH,
                 now,
                 noneLoaded = true,
             )
@@ -144,7 +144,7 @@ class SyncRulesTest {
             UpdaterTransitions.after(
                 before,
                 RS,
-                SyncFailure.ROLLBACK_REFUSED,
+                SyncStopReason.ROLLBACK_REFUSED,
                 now,
             )
         assertEquals(before.watermarkMillis, after.watermarkMillis)

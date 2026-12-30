@@ -9,8 +9,8 @@ import dev.revokt.Dataset
 import dev.revokt.LogLevel
 import dev.revokt.MozillaRemoteSettings
 import dev.revokt.RevoktLimits
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.ok
 import dev.revokt.engine.fetch.response
@@ -58,7 +58,7 @@ internal class PreloadInstallTest : PreloadFixture() {
         bundle = bundleOf()
         val server = preloadServer()
         server.overrides["$base/"] = { response(500) }
-        preloadSync(server).assert(SyncFailure.ATTACHMENT_BASE)
+        preloadSync(server).assert(SyncStopReason.ATTACHMENT_BASE)
         assertEquals(0, server.bundleFetches())
         assertEquals(emptyList(), server.attachmentFetches())
         assertTrue(recording.messages.any { (level, m) -> level == LogLevel.WARN && "no attachment base" in m })
@@ -88,12 +88,12 @@ internal class PreloadInstallTest : PreloadFixture() {
     @Test
     fun `a generation file write that throws is STORE_FAILED, and an OutOfMemoryError there INTERNAL_ERROR`() {
         storage.failWrite = { if ("/generations/" in it) IllegalStateException("write") else null }
-        preloadSync(preloadServer()).assert(SyncFailure.STORE_FAILED)
+        preloadSync(preloadServer()).assert(SyncStopReason.STORE_FAILED)
         assertNull(preloadLive())
         assertNull(generation(Dataset.INTERMEDIATES).generationId)
         storage.failWrite = { if ("/generations/" in it) OutOfMemoryError("test") else null }
         val run = preloadSync(preloadServer(), now = ts + day)
-        run.assert(SyncFailure.INTERNAL_ERROR)
+        run.assert(SyncStopReason.INTERNAL_ERROR)
         assertIs<OutOfMemoryError>(run.result.cause)
         assertNull(generation(Dataset.INTERMEDIATES).generationId)
         // Nothing was deleted: the blobs stay for the next attempt.
@@ -104,7 +104,7 @@ internal class PreloadInstallTest : PreloadFixture() {
     fun `a generation file over the cap is never written, and the sync is STORE_FAILED`() {
         pres = (1..300).map { pre(it) }
         val small = IntermediatesDatasetSync.layout(storage, 1_000, 8_192)
-        preloadSync(preloadServer(), store = small).assert(SyncFailure.STORE_FAILED)
+        preloadSync(preloadServer(), store = small).assert(SyncStopReason.STORE_FAILED)
         assertTrue(small.generationNames().isEmpty())
         assertTrue(recording.messages.any { (level, m) -> level == LogLevel.WARN && "raise maxJsonBytes" in m })
     }
@@ -113,7 +113,7 @@ internal class PreloadInstallTest : PreloadFixture() {
     fun `a flip that fails after the publish is STORE_FAILED, and the next sync re-flips, UNCHANGED`() {
         bundle = bundleOf()
         storage.failWrite = { if (it.endsWith("intermediates/all/current")) IllegalStateException("flip") else null }
-        preloadSync(preloadServer()).assert(SyncFailure.STORE_FAILED)
+        preloadSync(preloadServer()).assert(SyncStopReason.STORE_FAILED)
         // The snapshot holds the generation and its set; the pointer does not name it.
         assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
         assertEquals(3, preloadSet().certificates.size)
@@ -151,15 +151,15 @@ internal class PreloadInstallTest : PreloadFixture() {
         val served = { stored: StoredGeneration -> dataset().serve(stored, null) }
         // The serve refuses it: STORE_FAILED, nothing published.
         val refused = assertIs<InstallResult.Failed>(install(file) { null })
-        assertEquals(SyncFailure.STORE_FAILED to false, refused.failure to refused.served)
+        assertEquals(SyncStopReason.STORE_FAILED to false, refused.stopReason to refused.served)
         assertEquals(epoch, snapshot.snapshot.generationEpoch)
         // A serve that throws a fatal error: INTERNAL_ERROR, nothing published.
         val fatal = assertIs<InstallResult.Failed>(install(file) { throw OutOfMemoryError("test") })
-        assertEquals(SyncFailure.INTERNAL_ERROR, fatal.failure)
+        assertEquals(SyncStopReason.INTERNAL_ERROR, fatal.stopReason)
         // A load-back that does not read: STORE_FAILED.
         storage.hidden = { "/generations/" in it }
         val unread = assertIs<InstallResult.Failed>(install(file, serve = served))
-        assertEquals(SyncFailure.STORE_FAILED, unread.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, unread.stopReason)
         storage.hidden = { false }
         assertIs<InstallResult.Installed>(install(file, serve = served))
     }
@@ -177,7 +177,7 @@ internal class PreloadInstallTest : PreloadFixture() {
             assertIs<InstallResult.Failed>(
                 install(file) { assertNotNull(dataset().serve(it, null)).copy(generationFile = "0".repeat(64)) },
             )
-        assertEquals(SyncFailure.STORE_FAILED to false, failed.failure to failed.served)
+        assertEquals(SyncStopReason.STORE_FAILED to false, failed.stopReason to failed.served)
         assertEquals(1, failed.storeFailures)
         assertSame(published, snapshot.snapshot)
         assertEquals(emptyList(), writes)
@@ -208,7 +208,7 @@ internal class PreloadInstallTest : PreloadFixture() {
         pres = listOf(pres[0], Pre(r.id, r.body, ts, size = r.body.size + 1L), pres[2])
         bundle = bundleOf()
         val server = preloadServer()
-        preloadSync(server).assert(SyncFailure.ATTACHMENT_MISMATCH)
+        preloadSync(server).assert(SyncStopReason.ATTACHMENT_MISMATCH)
         // Its bundle entry is of another size, so it is fetched, and the body is one byte short of the signed size.
         assertEquals(listOf(attachments + r.location), server.attachmentFetches())
         assertNull(preloadLive())
@@ -224,7 +224,7 @@ internal class PreloadInstallTest : PreloadFixture() {
         preload.ts = next
         pres = pres + odd
         val server = preloadServer()
-        preloadSync(server, now = next + hour).assert(SyncFailure.ATTACHMENT_MISMATCH)
+        preloadSync(server, now = next + hour).assert(SyncStopReason.ATTACHMENT_MISMATCH)
         assertEquals(listOf(attachments + odd.location), server.attachmentFetches())
         assertEquals(first, preloadLive())
         assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
@@ -237,7 +237,7 @@ internal class PreloadInstallTest : PreloadFixture() {
         var reads = 0
         storage.failRead = { if (it == "intermediates/all/current" && ++reads == 2) IOException("pointer") else null }
         val run = preloadSync(preloadServer())
-        run.assert(SyncFailure.STORE_FAILED)
+        run.assert(SyncStopReason.STORE_FAILED)
         assertIs<IOException>(run.result.cause)
         assertTrue(blobs().isEmpty(), "${blobs()}")
         assertTrue(intermediates.generationNames().isEmpty())
@@ -251,7 +251,7 @@ internal class PreloadInstallTest : PreloadFixture() {
             if (loadBack && it.startsWith("intermediates/all/blobs/")) IOException("disk") else null
         }
         val run = preloadSync(preloadServer())
-        run.assert(SyncFailure.STORE_FAILED)
+        run.assert(SyncStopReason.STORE_FAILED)
         assertIs<IOException>(run.result.cause)
         assertNull(generation(Dataset.INTERMEDIATES).generationId)
         assertNull(preloadLive())
@@ -264,7 +264,7 @@ internal class PreloadInstallTest : PreloadFixture() {
             if (loadBack && it.startsWith("intermediates/all/blobs/")) OutOfMemoryError("test") else null
         }
         val run = preloadSync(preloadServer())
-        run.assert(SyncFailure.INTERNAL_ERROR)
+        run.assert(SyncStopReason.INTERNAL_ERROR)
         assertIs<OutOfMemoryError>(run.result.cause)
         assertNull(generation(Dataset.INTERMEDIATES).generationId)
     }

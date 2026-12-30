@@ -10,8 +10,8 @@ import dev.revokt.Dataset
 import dev.revokt.LogLevel
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.seed.SeedFixture
@@ -89,7 +89,7 @@ internal class CrliteRuntimeSyncResultTest : SeedFixture() {
         val at = checkNotNull(end.nextAtMillis)
         val step = runtime.syncStep(at)
         assertEquals(SyncOutcome.UNCHANGED, step.result.outcome)
-        assertNull(step.result.failure)
+        assertNull(step.result.stopReason)
         assertEquals(at + 6 * hour + jitters[1], step.nextAtMillis)
         assertNull(step.fatal)
     }
@@ -170,7 +170,7 @@ internal class CrliteRuntimeSyncResultTest : SeedFixture() {
         val end = runtime.startTaskWithSync(loadSeed = false) { now }
         val first = assertNotNull(end.firstSync)
         assertEquals(SyncOutcome.FAILED, first.outcome)
-        assertEquals(SyncFailure.STORE_FAILED, first.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, first.stopReason)
         assertEquals(now + 15 * minute, end.nextAtMillis)
         assertTrue(server.fetcher.requests.isEmpty(), "nothing fetched")
         // A fatal error from the re-read: the result says INTERNAL_ERROR with it as the cause, and it is returned.
@@ -178,7 +178,7 @@ internal class CrliteRuntimeSyncResultTest : SeedFixture() {
         storage.failRead = { name -> if (name == pointerKey) oom else null }
         val step = runtime.syncStep(now + hour)
         assertEquals(SyncOutcome.FAILED, step.result.outcome)
-        assertEquals(SyncFailure.INTERNAL_ERROR, step.result.failure)
+        assertEquals(SyncStopReason.INTERNAL_ERROR, step.result.stopReason)
         assertSame(oom, step.result.cause)
         assertSame(oom, step.fatal)
         assertEquals(now + hour + 15 * minute, step.nextAtMillis)
@@ -207,7 +207,7 @@ internal class CrliteRuntimeSyncResultTest : SeedFixture() {
         // A sync() 1 min into that wait: the caller asked, so it re-reads now, and the next wait doubles from it.
         val step = runtime.syncStep(now + minute)
         assertEquals(reads + 1, pointerReads, "re-read at once")
-        assertEquals(SyncFailure.STORE_FAILED, step.result.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, step.result.stopReason)
         assertEquals(now + minute + 30 * minute, step.nextAtMillis)
         assertTrue(server.fetcher.requests.isEmpty())
     }

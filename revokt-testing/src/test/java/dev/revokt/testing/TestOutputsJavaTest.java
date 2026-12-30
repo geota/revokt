@@ -30,7 +30,7 @@ import dev.revokt.RevoktCounters;
 import dev.revokt.RevoktWarning;
 import dev.revokt.Rule;
 import dev.revokt.Severity;
-import dev.revokt.SyncFailure;
+import dev.revokt.SyncStopReason;
 import dev.revokt.SyncOutcome;
 import dev.revokt.SyncResult;
 import dev.revokt.TrustManagerStatus;
@@ -126,12 +126,12 @@ class TestOutputsJavaTest {
         assertEquals(Dataset.CRLITE, TestOutputs.revoktWarning(WarningCode.SEED_UNREADABLE, "m", Dataset.CRLITE)
                 .getDataset());
 
-        SyncFailure failure = SyncFailure.values()[0];
+        SyncStopReason failure = SyncStopReason.values()[0];
         SyncResult sync = TestOutputs.syncResult(failure.getOutcome(), 7L)
                 .installed(Map.of(Dataset.CRLITE, "fake/1"))
                 .sourceId("source")
                 .dataset(Dataset.CRLITE)
-                .failure(failure)
+                .stopReason(failure)
                 .httpStatus(500)
                 .cause(new IllegalStateException("cause"))
                 .warnings(List.of(warning))

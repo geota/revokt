@@ -11,8 +11,8 @@ import dev.revokt.Freshness
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.evaluate.dataStates
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.json
@@ -93,7 +93,7 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
                 now
             }
         assertFalse(assertNotNull(atStoreStep).staleGateOpen, "shut until a sync attempt completes")
-        assertEquals(SyncFailure.BACKOFF, end.firstSync?.failure, "${end.firstSync}")
+        assertEquals(SyncStopReason.BACKOFF, end.firstSync?.stopReason, "${end.firstSync}")
         assertTrue(server.fetcher.requests.isEmpty(), "under the backoff nothing is fetched")
         assertEquals(now, oneCrlUpdater().datasetLastAttemptAtMillis)
         assertTrue(assertNotNull(runtime.dataset(Dataset.ONECRL)).staleGateOpen)
@@ -276,7 +276,7 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
         assertTrue(runtime.storeReadUnresolved, "the re-read stays unresolved")
         assertEquals(SyncOutcome.FAILED, recheck.outcome, "$recheck")
         assertEquals(Dataset.CRLITE, recheck.dataset)
-        assertEquals(SyncFailure.STORE_FAILED, recheck.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, recheck.stopReason)
         assertEquals(mapOf(Dataset.ONECRL to "${oneTs + hour}"), recheck.installed)
     }
 
@@ -327,7 +327,7 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
             storage.failRead = { if (it == key) java.io.IOException("disk") else null }
             val (_, one) = loadBoth(seed2())
             val failed = assertIs<SeedLoad.Failed>(one, "$key: $one")
-            assertEquals(SyncFailure.STORE_FAILED, failed.failure)
+            assertEquals(SyncStopReason.STORE_FAILED, failed.stopReason)
             assertEquals(before, contents(), "$key: nothing written or deleted")
             storage.failRead = { null }
         }
@@ -384,7 +384,7 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
         val runtime = runtime(seed.source)
         start(runtime)
         assertNull(runtime.skipUntilMillis(now), "no success yet")
-        assertNull(runtime.syncStep(now + hour).result.failure)
+        assertNull(runtime.syncStep(now + hour).result.stopReason)
         return runtime
     }
 
@@ -430,7 +430,7 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
         restarted.startTask(restarted.startSeed(false, at)) { at }
         storage.failRead = { null }
         assertNull(restarted.skipUntilMillis(at))
-        assertNull(restarted.syncStep(at).result.failure)
+        assertNull(restarted.syncStep(at).result.stopReason)
         assertNotNull(restarted.skipUntilMillis(at + hour))
     }
 
@@ -441,7 +441,7 @@ internal class OneCrlSeedRuntimeTest : OneCrlSeedFixture() {
         // The seed is replaced by one without the part, in this process, then across a restart.
         seed.bytes = Seed().bytes()
         val s = now + 7 * hour
-        assertNull(runtime.syncStep(s).result.failure)
+        assertNull(runtime.syncStep(s).result.stopReason)
         assertEquals(now + hour, oneCrlUpdater(s).datasetLastSuccessAtMillis, "the part was not re-checked")
         assertNotNull(runtime.skipUntilMillis(s + hour))
         val restarted = runtime(seed.source)

@@ -33,9 +33,9 @@ import dev.revokt.RevoktTestingApi
 import dev.revokt.RevoktWarning
 import dev.revokt.Rule
 import dev.revokt.Severity
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.TrustManagerStatus
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
@@ -252,7 +252,7 @@ public object TestOutputs {
             .dataset(dataset)
             .build()
 
-    /** A `SyncResult`; set `installed`, `sourceId`, `dataset`, `failure`, `httpStatus`, `cause` and `warnings`. */
+    /** A `SyncResult`; set `installed`, `sourceId`, `dataset`, `stopReason`, `httpStatus`, `cause` and `warnings`. */
     @JvmStatic
     public fun syncResult(
         outcome: SyncOutcome,
@@ -440,7 +440,7 @@ public object TestOutputs {
     }
 
     /**
-     * [syncResult]'s builder. [build] throws [IllegalArgumentException] when `failure` is set unless the outcome is
+     * [syncResult]'s builder. [build] throws [IllegalArgumentException] when `stopReason` is set unless the outcome is
      * `SKIPPED` or `FAILED`, missing when it is one, or a code of the other outcome, as revokt's builder does.
      */
     @RevoktTestingApi
@@ -457,7 +457,7 @@ public object TestOutputs {
 
         public fun dataset(dataset: Dataset?): SyncResultBuilder = apply { builder.dataset(dataset) }
 
-        public fun failure(failure: SyncFailure?): SyncResultBuilder = apply { builder.failure(failure) }
+        public fun stopReason(stopReason: SyncStopReason?): SyncResultBuilder = apply { builder.stopReason(stopReason) }
 
         public fun httpStatus(httpStatus: Int?): SyncResultBuilder = apply { builder.httpStatus(httpStatus) }
 

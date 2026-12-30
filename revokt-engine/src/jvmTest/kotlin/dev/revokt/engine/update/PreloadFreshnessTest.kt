@@ -7,8 +7,8 @@ package dev.revokt.engine.update
 
 import dev.revokt.Dataset
 import dev.revokt.Freshness
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.generation.DatasetGeneration
@@ -76,7 +76,7 @@ internal class PreloadFreshnessTest : PreloadFixture() {
         preload.answer = { response(304) }
         val t1 = ts + day
         val run = preloadSync(preloadServer(), now = t1)
-        run.assert(SyncFailure.CHANGESET_FETCH)
+        run.assert(SyncStopReason.CHANGESET_FETCH)
         assertEquals(t0, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
         assertEquals(t0, preloadUpdater(t1).datasetVerifiedPollAtMillis)
     }
@@ -89,7 +89,7 @@ internal class PreloadFreshnessTest : PreloadFixture() {
         pres = pres.map { Pre(it.id, it.body, older) }
         // A day later, the live generation's age is a day: the floor reads its signed <ts>, never the poll time.
         val run = preloadSync(preloadServer(), now = ts + day)
-        run.assert(SyncFailure.ROLLBACK_REFUSED)
+        run.assert(SyncStopReason.ROLLBACK_REFUSED)
         assertEquals(Dataset.INTERMEDIATES, run.result.dataset)
         assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
         assertEquals(ts + hour, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
@@ -100,7 +100,7 @@ internal class PreloadFreshnessTest : PreloadFixture() {
         installed()
         val late = millis("2051-01-01T00:00:00Z")
         val run = preloadSync(preloadServer(), now = late)
-        run.assert(SyncFailure.CLOCK_SKEW)
+        run.assert(SyncStopReason.CLOCK_SKEW)
         assertEquals(ts + hour, generation(Dataset.INTERMEDIATES).sourceTimestampMillis)
         assertNull(preloadUpdater(late).datasetVerifiedPollAtMillis?.takeIf { it == late })
     }
@@ -134,7 +134,7 @@ internal class PreloadFreshnessTest : PreloadFixture() {
         next(b)
         storage.failWrite =
             { if (it.endsWith("intermediates/all/updater.json")) IllegalStateException("write") else null }
-        preloadSync(preloadServer(), now = b + hour).assert(SyncFailure.STORE_FAILED)
+        preloadSync(preloadServer(), now = b + hour).assert(SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         // The pointer names B; updater.json is still A's, its poll time and cursor A's.
         assertEquals(ts + hour, preloadUpdater(b + hour).datasetVerifiedPollAtMillis)

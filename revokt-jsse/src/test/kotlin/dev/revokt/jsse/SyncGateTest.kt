@@ -15,9 +15,9 @@ import dev.revokt.JvmStorage
 import dev.revokt.RevocationEngine
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktTestingApi
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -192,8 +192,8 @@ class SyncGateTest {
 
     private fun SyncResult?.assert(
         outcome: SyncOutcome,
-        failure: SyncFailure? = null,
-    ) = assertEquals(outcome to failure, this?.outcome to this?.failure, "$this")
+        stopReason: SyncStopReason? = null,
+    ) = assertEquals(outcome to stopReason, this?.outcome to this?.stopReason, "$this")
 
     /**
      * A first instance whose start task installs the seed and syncs, CRLite `UNCHANGED`, and OneCRL, which a
@@ -261,7 +261,7 @@ class SyncGateTest {
         val (revokt, _) = skippedRestart(s)
         feed.fail = true
         val failed = revokt.syncBlocking()
-        failed.assert(SyncOutcome.FAILED, failed.failure)
+        failed.assert(SyncOutcome.FAILED, failed.stopReason)
         val retry = timer.next()
         assertEquals(15 * minute, retry.delayMillis)
         val syncs = feed.syncs.get()

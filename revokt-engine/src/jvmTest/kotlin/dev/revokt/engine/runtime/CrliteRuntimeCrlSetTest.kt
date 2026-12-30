@@ -13,8 +13,8 @@ import dev.revokt.Dataset
 import dev.revokt.FetchResponse
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.crlset.CrlSetClient
 import dev.revokt.engine.crlset.CrlSetFixture
 import dev.revokt.engine.crlset.CrlSetStore
@@ -95,7 +95,7 @@ internal class CrliteRuntimeCrlSetTest : CrlSetRuntimeFixture() {
         val first = assertNotNull(end.firstSync)
         // Remote Settings installed; the CRLSet's FAILED wins the merge (§7.1 order), its installs kept.
         assertEquals(SyncOutcome.FAILED, first.outcome)
-        assertEquals(SyncFailure.UPDATE_CHECK, first.failure)
+        assertEquals(SyncStopReason.UPDATE_CHECK, first.stopReason)
         assertEquals(Dataset.CRLSET, first.dataset)
         assertEquals("chrome-crlset", first.sourceId)
         assertEquals(500, first.httpStatus)
@@ -152,7 +152,7 @@ internal class CrliteRuntimeCrlSetTest : CrlSetRuntimeFixture() {
         storage.failRead = { if (it == "crlite/compat/current") java.io.IOException("unreadable") else null }
         val runtime = runtime(Counted { Seed().bytes() }.source, server)
         val first = assertNotNull(runtime.startTaskWithSync(loadSeed = true) { ts + 3 * hour }.firstSync)
-        assertEquals(SyncFailure.STORE_FAILED, first.failure, "$first")
+        assertEquals(SyncStopReason.STORE_FAILED, first.stopReason, "$first")
         assertEquals(source.sourceId, first.sourceId)
         assertNull(first.httpStatus, "Remote Settings made no request: the CRLSet's 200 is not its status")
         assertEquals(mapOf(Dataset.CRLSET to "100"), first.installed)
@@ -181,7 +181,7 @@ internal class CrliteRuntimeCrlSetTest : CrlSetRuntimeFixture() {
         order.clear()
         val rsHeld = runtime.syncStep(now + 7 * hour)
         assertEquals(listOf("crlset", "crlset"), order.toList(), "Remote Settings under backoff made no request")
-        assertEquals(SyncFailure.BACKOFF, rsHeld.result.failure, "${rsHeld.result}")
+        assertEquals(SyncStopReason.BACKOFF, rsHeld.result.stopReason, "${rsHeld.result}")
         assertEquals(source.sourceId, rsHeld.result.sourceId)
         assertEquals(mapOf(Dataset.CRLSET to "101"), rsHeld.result.installed)
         assertNull(crlSetUpdater().sources.getValue("chrome-crlset").backoffUntilMillis)
@@ -202,7 +202,7 @@ internal class CrliteRuntimeCrlSetTest : CrlSetRuntimeFixture() {
         order.clear()
         val crlHeld = runtime.syncStep(now + 8 * hour)
         assertTrue(order.isNotEmpty() && order.all { it == "rs" }, "the CRLSet under backoff made no request: $order")
-        assertEquals(SyncFailure.BACKOFF, crlHeld.result.failure, "${crlHeld.result}")
+        assertEquals(SyncStopReason.BACKOFF, crlHeld.result.stopReason, "${crlHeld.result}")
         assertEquals("chrome-crlset", crlHeld.result.sourceId)
         assertEquals(setOf(Dataset.CRLITE), crlHeld.result.installed.keys)
         // Both failing: Remote Settings' failure wins, and each source counts its own.
@@ -216,7 +216,7 @@ internal class CrliteRuntimeCrlSetTest : CrlSetRuntimeFixture() {
         check = { response(500, ByteArray(0), "Retry-After" to "600") }
         order.clear()
         val both = runtime.syncStep(now + 9 * hour)
-        assertEquals(SyncFailure.CHANGESET_FETCH, both.result.failure, "${both.result}")
+        assertEquals(SyncStopReason.CHANGESET_FETCH, both.result.stopReason, "${both.result}")
         assertEquals(source.sourceId, both.result.sourceId)
         assertEquals(500, both.result.httpStatus)
         assertEquals(1, updater(now + 9 * hour).sources.getValue(source.sourceId).consecutiveFailures)
@@ -320,7 +320,7 @@ internal class CrliteRuntimeCrlSetTest : CrlSetRuntimeFixture() {
         try {
             val step = cancelled.startTaskWithSync(loadSeed = false) { ts + 3 * hour }
             val result = assertNotNull(step.firstSync)
-            assertEquals(SyncFailure.INTERNAL_ERROR, result.failure, "$result")
+            assertEquals(SyncStopReason.INTERNAL_ERROR, result.stopReason, "$result")
             assertTrue(result.cause is dev.revokt.engine.update.InstallCancelled, "${result.cause}")
             assertNull(
                 cancelled.snapshot.snapshot.datasets[Dataset.CRLSET]
@@ -381,7 +381,7 @@ internal class CrliteRuntimeCrlSetTest : CrlSetRuntimeFixture() {
         storage.failRead = { if (it == "crlset/full/current") java.io.IOException("unreadable") else null }
         val unresolved = restart()
         assertFalse(unresolved.skipped)
-        assertEquals(SyncFailure.STORE_FAILED, unresolved.firstSync?.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, unresolved.firstSync?.stopReason)
         assertTrue(crlFetcher.requests.isEmpty())
         storage.failRead = { null }
         // A malformed updater.json beside a live generation: due.

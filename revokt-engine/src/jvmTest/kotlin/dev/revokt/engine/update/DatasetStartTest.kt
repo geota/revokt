@@ -10,8 +10,8 @@ import dev.revokt.Dataset
 import dev.revokt.Freshness
 import dev.revokt.LogLevel
 import dev.revokt.RevoktPolicy
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.RemoteSettingsClient
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
@@ -113,7 +113,7 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         val older = runtime(server())
         older.startTask(loadSeed = false) { ts + 6 * hour }
         val result = older.syncStep(ts + 13 * hour).result
-        assertEquals(SyncFailure.ROLLBACK_REFUSED to Dataset.ONECRL, result.failure to result.dataset)
+        assertEquals(SyncStopReason.ROLLBACK_REFUSED to Dataset.ONECRL, result.stopReason to result.dataset)
         assertEquals("$ts", older.generation(Dataset.ONECRL).generationId)
     }
 
@@ -146,8 +146,8 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         restarted.startTask(loadSeed = false) { ts + 2 * hour }
         val first = assertNotNull(restarted.syncStep(ts + 3 * hour).result)
         assertEquals(
-            listOf(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, Dataset.ONECRL),
-            listOf(first.outcome, first.failure, first.dataset),
+            listOf(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED, Dataset.ONECRL),
+            listOf(first.outcome, first.stopReason, first.dataset),
         )
         assertTrue(server.fetcher.requests.none { it.url.startsWith(oneCrl.url) }, "nothing fetched for it")
         assertNull(restarted.generation(Dataset.ONECRL).generationId)
@@ -362,7 +362,7 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         // Not a store read that threw: the dataset is resolved and its next sync runs.
         oneCrl.answer = null
         val next = restarted.syncStep(ts + 10 * hour).result
-        assertTrue(next.dataset != Dataset.ONECRL || next.failure != SyncFailure.STORE_FAILED, "$next")
+        assertTrue(next.dataset != Dataset.ONECRL || next.stopReason != SyncStopReason.STORE_FAILED, "$next")
     }
 
     @Test
@@ -379,7 +379,7 @@ internal class DatasetStartTest : MultiDatasetFixture() {
         // A fresh runtime whose start task never ran (a fatal error in it, or a sync that came first).
         val fresh = runtime(older)
         val result = fresh.syncStep(ts + 2 * hour).result
-        assertEquals(SyncFailure.ROLLBACK_REFUSED to Dataset.CRLITE, result.failure to result.dataset, "$result")
+        assertEquals(SyncStopReason.ROLLBACK_REFUSED to Dataset.CRLITE, result.stopReason to result.dataset, "$result")
         for (d in listOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES)) {
             assertTrue(
                 fresh

@@ -10,8 +10,8 @@ import dev.revokt.Freshness
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.ct.CtLogFixtures
 import dev.revokt.engine.ct.CtLogList
 import dev.revokt.engine.evaluate.dataStates
@@ -198,7 +198,7 @@ internal class CtLogsSyncTest : MultiDatasetFixture() {
         oneCrl.records = listOf(record("o1", oneCrl.ts))
         val run = sync(now = now)
         assertEquals(
-            listOf(SyncOutcome.FAILED, SyncFailure.SCHEMA_REJECTED, Dataset.CT_LOGS, setOf(Dataset.ONECRL)),
+            listOf(SyncOutcome.FAILED, SyncStopReason.SCHEMA_REJECTED, Dataset.CT_LOGS, setOf(Dataset.ONECRL)),
             run.result.summary(),
             what,
         )
@@ -233,8 +233,8 @@ internal class CtLogsSyncTest : MultiDatasetFixture() {
         ctLogs.records = emptyList()
         val run = sync()
         assertEquals(
-            listOf(SyncFailure.SCHEMA_REJECTED, Dataset.CT_LOGS),
-            listOf(run.result.failure, run.result.dataset),
+            listOf(SyncStopReason.SCHEMA_REJECTED, Dataset.CT_LOGS),
+            listOf(run.result.stopReason, run.result.dataset),
         )
         assertNull(served().generationId)
         assertTrue(layout.generationNames().isEmpty())
@@ -246,8 +246,8 @@ internal class CtLogsSyncTest : MultiDatasetFixture() {
             ctLogs.records = records
             val run = sync()
             assertEquals(
-                listOf(SyncFailure.SCHEMA_REJECTED, Dataset.CT_LOGS),
-                listOf(run.result.failure, run.result.dataset),
+                listOf(SyncStopReason.SCHEMA_REJECTED, Dataset.CT_LOGS),
+                listOf(run.result.stopReason, run.result.dataset),
             )
             assertNull(served().generationId)
             storage.names().forEach(storage::delete)
@@ -261,7 +261,7 @@ internal class CtLogsSyncTest : MultiDatasetFixture() {
         ctLogs.records = listOf(log("b", keyB, ts - day))
         val run = sync(now = ts + limit)
         assertEquals(
-            listOf(SyncOutcome.SKIPPED, SyncFailure.ROLLBACK_REFUSED, Dataset.CT_LOGS, emptySet<Dataset>()),
+            listOf(SyncOutcome.SKIPPED, SyncStopReason.ROLLBACK_REFUSED, Dataset.CT_LOGS, emptySet<Dataset>()),
             run.result.summary(),
         )
         assertEquals("$ts", served().generationId)
@@ -277,7 +277,7 @@ internal class CtLogsSyncTest : MultiDatasetFixture() {
         assertEquals(
             listOf(
                 SyncOutcome.FAILED,
-                SyncFailure.CHANGESET_MALFORMED,
+                SyncStopReason.CHANGESET_MALFORMED,
                 Dataset.CT_LOGS,
                 setOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES),
             ),
@@ -311,8 +311,8 @@ internal class CtLogsSyncTest : MultiDatasetFixture() {
         ctLogs.answer = { response(304) }
         val run = sync(now = later)
         assertEquals(
-            listOf(SyncFailure.CHANGESET_FETCH, Dataset.CT_LOGS),
-            listOf(run.result.failure, run.result.dataset),
+            listOf(SyncStopReason.CHANGESET_FETCH, Dataset.CT_LOGS),
+            listOf(run.result.stopReason, run.result.dataset),
         )
         assertEquals(later, generation(Dataset.ONECRL).sourceTimestampMillis)
         assertEquals(polled, served().sourceTimestampMillis)
@@ -378,7 +378,7 @@ internal class CtLogsSyncTest : MultiDatasetFixture() {
         ctLogs.records = listOf(log("a", keyA), tombstone)
         val run = sync(now = ts + 2 * hour)
         assertEquals(
-            listOf(SyncOutcome.FAILED, SyncFailure.SCHEMA_REJECTED, Dataset.CT_LOGS, emptySet<Dataset>()),
+            listOf(SyncOutcome.FAILED, SyncStopReason.SCHEMA_REJECTED, Dataset.CT_LOGS, emptySet<Dataset>()),
             run.result.summary(),
         )
         assertEquals(before, state())

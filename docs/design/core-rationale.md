@@ -150,7 +150,7 @@ Firefox polls on one 24 h timer plus Push broadcasts, never two schedulers, and 
 packager. The gate needs its own stored time, `datasetLastSuccessAtMillis`: `lastVerifiedAtMillis` advances only on an
 install, so production's polls, which end `UNCHANGED` on a timestamp match, would never close the gate, and the attempt
 times also move on `SKIPPED` and `FAILED`, so a failure would close it. A trigger that is not due produces no
-`SyncResult`, so the gate adds no `SyncOutcome` or `SyncFailure`, and an explicit `sync()` is never gated because the
+`SyncResult`, so the gate adds no `SyncOutcome` or `SyncStopReason`, and an explicit `sync()` is never gated because the
 caller asked. A stored time after `now` leaves the trigger due so that a clock set back cannot hold the triggers off.
 The gate's interval is `POLL_INTERVAL` − 1 h because WorkManager may run the 6 h periodic worker up to its 1 h flex
 early; gated at the full interval, that run would skip and the next would be a period later, so an app whose process

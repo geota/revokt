@@ -8,9 +8,9 @@ package dev.revokt.engine.runtime
 import dev.revokt.Dataset
 import dev.revokt.LogLevel
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.seed.SeedLoad
 import dev.revokt.engine.walker.afterThrow
@@ -74,7 +74,7 @@ internal class SeedRecheck(
                 .atMillis(nowMillis)
                 .installed(installed)
                 .dataset(first.dataset)
-                .failure(first.failure)
+                .stopReason(first.stopReason)
                 .cause(first.cause)
                 .build()
         } ?: if (installed.isEmpty()) {
@@ -94,7 +94,7 @@ internal class SeedRecheck(
         dataset: Dataset,
         load: SeedLoad,
         installed: MutableMap<Dataset, String>,
-    ): Pair<SyncFailure, Throwable?>? {
+    ): Pair<SyncStopReason, Throwable?>? {
         val crlite = dataset == Dataset.CRLITE
         return when (load) {
             is SeedLoad.Installed -> {
@@ -114,16 +114,16 @@ internal class SeedRecheck(
             }
 
             is SeedLoad.Failed -> {
-                load.failure to load.cause
+                load.stopReason to load.cause
             }
 
             is SeedLoad.Unreadable -> {
-                SyncFailure.SEED_UNREADABLE to load.cause
+                SyncStopReason.SEED_UNREADABLE to load.cause
             }
 
             is SeedLoad.Absent -> {
                 if (crlite) log(LogLevel.WARN, "${WarningCode.SEED_UNREADABLE}: $ABSENT")
-                (SyncFailure.SEED_UNREADABLE to null).takeIf { crlite }
+                (SyncStopReason.SEED_UNREADABLE to null).takeIf { crlite }
             }
 
             is SeedLoad.ChannelMismatch -> {
@@ -134,14 +134,14 @@ internal class SeedRecheck(
                             "for ${load.seedChannel}, not the configured channel (spec §4, §6.5)",
                     )
                 }
-                (SyncFailure.SEED_UNREADABLE to null).takeIf { crlite }
+                (SyncStopReason.SEED_UNREADABLE to null).takeIf { crlite }
             }
         }
     }
 
     private fun ended(
         outcome: SyncOutcome,
-        failure: SyncFailure?,
+        stopReason: SyncStopReason?,
         nowMillis: Long,
         cause: Throwable?,
         dataset: Dataset?,
@@ -151,7 +151,7 @@ internal class SeedRecheck(
             .outcome(outcome)
             .atMillis(nowMillis)
             .dataset(dataset)
-            .failure(failure)
+            .stopReason(stopReason)
             .cause(cause)
             .build()
 

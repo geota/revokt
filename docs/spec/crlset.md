@@ -167,7 +167,7 @@ The component updater's `update2/json` endpoint, whose responses Chromium descri
 (`component_updater_url_constants.cc`), is not used: the update check above is the GET form of Google's update protocol, and integrity rests on the CRX proofs and the `Sequence` floor
 (`CrlSetSyncTest` "a swapped Location to an older signed CRX is ROLLBACK_REFUSED").
 
-**Sync failures** (§4 `SyncFailure`, `FAILED` codes joining the enum with this source): `UPDATE_CHECK` (the update
+**Sync failures** (§4 `SyncStopReason`, `FAILED` codes joining the enum with this source): `UPDATE_CHECK` (the update
 check failed or answered neither a `204` nor a usable `302`), `CRX_FETCH` (the CRX fetch failed), `CRX_INVALID` (a
 CRX3 clause above) and `CRLSET_MALFORMED` (the archive, the manifest or the `crl-set` file). Each is a feed failure
 that advances nothing, with §7.1's backoff; `STORE_FAILED` and `INTERNAL_ERROR` keep their §4 meaning

@@ -13,8 +13,8 @@ import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktLimits
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.evaluate.dataStates
 import dev.revokt.engine.fetch.client

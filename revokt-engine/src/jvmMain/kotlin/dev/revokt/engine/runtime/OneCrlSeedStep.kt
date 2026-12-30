@@ -11,7 +11,7 @@ import dev.revokt.RevocationEngine
 import dev.revokt.RevoktLogger
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
@@ -345,7 +345,14 @@ internal class OneCrlSeedStep(
         if (chain.unresolved) {
             count(chain.recover(nowMillis, read))
             if (chain.unresolved) {
-                val failed = SeedLoad.Failed(SyncFailure.STORE_FAILED, "the store read is unresolved", null, false, 0)
+                val failed =
+                    SeedLoad.Failed(
+                        SyncStopReason.STORE_FAILED,
+                        "the store read is unresolved",
+                        null,
+                        false,
+                        0,
+                    )
                 return Dataset.ONECRL to failed
             }
         }

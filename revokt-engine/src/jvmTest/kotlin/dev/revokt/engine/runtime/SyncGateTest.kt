@@ -12,9 +12,9 @@ import dev.revokt.JvmStorage
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
 import dev.revokt.engine.seed.SeedFixture
@@ -111,8 +111,8 @@ internal class SyncGateTest : SeedFixture() {
 
     private fun SyncResult?.assert(
         outcome: SyncOutcome,
-        failure: SyncFailure? = null,
-    ) = assertEquals(outcome to failure, this?.outcome to this?.failure, "$this")
+        stopReason: SyncStopReason? = null,
+    ) = assertEquals(outcome to stopReason, this?.outcome to this?.stopReason, "$this")
 
     /**
      * A first start at [at] over an empty store: the seed installs, then the first sync installs the server's newer
@@ -169,12 +169,12 @@ internal class SyncGateTest : SeedFixture() {
         fun synced(
             at: Long,
             outcome: SyncOutcome,
-            failure: SyncFailure?,
+            stopReason: SyncStopReason?,
             success: Long,
         ) {
             writes.set(0)
             val result = runtime.syncStep(at).result
-            if (failure != null || outcome != SyncOutcome.FAILED) result.assert(outcome, failure)
+            if (stopReason != null || outcome != SyncOutcome.FAILED) result.assert(outcome, stopReason)
             assertEquals(outcome, result.outcome)
             assertEquals(1, writes.get(), "one updater.json write")
             assertEquals(at, record(at).datasetLastAttemptAtMillis)
@@ -185,11 +185,11 @@ internal class SyncGateTest : SeedFixture() {
         synced(t0 + hour, SyncOutcome.UNCHANGED, null, success = t0 + hour)
         // The server moved back below the live generation.
         server.ts = ts + hour
-        synced(t0 + 2 * hour, SyncOutcome.SKIPPED, SyncFailure.ROLLBACK_REFUSED, success = t0 + 2 * hour)
+        synced(t0 + 2 * hour, SyncOutcome.SKIPPED, SyncStopReason.ROLLBACK_REFUSED, success = t0 + 2 * hour)
         // SKIPPED with BACKOFF and FAILED leave it.
         server.overrides[monitor] = { response(503) }
         synced(t0 + 3 * hour, SyncOutcome.FAILED, null, success = t0 + 2 * hour)
-        synced(t0 + 3 * hour + 60_000, SyncOutcome.SKIPPED, SyncFailure.BACKOFF, success = t0 + 2 * hour)
+        synced(t0 + 3 * hour + 60_000, SyncOutcome.SKIPPED, SyncStopReason.BACKOFF, success = t0 + 2 * hour)
     }
 
     @Test
@@ -382,14 +382,14 @@ internal class SyncGateTest : SeedFixture() {
         val end = runtime.start(now)
         assertTrue(runtime.storeReadUnresolved)
         assertFalse(end.skipped)
-        end.firstSync.assert(SyncOutcome.FAILED, SyncFailure.STORE_FAILED)
+        end.firstSync.assert(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED)
         var next = assertNotNull(end.nextAtMillis)
         for (wait in listOf(15, 30, 60, 120)) {
             assertEquals(now + wait * 60_000L, next)
             now = next
             assertNull(runtime.skipUntilMillis(now), "an unresolved read is never gated")
             val step = runtime.syncStep(now)
-            step.result.assert(SyncOutcome.FAILED, SyncFailure.STORE_FAILED)
+            step.result.assert(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED)
             next = assertNotNull(step.nextAtMillis)
         }
     }

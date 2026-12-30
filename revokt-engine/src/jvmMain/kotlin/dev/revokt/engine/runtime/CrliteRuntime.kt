@@ -27,9 +27,9 @@ import dev.revokt.RevoktState
 import dev.revokt.RevoktStorage
 import dev.revokt.SeedSource
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.canonicalSubject
 import dev.revokt.engine.crlset.CrlSetSync
@@ -676,7 +676,7 @@ public class CrliteRuntime internal constructor(
         return try {
             if (storeReadUnresolved) {
                 reRead(nowMillis, read.value)?.let {
-                    val held = stepResult(SyncOutcome.FAILED, SyncFailure.STORE_FAILED, nowMillis, null, sourceId)
+                    val held = stepResult(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED, nowMillis, null, sourceId)
                     return SyncStep(held, it, null)
                 }
             }
@@ -692,7 +692,7 @@ public class CrliteRuntime internal constructor(
             // A fatal error that already failed the sync came before a fatal one of reporting it.
             val earlier = result?.cause?.takeIf { isFatal(it) && isFatal(t) }
             SyncStep(
-                result ?: stepResult(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, nowMillis, t, sourceId),
+                result ?: stepResult(SyncOutcome.FAILED, SyncStopReason.INTERNAL_ERROR, nowMillis, t, sourceId),
                 PollSchedule.retryAtMillis(nowMillis),
                 logger.syncThrew(t, earlier),
             )
@@ -725,7 +725,7 @@ public class CrliteRuntime internal constructor(
             val read = loader.read().also(oneCrlSeed::noteRead)
             val crlite =
                 if (storeReadUnresolved && reRead(nowMillis, read) != null) {
-                    SeedLoad.Failed(SyncFailure.STORE_FAILED, "the store read is unresolved", null, false, 0)
+                    SeedLoad.Failed(SyncStopReason.STORE_FAILED, "the store read is unresolved", null, false, 0)
                 } else {
                     loader.load(nowMillis, sync = true, read = read).also { gate.noteSuccess(nowMillis, it.written) }
                 }
@@ -736,7 +736,7 @@ public class CrliteRuntime internal constructor(
             SyncStep(SeedRecheck(counters, logger, read.fatalSeen()).result(loads, nowMillis), null, null)
         } catch (t: Throwable) {
             restoreInterrupt(t)
-            val result = stepResult(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR, nowMillis, t, sourceId)
+            val result = stepResult(SyncOutcome.FAILED, SyncStopReason.INTERNAL_ERROR, nowMillis, t, sourceId)
             SyncStep(result, null, logger.syncThrew(t))
         }
 

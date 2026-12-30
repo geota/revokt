@@ -42,9 +42,9 @@ import dev.revokt.Rule
 import dev.revokt.SeedSource
 import dev.revokt.Severity
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.TrustManagerStatus
 import dev.revokt.UnevaluatedReason
 import dev.revokt.Verdict
@@ -246,7 +246,7 @@ class TestOutputsTest {
         fetching.start()
         // The start task's sync fails at the fetch, and the explicit one meets its backoff: both stop, with a failure.
         val stopped = fetching.syncBlocking()
-        assertNotNull(stopped.failure)
+        assertNotNull(stopped.stopReason)
         assertEquals(stopped, rebuild(stopped))
         assertTrue(requests.isNotEmpty())
         requests.forEach { assertEquals(it, rebuild(it)) }
@@ -292,7 +292,7 @@ class TestOutputsTest {
         assertNull(context.host)
         assertEquals(emptyMap(), context.dataStates)
         val sync = TestOutputs.syncResult(SyncOutcome.UNCHANGED, 7).build()
-        val stopped = listOf(sync.sourceId, sync.dataset, sync.failure, sync.httpStatus, sync.cause)
+        val stopped = listOf(sync.sourceId, sync.dataset, sync.stopReason, sync.httpStatus, sync.cause)
         assertEquals(
             listOf(emptyMap<Dataset, String>(), emptyList<RevoktWarning>()),
             listOf(sync.installed, sync.warnings),
@@ -413,10 +413,10 @@ class TestOutputsTest {
         }
         assertFailsWith<IllegalArgumentException> { TestOutputs.algorithmIdMismatch(-1) }
         assertFailsWith<IllegalArgumentException> { TestOutputs.engineError("m", EngineErrorProducer.ENGINE) }
-        val skippedCode = SyncFailure.entries.first { it.outcome == SyncOutcome.SKIPPED }
-        val failedCode = SyncFailure.entries.first { it.outcome == SyncOutcome.FAILED }
+        val skippedCode = SyncStopReason.entries.first { it.outcome == SyncOutcome.SKIPPED }
+        val failedCode = SyncStopReason.entries.first { it.outcome == SyncOutcome.FAILED }
         assertFailsWith<IllegalArgumentException> {
-            TestOutputs.syncResult(SyncOutcome.UNCHANGED, 1).failure(failedCode).build()
+            TestOutputs.syncResult(SyncOutcome.UNCHANGED, 1).stopReason(failedCode).build()
         }
         for (stopped in listOf(SyncOutcome.SKIPPED, SyncOutcome.FAILED)) {
             assertFailsWith<IllegalArgumentException> { TestOutputs.syncResult(stopped, 1).build() }
@@ -426,7 +426,7 @@ class TestOutputsTest {
                 .syncResult(
                     SyncOutcome.FAILED,
                     1,
-                ).failure(skippedCode)
+                ).stopReason(skippedCode)
                 .build()
         }
         assertFailsWith<IllegalArgumentException> { TestOutputs.fetchRequest("https://example.test/", -1).build() }
@@ -463,14 +463,14 @@ class TestOutputsTest {
         for (producer in EngineErrorProducer.entries.filter { it != EngineErrorProducer.ENGINE }) {
             assertNull(TestOutputs.engineError("m", producer).engineName)
         }
-        for (failure in SyncFailure.entries) {
+        for (failure in SyncStopReason.entries) {
             assertEquals(
                 failure,
                 TestOutputs
                     .syncResult(failure.outcome, 1)
-                    .failure(failure)
+                    .stopReason(failure)
                     .build()
-                    .failure,
+                    .stopReason,
             )
         }
         assertEquals(
@@ -887,7 +887,7 @@ class TestOutputsTest {
                 .installed(r.installed)
                 .sourceId(r.sourceId)
                 .dataset(r.dataset)
-                .failure(r.failure)
+                .stopReason(r.stopReason)
                 .httpStatus(r.httpStatus)
                 .cause(r.cause)
                 .warnings(r.warnings.map(::rebuild))

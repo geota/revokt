@@ -10,9 +10,9 @@ import dev.revokt.Dataset
 import dev.revokt.Enforcement
 import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.seed.SeedFixture
 import dev.revokt.engine.store.Pointer
@@ -102,8 +102,8 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
 
     private fun SyncResult.assert(
         outcome: SyncOutcome,
-        failure: SyncFailure? = null,
-    ) = assertEquals(outcome to failure, this.outcome to this.failure, "$this")
+        stopReason: SyncStopReason? = null,
+    ) = assertEquals(outcome to stopReason, this.outcome to this.stopReason, "$this")
 
     @Test
     fun `a replaced newer seed installs on sync(), the watermark intact, the older generation pruned`() {
@@ -236,7 +236,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         storage.inner.write(pointerKey, "{".encodeToByteArray())
         val before = contents()
         engine.onPrepare = { throw IllegalStateException("refused") }
-        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncFailure.ENGINE_FAILED)
+        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncStopReason.ENGINE_FAILED)
         assertEquals(before, contents(), "updater.json and the pointer untouched")
         assertEquals(served, crlite().generationFile, "the engine keeps what it served")
         assertTrue(store.pointer() !is StoreRead.Found, "the pointer names no generation the engine does not serve")
@@ -278,7 +278,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         storage.failRead = { if (it == pointerKey) IOException("disk") else null }
         start()
         assertTrue(runtime.storeReadUnresolved)
-        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncFailure.STORE_FAILED)
+        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED)
         assertTrue(recording.messages.any { "the store read is still unresolved" in it.second })
         assertTrue(runtime.storeReadUnresolved)
         assertNull(crlite().generationId)
@@ -299,7 +299,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         engine.coverageEnd = { throw oom }
         artifact = Seed(ts = ts + hour).bytes()
         val step = runtime.syncStep(now + hour)
-        step.result.assert(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR)
+        step.result.assert(SyncOutcome.FAILED, SyncStopReason.INTERNAL_ERROR)
         assertSame(oom, step.result.cause)
         assertSame(oom, step.fatal)
         assertTrue(runtime.storeReadUnresolved)
@@ -322,7 +322,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
     fun `a failure after activate keeps the install's own code`() {
         start()
         storage.failWrite = { if (it == pointerKey) IOException("disk") else null }
-        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncFailure.STORE_FAILED)
+        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED)
         storage.failWrite = { null }
         assertEquals(seedId(ts + hour), crlite().generationId, "activated: the engine holds the seed")
     }
@@ -356,7 +356,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         start()
         val before = contents()
         val other = Seed(ts = ts + hour).apply { header = header + ("channel" to "DEFAULT") }
-        refresh(other).assert(SyncOutcome.FAILED, SyncFailure.SEED_UNREADABLE)
+        refresh(other).assert(SyncOutcome.FAILED, SyncStopReason.SEED_UNREADABLE)
         assertEquals(before, contents())
         assertEquals(seedId(ts), crlite().generationId)
         assertTrue(recording.messages.any { "SEED_CHANNEL_MISMATCH" in it.second }, "${recording.messages}")
@@ -372,7 +372,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         // A newer seed whose signature is over the older payload: it does not verify.
         val forged = Seed(ts = ts + hour).apply { signature = Seed().signature() }
         val result = refresh(forged)
-        result.assert(SyncOutcome.FAILED, SyncFailure.SEED_UNREADABLE)
+        result.assert(SyncOutcome.FAILED, SyncStopReason.SEED_UNREADABLE)
         assertEquals(before, contents(), "no generation installed, updater.json and the pointer untouched")
         assertEquals(seedId(ts), crlite().generationId)
         assertEquals(epoch, runtime.snapshot.snapshot.generationEpoch)
@@ -387,7 +387,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         engine.coverageEnd = { throw oom }
         artifact = Seed(ts = ts + hour).bytes()
         val result = runtime.syncStep(now + hour).result
-        result.assert(SyncOutcome.FAILED, SyncFailure.INTERNAL_ERROR)
+        result.assert(SyncOutcome.FAILED, SyncStopReason.INTERNAL_ERROR)
         assertSame(oom, result.cause)
         assertSame(live, crlite())
         assertEquals(listOf(seedId(ts + hour)), engine.closed)
@@ -398,7 +398,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
     fun `a seed source that opens no archive is FAILED with SEED_UNREADABLE, the store untouched`() {
         start()
         val before = contents()
-        refresh(null).assert(SyncOutcome.FAILED, SyncFailure.SEED_UNREADABLE)
+        refresh(null).assert(SyncOutcome.FAILED, SyncStopReason.SEED_UNREADABLE)
         assertEquals(before, contents())
         assertEquals(seedId(ts), crlite().generationId)
         val state = runtime.state(RevoktLifecycle.STARTED, Enforcement.ENFORCE, emptyList(), null, now + hour)
@@ -410,7 +410,7 @@ internal class CrliteRuntimeSeedSyncTest : SeedFixture() {
         start()
         val before = contents()
         storage.failRead = { if (it == updaterKey) IOException("disk") else null }
-        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncFailure.STORE_FAILED)
+        refresh(Seed(ts = ts + hour)).assert(SyncOutcome.FAILED, SyncStopReason.STORE_FAILED)
         storage.failRead = { null }
         assertEquals(before, contents())
         assertEquals(seedId(ts), crlite().generationId)

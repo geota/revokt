@@ -4,13 +4,13 @@
 package dev.revokt
 
 /**
- * Why a sync was [SyncOutcome.SKIPPED] or [SyncOutcome.FAILED] (spec §4): [SyncResult.failure], with the fetcher's or
+ * Why a sync was [SyncOutcome.SKIPPED] or [SyncOutcome.FAILED] (spec §4): [SyncResult.stopReason], with the fetcher's or
  * the loader's throwable on [SyncResult.cause] and the last response status on [SyncResult.httpStatus]. One code per
  * step a sync can stop at, so the code says where it stopped. Growable: a code may be added in a minor, so a `when`
  * over codes needs an `else` branch. Persist `name`, never `ordinal`. A 401 or 407 is the code of the fetch it
  * interrupted: [CHANGESET_FETCH], [X5U_FETCH] or [ATTACHMENT_FETCH] (§3).
  */
-public enum class SyncFailure(
+public enum class SyncStopReason(
     /** The outcome this code ends a sync with: [SyncOutcome.SKIPPED] or [SyncOutcome.FAILED]. */
     public val outcome: SyncOutcome,
 ) {

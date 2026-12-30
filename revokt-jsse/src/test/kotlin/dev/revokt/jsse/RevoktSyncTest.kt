@@ -12,9 +12,9 @@ import dev.revokt.HttpFetcher
 import dev.revokt.LogLevel
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -283,7 +283,7 @@ class RevoktSyncTest {
         feed.releaseHeld()
         val result = joined.get(10, TimeUnit.SECONDS)
         assertEquals(SyncOutcome.FAILED, result.outcome)
-        assertEquals(SyncFailure.CHANGESET_FETCH, result.failure)
+        assertEquals(SyncStopReason.CHANGESET_FETCH, result.stopReason)
         assertEquals(503, result.httpStatus)
         assertEquals(1, feed.requests.get(), "one fetch: the start task's")
         assertEquals(listOf(2 * minute), timer.entries.map { it.delayMillis }, "the start task's Retry-After")
@@ -350,7 +350,7 @@ class RevoktSyncTest {
         val joined = revokt.syncAsync()
         feed.releaseHeld()
         val result = joined.get(10, TimeUnit.SECONDS)
-        assertEquals(SyncFailure.CHANGESET_FETCH, result.failure)
+        assertEquals(SyncStopReason.CHANGESET_FETCH, result.stopReason)
         assertEquals(clock.millis, result.atMillis)
         Thread.sleep(QUIET_MILLIS)
         assertEquals(2, feed.requests.get())
@@ -369,7 +369,7 @@ class RevoktSyncTest {
         entry.run()
         val queued = revokt.syncAsync()
         busy.countDown()
-        assertEquals(SyncFailure.CHANGESET_FETCH, queued.get(10, TimeUnit.SECONDS).failure)
+        assertEquals(SyncStopReason.CHANGESET_FETCH, queued.get(10, TimeUnit.SECONDS).stopReason)
         Thread.sleep(QUIET_MILLIS)
         assertEquals(
             2,
@@ -386,7 +386,7 @@ class RevoktSyncTest {
         clock.millis += 5 * minute
         val result = revokt.syncBlocking()
         assertEquals(SyncOutcome.SKIPPED, result.outcome)
-        assertEquals(SyncFailure.BACKOFF, result.failure)
+        assertEquals(SyncStopReason.BACKOFF, result.stopReason)
         assertNull(result.httpStatus)
         assertEquals(1, feed.requests.get(), "nothing fetched")
         // The next sync waits the backoff it honoured: 15 min from the first sync, 10 from this one.
@@ -440,7 +440,7 @@ class RevoktSyncTest {
         assertEquals(2, feed.requests.get(), "the cancel did not cancel the sync, which ran once")
         // A later call is a sync of its own, unaffected by the cancelled future: under the new backoff, SKIPPED.
         val later = revokt.syncAsync().get(10, TimeUnit.SECONDS)
-        assertEquals(SyncFailure.BACKOFF, later.failure)
+        assertEquals(SyncStopReason.BACKOFF, later.stopReason)
     }
 
     @Test
@@ -482,7 +482,7 @@ class RevoktSyncTest {
         assertIs<InterruptedException>(blocked.outcome().exceptionOrNull())
         val joined = revokt.syncAsync()
         feed.releaseHeld()
-        assertEquals(SyncFailure.CHANGESET_FETCH, joined.get(10, TimeUnit.SECONDS).failure)
+        assertEquals(SyncStopReason.CHANGESET_FETCH, joined.get(10, TimeUnit.SECONDS).stopReason)
         assertSame(first.get(), joined.get())
         assertEquals(2, feed.requests.get(), "the start task's, then the one the interrupted call joined")
     }
@@ -562,7 +562,7 @@ class RevoktSyncTest {
         Thread.sleep(QUIET_MILLIS)
         assertFalse(result.isDone, "no result while the next sync is being scheduled")
         gate.countDown()
-        assertEquals(SyncFailure.CHANGESET_FETCH, result.get(10, TimeUnit.SECONDS).failure)
+        assertEquals(SyncStopReason.CHANGESET_FETCH, result.get(10, TimeUnit.SECONDS).stopReason)
     }
 
     @Test
@@ -604,7 +604,7 @@ class RevoktSyncTest {
         val revokt = started(feed)
         clock.millis += 15 * minute
         val result: SyncResult = runBlocking { revokt.sync() }
-        assertEquals(SyncFailure.CHANGESET_FETCH, result.failure)
+        assertEquals(SyncStopReason.CHANGESET_FETCH, result.stopReason)
         assertEquals(2, feed.requests.get())
     }
 
@@ -624,7 +624,7 @@ class RevoktSyncTest {
         val result = revokt.syncBlocking()
         assertEquals(SyncOutcome.UNCHANGED, result.outcome)
         assertEquals(clock.millis, result.atMillis)
-        assertNull(result.failure)
+        assertNull(result.stopReason)
         assertNull(result.sourceId)
         assertEquals(0, timer.entries.size)
     }

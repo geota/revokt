@@ -36,9 +36,9 @@ import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktStorage
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.android.AndroidStorage
 import dev.revokt.jsse.Revokt
 import org.junit.After
@@ -201,7 +201,7 @@ class RevoktSyncWorkerTest {
         clock.millis += 60_000
         assertEquals("under the failure backoff, nothing fetched", success, run("outcomes"))
         val skipped = revokt.state.value.lastSync
-        assertEquals(SyncOutcome.SKIPPED to SyncFailure.BACKOFF, skipped?.outcome to skipped?.failure)
+        assertEquals(SyncOutcome.SKIPPED to SyncStopReason.BACKOFF, skipped?.outcome to skipped?.stopReason)
         assertEquals(1, feed.syncs.get())
         clock.millis += 15 * 60_000
         assertEquals("past the backoff, with no success yet", success, run("outcomes"))

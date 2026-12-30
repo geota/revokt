@@ -12,7 +12,7 @@ import dev.revokt.Dataset
 import dev.revokt.FilterFormat
 import dev.revokt.Freshness
 import dev.revokt.LogLevel
-import dev.revokt.SyncFailure
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.c2sp.C2spIndex
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.json.CanonicalJson
@@ -166,7 +166,7 @@ internal class InstallTest : InstallFixture() {
             val e = TestEngine(inner = engine.inner).apply { onPrepare = { throw thrown } }
             val p = pending(TS + 1)
             val f = failed(install(p, e))
-            assertEquals(SyncFailure.ENGINE_FAILED, f.failure, "$thrown")
+            assertEquals(SyncStopReason.ENGINE_FAILED, f.stopReason, "$thrown")
             assertSame(thrown, f.cause)
             assertEquals(1, f.storeFailures)
             assertEquals(false, f.served)
@@ -180,7 +180,7 @@ internal class InstallTest : InstallFixture() {
     /** A step between a candidate's prepare and its publish, made to throw by [arm] or to run as [stage]. */
     private class Fault(
         val name: String,
-        val failure: SyncFailure = SyncFailure.INTERNAL_ERROR,
+        val stopReason: SyncStopReason = SyncStopReason.INTERNAL_ERROR,
         val stage: () -> Boolean = { true },
         val arm: InstallTest.(TestEngine) -> Unit = {},
     )
@@ -198,7 +198,7 @@ internal class InstallTest : InstallFixture() {
                 Fault("a refused staging", stage = { false }),
                 Fault("the carry") { snapshot.carry = { error("carry") } },
                 Fault("the publish hook") { snapshot.beforePublish = { _, _ -> error("hook") } },
-                Fault("another generation's id", SyncFailure.ENGINE_FAILED) { e -> e.id = { "another" } },
+                Fault("another generation's id", SyncStopReason.ENGINE_FAILED) { e -> e.id = { "another" } },
             )
         for (fault in faults) {
             val e = TestEngine(inner = engine.inner)
@@ -218,7 +218,7 @@ internal class InstallTest : InstallFixture() {
                 )
             snapshot.carry = null
             snapshot.beforePublish = null
-            assertEquals(fault.failure, f.failure, fault.name)
+            assertEquals(fault.stopReason, f.stopReason, fault.name)
             assertEquals(false, f.served, fault.name)
             assertEquals(1 to 1, e.prepared.size to e.closed.size, "${fault.name}: discarded once")
             assertUntouched(live = generationId, published = published)
@@ -243,7 +243,7 @@ internal class InstallTest : InstallFixture() {
             }
             val f = failed(install(pending(TS + 1 + i)))
             snapshot.beforePublish = null
-            assertEquals(SyncFailure.INTERNAL_ERROR, f.failure)
+            assertEquals(SyncStopReason.INTERNAL_ERROR, f.stopReason)
             assertSame(thrown, f.cause)
             assertEquals(true, f.served)
             assertEquals("${TS + 1 + i}/${deltaRecord.id}", servedId())
@@ -317,7 +317,7 @@ internal class InstallTest : InstallFixture() {
         val e = TestEngine(inner = engine.inner).apply { onPrepare = { throw InterruptedException("prepare") } }
         try {
             val f = failed(install(pending(TS + 1), e))
-            assertEquals(SyncFailure.ENGINE_FAILED, f.failure)
+            assertEquals(SyncStopReason.ENGINE_FAILED, f.stopReason)
             assertIs<InterruptedException>(f.cause)
             assertTrue(Thread.currentThread().isInterrupted, "the interrupt flag is restored")
         } finally {
@@ -332,7 +332,7 @@ internal class InstallTest : InstallFixture() {
         val p = pending()
         storage.writes.clear()
         val f = failed(install(p, v4only))
-        assertEquals(SyncFailure.FORMAT_UNSUPPORTED, f.failure)
+        assertEquals(SyncStopReason.FORMAT_UNSUPPORTED, f.stopReason)
         assertEquals(0, f.storeFailures)
         assertEquals(emptyList(), v4only.prepared)
         assertEquals(emptyList(), storage.writes)
@@ -360,7 +360,7 @@ internal class InstallTest : InstallFixture() {
             val p = PendingGeneration(file, crlite.placed, crlite.index, crlite.format)
             storage.writes.clear()
             val f = failed(install(p, engine, layer, snapshot, publication, UpdaterRecord(watermarkMillis = 1), logger))
-            assertEquals(SyncFailure.INTERNAL_ERROR, f.failure, "$dataset")
+            assertEquals(SyncStopReason.INTERNAL_ERROR, f.stopReason, "$dataset")
             assertTrue("$dataset is an L1/L2 dataset" in f.cause?.message.orEmpty(), "${f.cause}")
             assertEquals(false, f.served)
             assertEquals(0, f.storeFailures)
@@ -378,7 +378,7 @@ internal class InstallTest : InstallFixture() {
             PendingGeneration(p.file, p.placed, p.index + ByteArray(C2spIndex.MAX_BYTES + 1 - p.index.size), p.format)
         storage.writes.clear()
         val f = failed(install(over))
-        assertEquals(SyncFailure.INDEX_INCONSISTENT, f.failure)
+        assertEquals(SyncStopReason.INDEX_INCONSISTENT, f.stopReason)
         assertEquals(0, f.storeFailures)
         assertEquals(emptyList(), storage.writes)
         assertEquals(emptyList(), engine.prepared)
@@ -401,7 +401,7 @@ internal class InstallTest : InstallFixture() {
         val p = UpdateFixtures.pending(small, records, json = json)
         storage.writes.clear()
         val f = failed(install(p, engine, small))
-        assertEquals(SyncFailure.STORE_FAILED, f.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, f.stopReason)
         assertEquals(1, f.storeFailures)
         assertEquals(emptyList(), storage.writes)
         assertEquals(emptyList(), engine.prepared)
@@ -431,13 +431,13 @@ internal class InstallTest : InstallFixture() {
         val p = pending()
         storage.fail = { if ("/generations/" in it) IllegalStateException("disk full") else null }
         val f = failed(install(p))
-        assertEquals(SyncFailure.STORE_FAILED, f.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, f.stopReason)
         assertEquals(1, f.storeFailures)
         assertEquals(emptyList(), engine.prepared)
         assertUntouched()
         storage.fail = { if ("/generations/" in it) OutOfMemoryError("store") else null }
         val oom = failed(install(pending()))
-        assertEquals(SyncFailure.INTERNAL_ERROR, oom.failure)
+        assertEquals(SyncStopReason.INTERNAL_ERROR, oom.stopReason)
         assertEquals(1, oom.storeFailures)
         assertUntouched()
     }
@@ -455,7 +455,7 @@ internal class InstallTest : InstallFixture() {
             ),
         )
         val f = failed(install(p))
-        assertEquals(SyncFailure.STORE_FAILED, f.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, f.stopReason)
         assertEquals(1, f.storeFailures)
         assertEquals(emptyList(), engine.prepared)
         assertUntouched()
@@ -469,7 +469,7 @@ internal class InstallTest : InstallFixture() {
                     .sha256(),
             )
         storage.inner.write(key, byteArrayOf(1, 2, 3))
-        assertEquals(SyncFailure.STORE_FAILED, failed(install(rotted)).failure)
+        assertEquals(SyncStopReason.STORE_FAILED, failed(install(rotted)).stopReason)
         assertUntouched()
     }
 
@@ -489,7 +489,7 @@ internal class InstallTest : InstallFixture() {
         val p = pending()
         storage.fail = { if (it.endsWith("/current")) IllegalStateException("flip") else null }
         val f = failed(install(p))
-        assertEquals(SyncFailure.STORE_FAILED, f.failure)
+        assertEquals(SyncStopReason.STORE_FAILED, f.stopReason)
         assertEquals(true, f.served)
         assertEquals(1, f.storeFailures)
         assertEquals(generationId, servedId())
@@ -639,7 +639,7 @@ internal class InstallTest : InstallFixture() {
         store.putBlob(garbage)
         val bad = PendingGeneration(UpdateFixtures.file(records, TS), p.placed, p.index, p.format)
         val f = failed(install(bad))
-        assertEquals(SyncFailure.ENGINE_FAILED, f.failure)
+        assertEquals(SyncStopReason.ENGINE_FAILED, f.stopReason)
         assertIs<IllegalArgumentException>(f.cause)
         assertEquals(1, f.storeFailures)
         assertEquals(listOf(generationId), engine.prepared)

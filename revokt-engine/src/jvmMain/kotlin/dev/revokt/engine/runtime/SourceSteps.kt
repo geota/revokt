@@ -11,9 +11,9 @@ import dev.revokt.HttpFetcher
 import dev.revokt.LogLevel
 import dev.revokt.RevoktLogger
 import dev.revokt.SignatureVerifier
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncResult
+import dev.revokt.SyncStopReason
 import dev.revokt.engine.crlset.CrlSetClient
 import dev.revokt.engine.crlset.CrlSetStore
 import dev.revokt.engine.crlset.CrlSetSync
@@ -74,7 +74,7 @@ internal fun crlSetStep(
                 .atMillis(nowMillis)
                 .sourceId(sync.sourceId)
                 .dataset(Dataset.CRLSET)
-                .failure(SyncFailure.INTERNAL_ERROR)
+                .stopReason(SyncStopReason.INTERNAL_ERROR)
                 .cause(t)
                 .build()
         CrliteRuntime.SyncStep(result, PollSchedule.retryAtMillis(nowMillis), t.takeIf { fatal } ?: recorded)
@@ -83,7 +83,7 @@ internal fun crlSetStep(
 
 /**
  * One sync step of two sources, [first] (Remote Settings, or the seed re-check) then [second] (the CRLSet), as spec
- * §7.1 merges the datasets of one sync (B168): the outcome, `failure`, `dataset`, `sourceId`, `httpStatus` and `cause`
+ * §7.1 merges the datasets of one sync (B168): the outcome, `stopReason`, `dataset`, `sourceId`, `httpStatus` and `cause`
  * of the first `FAILED` result, else the first `SKIPPED`, else the first `INSTALLED`, each exactly as that result has
  * them, nulls included (a source that stopped before any request has no status, whatever the other answered; an
  * install's status is its own, not a later 204's); `UNCHANGED` otherwise, the first's, with the last response's status
@@ -111,7 +111,7 @@ internal fun mergeSteps(
             .installed(installed)
             .sourceId((from ?: first.result).sourceId)
             .dataset(from?.dataset)
-            .failure(from?.failure)
+            .stopReason(from?.stopReason)
             .httpStatus(status)
             .cause(from?.cause)
             .warnings(results.flatMap { it.warnings })
@@ -162,7 +162,7 @@ internal inline fun withCrlSet(
 /** A result for a sync step that ended before a source's sync ran, or after it threw. */
 internal fun stepResult(
     outcome: SyncOutcome,
-    failure: SyncFailure?,
+    stopReason: SyncStopReason?,
     nowMillis: Long,
     cause: Throwable?,
     sourceId: String?,
@@ -172,7 +172,7 @@ internal fun stepResult(
         .outcome(outcome)
         .atMillis(nowMillis)
         .sourceId(sourceId)
-        .failure(failure)
+        .stopReason(stopReason)
         .cause(cause)
         .build()
 

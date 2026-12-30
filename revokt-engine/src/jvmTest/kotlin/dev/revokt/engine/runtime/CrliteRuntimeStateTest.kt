@@ -14,8 +14,8 @@ import dev.revokt.RevoktLifecycle
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktState
 import dev.revokt.SeedSource
-import dev.revokt.SyncFailure
 import dev.revokt.SyncOutcome
+import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
 import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
@@ -170,12 +170,12 @@ internal class CrliteRuntimeStateTest : SeedFixture() {
         runtime.startTask(loadSeed = true) { now }
         val first = assertNotNull(runtime.at().lastSync)
         assertEquals(SyncOutcome.SKIPPED, first.outcome)
-        assertEquals(SyncFailure.ROLLBACK_REFUSED, first.failure)
+        assertEquals(SyncStopReason.ROLLBACK_REFUSED, first.stopReason)
         val after = RevoktPolicy.DEFAULT.signedSourceFailingAfterMillis
         for (t in listOf(now + 6 * hour, now + 12 * hour, now + after)) {
             runtime.syncStep(t)
             val state = runtime.at(t)
-            assertEquals(SyncFailure.ROLLBACK_REFUSED, state.lastSync?.failure)
+            assertEquals(SyncStopReason.ROLLBACK_REFUSED, state.lastSync?.stopReason)
             assertFalse(state.signedSourceFailing, "at +${(t - now) / hour} h")
             assertNull(state.signedSourceFailingSinceMillis)
         }
@@ -324,7 +324,7 @@ internal class CrliteRuntimeStateTest : SeedFixture() {
         }
         // The next sync's own record replaces it.
         server.overrides.clear()
-        assertNull(runtime.syncStep(restart + hour).result.failure)
+        assertNull(runtime.syncStep(restart + hour).result.stopReason)
         assertFalse(runtime.at(restart + hour).signedSourceFailing)
     }
 
