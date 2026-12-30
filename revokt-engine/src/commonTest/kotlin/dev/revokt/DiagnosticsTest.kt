@@ -223,9 +223,7 @@ class DiagnosticsTest {
 
     @Test
     fun `cause is not part of a sync result's equality`() {
-        // Spec §4: cause is @Transient, null after deserialisation, so a deserialised result equals the original.
-        val deserialised = failed().newBuilder().cause(null).build()
-        assertValueSemantics(failed(), deserialised)
+        assertValueSemantics(failed(), failed().newBuilder().cause(null).build())
         assertValueSemantics(failed(), failed().newBuilder().cause(IllegalArgumentException("other")).build())
         assertTrue("cause" !in failed().toString(), failed().toString())
     }

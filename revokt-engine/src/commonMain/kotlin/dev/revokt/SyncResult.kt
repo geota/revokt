@@ -3,8 +3,6 @@
 
 package dev.revokt
 
-import kotlin.jvm.Transient
-
 /**
  * How one sync ended (spec §4): what it installed, or why it stopped, without parsing a message. An output type: a
  * value with a private constructor and an internal builder; equality is by content except [cause]. The
@@ -41,8 +39,7 @@ public class SyncResult private constructor(
     /** The last response status, when a fetch was involved. */
     public val httpStatus: Int? = builder.httpStatus
 
-    /** The fetcher's or the loader's throwable. Not part of equality, and null after deserialisation. */
-    @Transient
+    /** The fetcher's or the loader's throwable. Not part of equality. */
     public val cause: Throwable? = builder.cause
 
     /** The sync's runtime warnings, `CAP_NEAR_LIMIT`: matched on code, never on message. */
@@ -71,7 +68,7 @@ public class SyncResult private constructor(
 
     /**
      * Every field but [cause], named, in declaration order: equality, hashing and [toString] all read this one list.
-     * [cause] is left out because it does not survive deserialisation.
+     * [cause] is left out because a throwable has no equality by content.
      */
     private fun fields(): List<Pair<String, Any?>> =
         listOf(

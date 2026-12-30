@@ -36,6 +36,7 @@ import dev.revokt.RevoktTestingApi
  * a certificate's DER to its label. A certificate without one (a generated world's) is named by its first 8 hex digits
  * ([label]).
  */
+@RevoktTestingApi
 @Suppress("LongParameterList") // One parameter per column of the §9 walker schema.
 public class RecordedFixture internal constructor(
     public val id: String,
@@ -50,7 +51,6 @@ public class RecordedFixture internal constructor(
     public val pathReason: PathReason?,
 ) {
     /** The verifier's startup probe: the §9.1 generator's unsupported OIDs, the same in every row. */
-    @OptIn(RevoktTestingApi::class)
     public val unsupported: Set<String> get() = SymOids.UNSUPPORTED
 
     /** The links the row's verifier answers `VERIFIED` for. */
@@ -67,7 +67,6 @@ public class RecordedFixture internal constructor(
     public val labels: Map<String, String> = labels.filterKeys { it in rowHashes }
 
     init {
-        @OptIn(RevoktTestingApi::class)
         val path = WalkColumn.parse(walk).path.orEmpty()
         require(pathReason == null || pathReason.status == pathStatus) { "$this: $pathReason explains no $pathStatus" }
         for (label in path) {

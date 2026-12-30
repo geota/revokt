@@ -2,9 +2,7 @@ public final class dev/revokt/AnchorSnapshot {
 	public synthetic fun <init> (Ldev/revokt/AnchorSnapshot$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAnchors ()Ljava/util/List;
-	public final fun getCreatedMillis ()J
 	public final fun getId ()J
-	public final fun getPreloadGenerationId ()Ljava/lang/String;
 	public final fun getSha256 ()[B
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -481,7 +479,6 @@ public final class dev/revokt/MozillaRemoteSettings {
 }
 
 public final class dev/revokt/MozillaRemoteSettings$Builder {
-	public fun <init> ()V
 	public final fun allowedDomains (Ljava/util/Set;)Ldev/revokt/MozillaRemoteSettings$Builder;
 	public final fun attachmentBaseUrl (Ljava/lang/String;)Ldev/revokt/MozillaRemoteSettings$Builder;
 	public final fun baseUrl (Ljava/lang/String;)Ldev/revokt/MozillaRemoteSettings$Builder;

@@ -7,7 +7,8 @@ import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
 /**
- * The trust anchors one trust manager walks against, read once (spec §4, §5.1 "Anchor snapshot"). A handshake reads the
+ * The trust anchors one trust manager walks against, read once (spec §4, §5.1 "Anchor snapshot"), as a
+ * [PathBuilderFallback] gets them, which can keep what it parsed under [id] and [sha256]. A handshake reads the
  * current snapshot once and reports its [id] as `anchorSnapshotId` on the evaluation's `DEBUG` line. A value type: equality is by content,
  * and `ByteArray` getters return fresh copies. The PKIX fallback re-parses the anchors' bytes (§5.1 "PKIX fallback
  * contract").
@@ -26,9 +27,12 @@ public class AnchorSnapshot private constructor(
     /** Each anchor's bytes, as [anchors] without the copies. */
     internal val anchorDers: List<ByteString> = builder.anchors
 
+    /** When the anchors were read, on the instance's clock. */
+    @RevoktInternalApi
     public val createdMillis: Long = requireNotNull(builder.createdMillis) { "createdMillis is not set" }
 
-    /** Null in M1; M2: the `INTERMEDIATES` generation the candidate index holds. */
+    /** The `INTERMEDIATES` generation the candidate index holds, or null when it holds none. */
+    @RevoktInternalApi
     public val preloadGenerationId: String? = builder.preloadGenerationId
 
     /** The SHA-256 of the sorted anchor DERs as read (§5.3); stable across processes. A fresh copy. */
