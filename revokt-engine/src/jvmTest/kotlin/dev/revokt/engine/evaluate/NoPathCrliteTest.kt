@@ -125,9 +125,10 @@ class NoPathCrliteTest : NoPathFixtures() {
         fun calls(
             engine: StubEngine,
             presented: List<ByteArray>,
+            snapshot: GenerationSnapshot = snapshot(),
         ): Int {
             val verifier = counting()
-            run(engine, presented, verifier = verifier).evaluate()
+            run(engine, presented, verifier = verifier, snapshot = snapshot).evaluate()
             return verifier.calls
         }
         // The ordinary path: the walk's two links, one query, whatever the answer.
@@ -136,14 +137,15 @@ class NoPathCrliteTest : NoPathFixtures() {
             assertEquals(2, calls(engine, honest))
             assertEquals(listOf(h.intermediate.keyHash), keysAsked(engine))
         }
-        // With no path: each distinct key asked once, a repeated certificate and the leaf's own included in none.
+        // With no path: each distinct key asked once, and the leaf's never, though the leaf is presented again.
         val strays =
             List(
-                RevoktLimits.FALLBACK_MAX_PRESENTED - 4,
+                RevoktLimits.FALLBACK_MAX_PRESENTED - 5,
             ) { h.w.cert("S$it", h.w.name("Stray $it"), h.w.name("Nobody")) }
-        val presented = ders(leaf, refused, refused, stray, *strays.toTypedArray())
+        val presented = ders(leaf, refused, refused, stray, leaf, *strays.toTypedArray())
         val clean = engine()
-        val walk = calls(clean, presented)
+        val walk = calls(engine(), presented, snapshot(null))
+        assertEquals(walk, calls(clean, presented), "no more than with no generation to ask")
         assertEquals((listOf(refused, stray) + strays).map { it.keyHash }, keysAsked(clean))
         assertEquals(walk + 1, calls(engine(stray), presented))
         assertEquals(walk + 2 + strays.size, calls(engine(refused, stray, *strays.toTypedArray()), presented))
@@ -292,7 +294,10 @@ class NoPathCrliteTest : NoPathFixtures() {
                     dataset to generation().copy(pathEvidence = evidence),
                 ),
             )
-        val v = run(engine(refused), ders(leaf, refused), snapshot = snapshot).evaluate().verdict
+        val (asked, unrevoked) = List(2) { counting() }
+        run(engine(), ders(leaf, refused), verifier = unrevoked, snapshot = snapshot).evaluate()
+        val v = run(engine(refused), ders(leaf, refused), verifier = asked, snapshot = snapshot).evaluate().verdict
         assertEquals(setOf(Rule.REVOKED, Rule.CRLSET, Rule.NO_ISSUER), v.rules)
+        assertEquals(unrevoked.calls, asked.calls, "the CRLSet's serial had the link verified already")
     }
 }

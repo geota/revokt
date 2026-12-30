@@ -8,6 +8,7 @@ package dev.revokt.jsse
 import dev.revokt.Dataset
 import dev.revokt.Finding
 import dev.revokt.PathStatus
+import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
@@ -125,8 +126,19 @@ class NoPathEvidenceTest : EvidenceFixtures() {
             val guarded = listOf(revokt.sslContext(platform))
             for (chain in chains.map { cas -> cas.map { it.certificate } }) {
                 val v = assertIs<Verdict.Rejected>(revokt.evaluate(listOf(revoked) + chain, null, platform))
+                val noPath = chain == listOf(constrained.certificate)
+                val status = if (noPath) PathStatus.NO_ISSUER else PathStatus.FOUND
+                val rules = if (noPath) setOf(Rule.REVOKED, Rule.NO_ISSUER) else setOf(Rule.REVOKED)
                 assertEquals(Rule.REVOKED, v.rule)
-                assertRefused(guarded, Case("revoked", listOf(revoked) + chain, v.path.status), platform)
+                assertEquals(status, v.path.status)
+                assertEquals(rules, v.rules)
+                assertRefused(guarded, Case("revoked", listOf(revoked) + chain, status), platform)
+                serving(listOf(revoked) + chain) { port ->
+                    val causes = generateSequence<Throwable>(connect(guarded.single(), port)) { it.cause }
+                    val overTls = causes.firstNotNullOf { (it as? RevoktCertificateException)?.verdict }
+                    assertEquals(rules, overTls.rules)
+                    assertEquals(status, overTls.path.status)
+                }
                 assertIs<Verdict.Accepted>(revokt.evaluate(listOf(good) + chain, null, platform))
                 serving(listOf(good) + chain) { port -> assertNull(connect(guarded.single(), port)) }
             }

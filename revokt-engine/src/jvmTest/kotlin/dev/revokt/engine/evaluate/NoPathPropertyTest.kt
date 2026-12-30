@@ -27,6 +27,7 @@ import dev.revokt.testing.SplitMix64
 import dev.revokt.testing.SymKey
 import dev.revokt.testing.WalkerRowsAs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -255,6 +256,7 @@ class NoPathPropertyTest {
                 val revoked = StubEngine { if (it == key) CrliteQueryResult.REVOKED else CrliteQueryResult.NOT_REVOKED }
                 val v = Run.of(world(h, presented), policy, engine = revoked).evaluate().verdict
                 if (v !is Verdict.Rejected) fail("seed $seed: accepted with ${v.rules}, ${v.path}")
+                assertEquals(Rule.REVOKED, v.rule, "seed $seed: ${v.rules}, ${v.path}")
                 seen.merge(v.path.status, 1, Int::plus)
                 // Only another key's answer: it is not the leaf's issuer.
                 val other = StubEngine { if (it == key) CrliteQueryResult.NOT_REVOKED else CrliteQueryResult.REVOKED }

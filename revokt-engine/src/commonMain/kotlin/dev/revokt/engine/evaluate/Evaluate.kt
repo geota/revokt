@@ -436,7 +436,7 @@ private fun queryCrlite(
 ) {
     if (decision.path.status == PathStatus.NO_ISSUER) {
         // No policy changes what was presented, so a shadow's answers are the evaluation's.
-        acc.crlite += known ?: queryPresented(decision, snapshot)
+        if (known != null) acc.crlite += known else queryPresented(decision, snapshot, acc)
         return
     }
     // On an MTC path no published filter answers for the leaf, so MTC_UNCHECKED fires in place of an answer.
@@ -457,19 +457,19 @@ private fun queryCrlite(
 /**
  * Step 7 on `NO_ISSUER` (spec §5.1 step 7 "With no path"): no path names the leaf's issuer, so the leaf is asked about
  * under each other presented key, and `REVOKED` under one that signed it is the only answer kept. The filter is asked
- * first and a signature verified only after a `REVOKED`, so a leaf that is not revoked costs no verification.
+ * first and a signature verified only after a `REVOKED`. Each confirmed hit is in [acc] before the next key is asked, so
+ * a query that throws leaves it standing.
  */
 private fun queryPresented(
     decision: PathDecision,
     snapshot: GenerationSnapshot,
-): List<Finding.Crlite> {
-    val generation = snapshot.crlite ?: return emptyList()
-    val serial = decision.serial ?: return emptyList()
-    val signers =
-        decision.unpathed?.leafIssuers { key ->
-            generation.query(key, serial, decision.scts) == CrliteQueryResult.REVOKED
-        }
-    return signers.orEmpty().map { crliteFinding(CrliteQueryResult.REVOKED, it, generation) }
+    acc: Accumulator,
+) {
+    val generation = snapshot.crlite ?: return
+    val serial = decision.serial ?: return
+    decision.unpathed
+        ?.leafIssuers { generation.query(it, serial, decision.scts) == CrliteQueryResult.REVOKED }
+        ?.forEach { acc.crlite += crliteFinding(CrliteQueryResult.REVOKED, it, generation) }
 }
 
 @OptIn(RevoktInternalApi::class)

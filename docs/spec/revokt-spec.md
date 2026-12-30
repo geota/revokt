@@ -1144,7 +1144,7 @@ release wrote keeps its answers in later ones (`ExemptionGoldenTest`). The forma
 The name-constraint comparisons of one walk, and of one fallback path, are bounded at 250,000, webpki's
 `name_constraint_comparisons`: one per name and subtree of its form, and one more per AVA pair a directoryName comparison
 compares (fixture (as), "the comparison budget shared by two candidates"; `DecideFallbackTest`). A name is never compared with a subtree of
-another form, which costs nothing (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
+another form, a pair that has zero comparison charges (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
 budget, as webpki counts it: spending it ends the walk `Budget(EXPLORATION_BUDGET)`, as `MAX_EXPLORED` does.
 
 **Flow**
@@ -1282,8 +1282,10 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
    **With no path** (`NoPathCrliteTest`, fixture (np8); `NoPathPropertyTest`; `NoPathEvidenceTest`; B320): on `NO_ISSUER` no path names the leaf's issuer, so CRLite is asked about the leaf under each
    distinct key of the other presented certificates the parser reads, and a `REVOKED` counts when that key verifies the leaf's signature: `REVOKED` fires beside `NO_ISSUER`, with a
    `Finding.Crlite` for the key. Every other answer, and `REVOKED` under a key that did not sign the leaf or where the verifier cannot say, is no finding and fires nothing, so a
-   chain is rejected for this only when its leaf is revoked. The status, its reason and the empty `issuerSpkiSha256s` do not change. The filter is asked first, and a signature is verified only after a
-   `REVOKED`: at most 7 queries and 7 verifications (`FALLBACK_MAX_PRESENTED` less the leaf), no verification while nothing answers `REVOKED`, and nothing at all when a path is found.
+   chain is rejected for this only when its leaf is revoked, but for a false `REVOKED` under a second encoding of its issuer's key (§10 residual 14), as on a found path. The status, its reason and the empty `issuerSpkiSha256s` do not change. The filter is asked first, and a signature is verified only after a
+   `REVOKED`: at most 7 more queries and 7 more verifications (`FALLBACK_MAX_PRESENTED` less the leaf), no verification while nothing answers `REVOKED`, and neither when a path is found. The leaf's own bytes, presented again, are skipped.
+   A returned `ENGINE_ERROR`, which the built-in engine makes of an exception in a filter, is such an "other answer" and dropped. A `query` that throws is the boundary's error, as below: no exemption and no shadow runs, and the hits confirmed
+   before it stand. A verifier that throws leaves its link undecided, keeps the thread's interrupt, and gives no `VerifierError` and no count in `verifierErrors`. What is verified here is not added to what L1 and L2 verified, so it changes no answer of a shadow that runs them again.
 8. Rules fire from the path status, [M5] an MTC path (step 3), the CRLite results, the policy's distrust condition (§4.1 "On a path"), the distrust dates (§4.2), the CT answer for the reported path [M3] (§5.7, asked after step 7), the L1/L2 path evidence [M2] (onecrl.md §4; on `NO_ISSUER` or
    `PARSE_FAILED` with no path, over the presented certificates and the anchors that issued one, the status unchanged), the `DataState`s
    and an exemption that throws; outcomes from the policy; exemptions for fired exemptable `REJECT` rules;
@@ -2221,7 +2223,8 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
         leaves its SCTs past coverage `high`, which gives `NOT_COVERED`. Firefox shares this residual.
       - **Two SPKI encodings**: two enrolled issuer certificates carry one key with different SPKI encodings, for
         example RSA with and without NULL parameters. A query under the encoding Mozilla did not key falls outside the
-        universe.
+        universe, and its answer can be a false `REVOKED`. That holds on a found path, and with no path for a presented key
+        that signed the leaf (§5.1 step 7 "With no path"), since a signature verifies under both encodings.
   15. **Constrained sub-CA.** The holder of an unconstrained CA key under a real anchor, which is any public CA, can
      certify a recovered key, and the walker then reports only that benign key whenever its path comes first in
      candidate order, the store's anchors and then the presented order, which the server controls: with the honest
