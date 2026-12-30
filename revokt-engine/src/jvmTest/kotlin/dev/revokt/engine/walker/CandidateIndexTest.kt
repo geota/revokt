@@ -270,10 +270,12 @@ class CandidateIndexTest {
         val ed25519 = "1.3.101.112"
         val ed448 = "1.3.101.113"
         val mlDsa65 = "2.16.840.1.101.3.4.3.18"
-        val keys =
-            listOf(ed25519, ed25519, ed448, ed448, "1.3.6.1.4.1.99999.91.1", WalkerCerts.RSA_KEY).mapIndexed { i, oid ->
-                der(root, root, key = SymKey(13, i, oid))
-            }
+        val mlDsa65P256 = "1.3.6.1.5.5.7.6.45"
+        val mlDsa65P384 = "1.3.6.1.5.5.7.6.46"
+        val oids =
+            listOf(ed25519, ed25519, ed448, ed448, mlDsa65P256, mlDsa65P256, mlDsa65P384) +
+                listOf("1.3.6.1.4.1.99999.91.1", WalkerCerts.RSA_KEY)
+        val keys = oids.mapIndexed { i, oid -> der(root, root, key = SymKey(13, i, oid)) }
         val index = index(*keys.toTypedArray())
         val byOid = index.store.groupBy { it.keyOid }.mapValues { (_, v) -> v.map { it.bytesHash }.sorted() }
         val unknown = byOid.getValue("1.3.6.1.4.1.99999.91.1")
@@ -293,8 +295,11 @@ class CandidateIndexTest {
         }
         assertEquals(rest((byOid.getValue(ed25519) + unknown).sorted()), orderUnder(ed25519))
         assertEquals(rest((byOid.getValue(ed448) + unknown).sorted()), orderUnder(ed448))
-        // No key in the group is ML-DSA-65: only the unknown key is compatible.
+        assertEquals(rest((byOid.getValue(mlDsa65P256) + unknown).sorted()), orderUnder(mlDsa65P256))
+        assertEquals(rest((byOid.getValue(mlDsa65P384) + unknown).sorted()), orderUnder(mlDsa65P384))
+        // No key in the group is ML-DSA-65, or that composite: only the unknown key is compatible.
         assertEquals(rest(unknown), orderUnder(mlDsa65))
+        assertEquals(rest(unknown), orderUnder("1.3.6.1.5.5.7.6.48"))
         assertEquals(rest((byOid.getValue(WalkerCerts.RSA_KEY) + unknown).sorted()), orderUnder(SHA256_RSA))
         assertEquals(rest(unknown), orderUnder(ECDSA_SHA256))
         assertEquals(index.store.map { it.bytesHash }.sorted(), orderUnder("1.3.6.1.4.1.99999.91.2"))
