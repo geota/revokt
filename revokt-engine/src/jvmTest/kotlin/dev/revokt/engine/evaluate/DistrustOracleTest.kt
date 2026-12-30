@@ -146,8 +146,8 @@ class DistrustOracleTest : NoPathFixtures() {
         var inDate = false
             private set
 
-        /** Whether a confirmed path was held in full and is clean, once [outcome] ran. */
-        var cleared = false
+        /** Whether a confirmed path held in full answers for the chain, a clean one or one past its date, once [outcome] ran. */
+        var answered = false
             private set
 
         fun outcome(): Outcome {
@@ -156,8 +156,10 @@ class DistrustOracleTest : NoPathFixtures() {
             inDate = aggregated(found).any { ways[it].inDate }
             val plain = plain(found)
             val held = found.filter { dates && it in confirmed && full(it) }
-            cleared = held.any(::clean)
-            val reported = held.firstOrNull().takeIf { held.all(::dated) } ?: plain
+            val cleared = held.any(::clean)
+            val instead = held.firstOrNull().takeIf { held.all(::dated) }
+            answered = cleared || instead != null
+            val reported = instead ?: plain
             val tested = listOf(plain, reported).all { it in confirmed && ways[it].inDate && !open(it) }
             val rules =
                 setOfNotNull(
@@ -193,14 +195,14 @@ class DistrustOracleTest : NoPathFixtures() {
         val base = Outcome(strict[plain.reported], plain.rules + beside, plain.asked.map(strict::get))
         if (strict.size == ways.size) return base
 
-        val own = named && !ways[0].strict && !oracle.cleared
+        val own = named && !ways[0].strict && !oracle.answered
         val hidden =
-            (own && Rule.DISTRUST in ways[0].adds(base.rules, dates)) ||
+            (own && Rule.DISTRUST in ways[0].adds(emptySet(), dates)) ||
                 (!oracle.inDate && hides(ways.filter { it.placed }.map { it.inDate to it.adds(base.rules, dates) }))
         if (!hidden) return base
-        // With no path reported a condition was tested on none (§4.1).
+        // With no path reported a condition was tested on none (§4.1), and the dates have nothing left open (§4.2).
         val gone = setOfNotNull(Rule.NOT_DER, Rule.POLICY_UNCHECKED.takeIf { asked != null })
-        return Outcome(NO_PATH, base.rules + gone, base.asked)
+        return Outcome(NO_PATH, base.rules - Rule.DISTRUST_UNCHECKED + gone, base.asked)
     }
 
     /** The rules a path adds to those [fired]. */

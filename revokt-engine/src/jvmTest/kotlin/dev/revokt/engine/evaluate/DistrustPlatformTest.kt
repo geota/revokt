@@ -216,8 +216,45 @@ class DistrustPlatformTest : NoPathFixtures() {
                     chain = { ders(end, loose, a) },
                 ) { it }
             assertEquals(setOf(Rule.ONECRL) + setOf(Rule.NOT_DER).filter { hidden }, e.rules(rejected = hidden))
+            assertEquals(1, asked, "the platform was asked about the listed path")
+            assertEquals(if (hidden) listOf(a.bytesHash to false) else emptyList(), e.pastDate())
         }
     }
+
+    @Test
+    fun `the platform's own path, not strict DER, is held to its root's date beside a dated path it refuses`() {
+        val loose = cw.w.withOuterAlgorithm(i, LOOSE)
+        val allowing =
+            RevoktPolicy.DEFAULT
+                .newBuilder()
+                .rule(Rule.DISTRUST, Outcome.ALLOW)
+                .build()
+        for (accepts in listOf(false, true)) {
+            val e =
+                run(
+                    listOf(end, loose, iB),
+                    policy = allowing,
+                    snapshot = layers().distrusting(a, b),
+                    chain = { ders(end, loose, a) },
+                ) { path -> path.takeIf { accepts } ?: refuse() }
+            assertEquals(1, asked)
+            if (accepts) {
+                // It verified a path past its date, which answers for the chain.
+                assertEquals(setOf(Rule.DISTRUST), e.rules(rejected = false))
+                assertEquals(listOf(b.bytesHash to true), e.pastDate())
+            } else {
+                assertEquals(setOf(Rule.DISTRUST, Rule.NOT_DER), e.rules(rejected = true))
+                assertEquals(setOf(a.bytesHash to false, b.bytesHash to false), e.pastDate().toSet())
+            }
+        }
+    }
+
+    /** The roots past their date in the findings, each with whether it is on the reported path. */
+    private fun Evaluated.pastDate() =
+        verdict.findings
+            .filterIsInstance<Finding.PathHit>()
+            .filter { it.rule == Rule.DISTRUST }
+            .map { it.certSha256.toByteString() to it.onReportedPath }
 
     @Test
     fun `a OneCRL hit is still lifted by a path the platform refuses, which leaves the date unchecked`() {

@@ -11,6 +11,7 @@ import dev.revokt.EvaluatorRig
 import dev.revokt.ExemptionTables.compiled
 import dev.revokt.Finding
 import dev.revokt.Outcome
+import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
@@ -51,6 +52,9 @@ class NamedRootErrorTest : NoPathFixtures() {
             .exempt(Rule.NO_SCTS, own.bytesHash.hex().let { hash -> compiled(roots = listOf(hash)) { root == hash } })
             .build()
 
+    /** How often the last [run]'s verifier was asked about the signature on [own], in every policy together. */
+    private var asked = 0
+
     /** The world's verifier, which throws for the signature on [failing]. */
     private fun throwing(
         failing: FixtureCert?,
@@ -62,6 +66,7 @@ class NamedRootErrorTest : NoPathFixtures() {
             message: ByteArray,
             signature: ByteArray,
         ): VerifyResult {
+            if (message.contentEquals(own.tbs)) asked++
             check(failing == null || !message.contentEquals(failing.tbs)) { "a provider's failure" }
             return verifier.verify(sigAlg, spki, message, signature)
         }
@@ -74,8 +79,10 @@ class NamedRootErrorTest : NoPathFixtures() {
         path: List<FixtureCert> = listOf(end, under, own),
         presented: List<FixtureCert> = listOf(end, under),
         accepts: Boolean = false,
+        anchors: List<FixtureCert> = listOf(a),
     ): Evaluated {
-        val f = cw.fixture(presented, listOf(a))
+        asked = 0
+        val f = cw.fixture(presented, anchors)
         val paths =
             PlatformPaths { _, other ->
                 if (other == null) path.map { it.der } else other.takeIf { accepts } ?: throw CertificateException("no")
@@ -103,22 +110,35 @@ class NamedRootErrorTest : NoPathFixtures() {
             )
         for ((asks, unchecked) in asking) {
             val (who, policy, snapshot) = asks
-            assertEquals(emptySet(), run(null, policy, snapshot).verdict.rules - Rule.NO_SCTS, who)
-            assertEquals(emptyList(), errors(run(null, policy, snapshot).verdict), who)
+            val working = run(null, policy, snapshot).verdict
+            assertEquals(1, asked, who)
+            assertEquals(emptySet(), working.rules - Rule.NO_SCTS, who)
+            assertEquals(emptyList(), errors(working), who)
+            val lifted = working.findings.filterIsInstance<Finding.Exempted>().map { it.rule }
+            assertEquals(listOf(Rule.NO_SCTS).filter { "exemption" in who || "all" in who }, lifted, who)
             val v = run(own, policy, snapshot).verdict
             assertEquals(unchecked, v.rules - Rule.NO_SCTS, who)
             assertEquals(emptyList(), v.findings.filterIsInstance<Finding.Exempted>(), who)
             assertEquals(listOf(error), errors(v), who)
+            assertEquals(1, asked, who)
         }
         assertEquals(emptyList(), errors(run(own, RevoktPolicy.DEFAULT).verdict), "nobody asked")
+        assertEquals(0, asked, "nobody asked")
     }
 
     @Test
-    fun `the shadow reports it once too, also when it alone asked`() {
+    fun `the two policies share one answer, whichever asked`() {
+        // Only the enforced policy asks: a shadow with no condition has the finding all the same.
+        val alone = run(own, conditioned)
+        assertEquals(listOf(error), errors(alone.verdict))
+        assertEquals(listOf(error), errors(assertNotNull(alone.shadow(RevoktPolicy.DEFAULT.form))))
+        assertEquals(1, asked)
         for ((snapshot, enforced) in listOf(layers() to emptyList(), dates to listOf(error))) {
             val e = run(own, RevoktPolicy.DEFAULT, snapshot)
             assertEquals(enforced, errors(e.verdict))
+            assertEquals(enforced.size, asked)
             assertEquals(listOf(error), errors(assertNotNull(e.shadow(conditioned.form))))
+            assertEquals(1, asked)
             assertEquals(enforced, errors(e.verdict))
         }
     }
@@ -140,6 +160,22 @@ class NamedRootErrorTest : NoPathFixtures() {
         val aside = run(own, RevoktPolicy.DEFAULT, dates, listOf(end, loose, own), listOf(end, beside))
         assertEquals(setOf(Rule.DISTRUST_UNCHECKED), aside.verdict.rules - Rule.NO_SCTS)
         assertEquals(listOf(error), errors(aside.verdict))
+        // After that the reported path, out of date, gives way to none: a dated root hides above another loose certificate.
+        val b = cw.root("B")
+        val hidden = cw.w.withOuterAlgorithm(beside, DistrustPlatformTest.LOOSE)
+        val old = cw.expired { cw.cross(under, b) }
+        val none =
+            run(
+                own,
+                RevoktPolicy.DEFAULT,
+                dated,
+                listOf(end, loose, own),
+                listOf(end, hidden, old),
+                anchors = listOf(a, b),
+            )
+        assertEquals(PathStatus.NOT_DER, none.verdict.path.status)
+        assertEquals(listOf(error), errors(none.verdict))
+        assertEquals(1, asked)
     }
 
     @Test
