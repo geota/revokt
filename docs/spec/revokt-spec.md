@@ -992,8 +992,9 @@ another path (`DistrustEvidenceTest`, over the JDK). Two rules prevent it, and e
 - When the platform named a path that step 4 set aside because it is not strict DER, the root of the platform's path is held against the dates, unless a
   confirmed path held in full answers for the chain: a clean one, or `Verdict.path` when it is past its date. One that the platform refused answers for nothing, also when `DISTRUST` fires for it. A confirmed path with a hit of L1, L2 or a condition
   vouches for nothing, also when that rule is allowed or exempt: to Firefox and webpki such a path is a failed one like any other.
-  It comes after the first rule and only adds: every rule fired for the path it replaces stays, also `PARSE_FAILED` and `PATH_BUDGET_EXCEEDED`, whose status `NOT_DER` replaces, and CT still judges that path (§5.7). So a policy that allows
-  `NOT_DER` accepts nothing it rejected without the hit. After a spent budget CRLite's other rules fire beside `REVOKED` too, as with any `NOT_DER`.
+  It comes after the first rule and only adds: every rule fired for the path it replaces stays, also `PARSE_FAILED` and `PATH_BUDGET_EXCEEDED`, whose status `NOT_DER` replaces, and CT still judges that path (§5.7). This is about the
+  rules that fire. An exemption sees the final path, with the status `NOT_DER` and no anchor, so one that reads the status can answer otherwise than it would have for the path replaced. With that status CRLite's results are aggregated as
+  usual (§4 "Key aggregation"): `REVOKED` alone when there is one, else every other result's rule, which a spent budget's status would have left as findings.
 
 So dates that touch no path found change no other rule, nor `Verdict.path`: they add `DISTRUST_UNCHECKED` at most. A throw while the
 re-walk runs for the dates alone is an `ENGINE_ERROR` like any other. What two questions leave open: when the first path and one clean path
@@ -1765,7 +1766,7 @@ reported. It runs under every policy, also one that allows its rules. The first 
 
 | # | When | `Finding.Ct.status` | Fires |
 |---|---|---|---|
-| 1 | no reported path, but where the platform's own path took its place (§4.2 "Certificates that are not strict DER"), or no clock | no finding | nothing |
+| 1 | no reported path, or no clock. Where the root of the platform's own path took the place of a reported path (§4.2 "Certificates that are not strict DER"), that path is judged; where a spent budget or the search with loose certificates had left none before, none is | no finding | nothing |
 | 2 | an MTC path (§5.1 step 3) | no finding | nothing |
 | 3 | the path is in date (onecrl.md §4 "In date") and ends at an anchor whose origin is `ADDED` (§4.1) | no finding | nothing |
 | 4 | no source provides `CT_LOGS` | no finding | nothing |

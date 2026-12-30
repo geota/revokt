@@ -1374,7 +1374,8 @@ tests; **live checks** are informational.
     both in the shadow too; dates of an unrelated root beside a refused path → the report and its anchor's exemptions as before; a OneCRL
     hit lifted by a path the platform refuses → accepted with `DISTRUST_UNCHECKED`; two clean alternatives, the store's refused →
     rejected; the platform's own path not strict DER and dated, beside
-    one it refuses, dated or not, an expired one or one it accepts with an allowed OneCRL hit → `NOT_DER`; beside a dated one it accepts → `DISTRUST` alone; the budget spent by either search, beside a refused dated path → `PATH_BUDGET_EXCEEDED` beside `NOT_DER`, and CT's rule stays too; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
+    one it refuses, dated or not, an expired one or one it accepts with an allowed OneCRL hit → `NOT_DER`; beside a dated one it accepts → `DISTRUST` alone; the budget spent by either search, beside a refused dated path → `PATH_BUDGET_EXCEEDED` beside `NOT_DER`, with no CT finding and no SCT verified; a matcher that fails in either search there → `ENGINE_ERROR` stays;
+    a refused dated path replaced with no budget spent → CT's rule stays, and embedded SCTs are checked over that path's own issuer key, once for the enforced policy and either kind of shadow; every path refused, the first out of date, a dated one in date → `DISTRUST` and `DISTRUST_UNCHECKED`; a last certificate
     that is neither an anchor nor self-signed → unchecked, a self-signed one with a forged signature too, and one whose key has a date →
     no hit and no anchor for an exemption; a dated path in place of a clean one, itself listed by the denylist, OneCRL or a CRLSet →
     that rule too; a delegate that leaves a dated root out → a hit when it verifies the whole path, else unchecked;

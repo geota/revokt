@@ -6,6 +6,7 @@
 package dev.revokt.engine.evaluate
 
 import dev.revokt.CrliteQueryResult
+import dev.revokt.CtStatus
 import dev.revokt.Dataset
 import dev.revokt.Exemption
 import dev.revokt.Finding
@@ -16,22 +17,31 @@ import dev.revokt.RevoktPolicy
 import dev.revokt.RevoktTestingApi
 import dev.revokt.Rule
 import dev.revokt.Verdict
+import dev.revokt.engine.ct.SctFixtures.Log
+import dev.revokt.engine.ct.SctFixtures.Scripted
+import dev.revokt.engine.ct.SctFixtures.Sig
+import dev.revokt.engine.ct.SctFixtures.sct
 import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.generation.PATH_LAYER_RULES
+import dev.revokt.engine.generation.PathEvidence
 import dev.revokt.engine.parse.TestDer
+import dev.revokt.engine.parse.TestSct
 import dev.revokt.engine.walker.PlatformPaths
 import dev.revokt.engine.walker.StepFour
 import dev.revokt.engine.walker.bytesHash
 import dev.revokt.testing.FixtureCert
 import dev.revokt.testing.SplitMix64
 import dev.revokt.testing.SymOids
+import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Timeout
 import java.security.cert.CertificateException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -62,13 +72,14 @@ class DistrustPlatformTest : NoPathFixtures() {
         anchors: List<FixtureCert> = listOf(a, b),
         snapshot: GenerationSnapshot = dated,
         engine: StubEngine = StubEngine.always(CrliteQueryResult.NOT_REVOKED),
+        logs: Scripted = Scripted(),
         chain: () -> List<ByteArray?>?,
         answer: (List<ByteArray>) -> List<ByteArray?>? = { refuse() },
     ): Evaluated {
         asked = 0
         val f = cw.fixture(presented, anchors)
         val paths = PlatformPaths { _, path -> if (path == null) chain() else answer(path.also { asked++ }) }
-        return Run(f.presented, policy, snapshot, engine, host) { now ->
+        return Run(f.presented, policy, snapshot, engine, host, verifier = logs) { now ->
             decideOver(f, stepFour = StepFour(host, paths))(now)
         }.evaluate(keepAnswers = true)
     }
@@ -244,10 +255,21 @@ class DistrustPlatformTest : NoPathFixtures() {
                 assertEquals(listOf(b.bytesHash to true), e.pastDate())
             } else {
                 assertEquals(setOf(Rule.DISTRUST, Rule.NOT_DER, unchecked), e.rules(rejected = true))
+                assertEquals(2, e.pastDate().size)
                 assertEquals(setOf(a.bytesHash to false, b.bytesHash to false), e.pastDate().toSet())
             }
         }
     }
+
+    /** A leaf of [i] with three SCTs in it, which a log's key verifies over the key of the issuer on the path. */
+    private fun withScts(): FixtureCert {
+        val scts = listOf(Log.A1, Log.A2, Log.B1).map { sct(it, Sig.VERIFIED, timestamp = NOW) }
+        val list = TestSct.extension(TestDer.tlv(0x04, TestSct.list(*scts.toTypedArray())))
+        return cw.w.cert("scts", cw.w.name("leaf.example"), i.subject, cw.w.leafKey(), i.key, extensions = listOf(list))
+    }
+
+    /** The CT log list beside no other data. */
+    private val logList = CtFixtures.withLogs(CtFixtures.logs().copy(sourceTimestampMillis = NOW))
 
     /** 40 certificates out of date that lead from [i]'s name and key to an undated anchor, more than one search explores. */
     private fun decoys(to: FixtureCert): List<FixtureCert> =
@@ -271,6 +293,7 @@ class DistrustPlatformTest : NoPathFixtures() {
         val c = cw.root("C")
         val loose = cw.w.withOuterAlgorithm(i, LOOSE)
         val old = cw.expired { cw.cross(i, c) }
+        val end = withScts()
         val looseDecoys = decoys(c).map { cw.w.withOuterAlgorithm(it, LOOSE) }
         // Spent by the search among strict certificates, or only by the one with the others in.
         for (presented in listOf(
@@ -278,15 +301,17 @@ class DistrustPlatformTest : NoPathFixtures() {
             listOf(end, old) + looseDecoys + iB + loose,
         )) {
             for ((snapshot, dates) in listOf(
-                layers().distrusting(a, b) to setOf(a.bytesHash to false, b.bytesHash to false),
-                layers().distrusting(b) to setOf(b.bytesHash to false),
+                logList.distrusting(a, b) to setOf(a.bytesHash to false, b.bytesHash to false),
+                logList.distrusting(b) to setOf(b.bytesHash to false),
             )) {
+                val logs = Scripted()
                 val e =
                     run(
                         presented,
                         policy = lenient,
                         anchors = listOf(a, b, c),
                         snapshot = snapshot,
+                        logs = logs,
                         chain = { ders(end, loose, a) },
                     )
                 val own = setOf(Rule.NOT_DER).filter { dates.size == 2 }
@@ -295,10 +320,45 @@ class DistrustPlatformTest : NoPathFixtures() {
                     e.rules(rejected = true),
                 )
                 assertEquals(Rule.PATH_BUDGET_EXCEEDED, assertIs<Verdict.Rejected>(e.verdict).rule)
+                assertEquals(dates.size, e.pastDate().size)
                 assertEquals(dates, e.pastDate().toSet())
                 val shadow = assertNotNull(e.shadow(lenient.form))
                 assertEquals(e.verdict.rules, assertIs<Verdict.Rejected>(shadow).rules)
+                // The budget had left no path before the platform's own was looked at, so CT has none to judge.
+                assertNull(CtFixtures.ct(e.verdict))
+                assertNull(CtFixtures.ct(shadow))
+                assertEquals(0, logs.calls.size)
             }
+        }
+    }
+
+    @Test
+    fun `a matcher's failure stays when both rules about loose certificates apply`() {
+        val c = cw.root("C")
+        val loose = cw.w.withOuterAlgorithm(i, LOOSE)
+        val old = cw.expired { cw.cross(i, c) }
+        val looseDecoys = decoys(c).map { cw.w.withOuterAlgorithm(it, LOOSE) }
+        // It fails on a path of the first search, or only on one of the search with the loose certificates in.
+        for (failing in listOf(old, looseDecoys.first())) {
+            val evidence =
+                PathEvidence { path, at ->
+                    check(path.size == 1 || path[at]?.bytesHash != failing.bytesHash) { "a matcher's failure" }
+                    emptyList()
+                }
+            val e =
+                run(
+                    listOf(end, old) + looseDecoys + iB + loose,
+                    policy = lenient,
+                    anchors = listOf(a, b, c),
+                    snapshot = layers(Dataset.ONECRL to evidence).distrusting(a, b),
+                    chain = { ders(end, loose, a) },
+                )
+            assertEquals(
+                setOf(Rule.DISTRUST, unchecked, Rule.PATH_BUDGET_EXCEEDED, Rule.NOT_DER, Rule.ENGINE_ERROR),
+                e.rules(rejected = true),
+            )
+            assertEquals(1, e.verdict.findings.count { it is Finding.EngineError })
+            assertEquals(2, e.pastDate().size)
         }
     }
 
@@ -310,15 +370,48 @@ class DistrustPlatformTest : NoPathFixtures() {
                 run(
                     listOf(end, loose, iB),
                     policy = lenient,
-                    snapshot =
-                        CtFixtures
-                            .withLogs(
-                                CtFixtures.logs().copy(sourceTimestampMillis = NOW),
-                            ).distrusting(*dates),
+                    snapshot = logList.distrusting(*dates),
                     chain = { ders(end, loose, a) },
                 )
             assertTrue(Rule.CT_UNVERIFIED in e.rules(rejected = true))
             assertEquals(dates.size == 2, Rule.NOT_DER in e.verdict.rules)
+        }
+    }
+
+    @Test
+    fun `CT judges the SCTs of a replaced path over that path's own issuer, once for both policies`() {
+        // The platform's own issuer has the same name and another key, and both keys verify the leaf.
+        val end = withScts()
+        val other = cw.w.cert("J", i.subject, a.subject, signer = a.key)
+        cw.w.verifies(end, other.key)
+        val loose = cw.w.withOuterAlgorithm(other, LOOSE)
+
+        /** What the logs' keys are asked about a chain that is [issuer]'s alone. */
+        fun messages(issuer: FixtureCert): List<ByteString> {
+            val logs = Scripted()
+            run(listOf(end, issuer), policy = lenient, snapshot = logList, logs = logs, chain = { null })
+            return logs.calls.map { it.message }
+        }
+        val logs = Scripted()
+        val e =
+            run(
+                listOf(end, loose, iB),
+                policy = lenient,
+                snapshot = logList.distrusting(a, b),
+                logs = logs,
+                chain = { ders(end, loose, a) },
+            )
+        assertEquals(setOf(Rule.DISTRUST, Rule.NOT_DER, unchecked), e.rules(rejected = false))
+        assertEquals(CtFixtures.finding(CtStatus.MET), CtFixtures.ct(e.verdict))
+        assertEquals(3, logs.calls.size)
+        assertEquals(messages(iB), logs.calls.map { it.message })
+        assertNotEquals(messages(other), messages(iB))
+        // A shadow takes the answer over, and one with a path of its own finds the signatures verified.
+        for (shadow in listOf(lenient, lenient.distrusting(Conditions.P256_ISSUERS))) {
+            val v = assertNotNull(e.shadow(shadow.form))
+            assertTrue(Rule.NOT_DER in v.rules)
+            assertEquals(CtFixtures.finding(CtStatus.MET), CtFixtures.ct(v))
+            assertEquals(3, logs.calls.size)
         }
     }
 
