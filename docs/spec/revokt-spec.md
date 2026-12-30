@@ -43,7 +43,8 @@ Not normative: [core-rationale.md §1](../design/core-rationale.md#1-problem-and
    never rejects because of its own failures (`NO_ISSUER`, `PARSE_FAILED`,
    `ENGINE_ERROR` in `DEFAULT`). **Three stated exceptions**: `PATH_BUDGET_EXCEEDED` rejects in
    `DEFAULT`; it is reachable only by a chain carrying more same-name or same-key-identifier
-   candidates for one certificate, or more verifying junk overall, than any honest chain has (§5.1).
+   candidates for one certificate, or more verifying junk overall, than any honest chain has (§5.1), or by one whose names and name
+   constraints need more than 250,000 comparisons, which an honest chain could (§10 residual 4).
    And `NO_DATA` rejects in `DEFAULT`, only after the consumer has promised local data and
    `validate()`/`start()` have confirmed it is loadable (§4; an unreadable sole seed fails `start()`). And `NOT_DER`
    rejects a chain that is not strict DER, as webpki and Firefox do (§9.2). A policy with a distrust condition (§4.1) opts
@@ -1141,8 +1142,9 @@ release wrote keeps its answers in later ones (`ExemptionGoldenTest`). The forma
 | `INITIAL_DATA_WAIT_COMPAT`, `INITIAL_DATA_WAIT_DEFAULT` | measured (§6.4's `INITIAL_DATA_WAIT_<CHANNEL>` rule) on Android; a fixed 2 s on the JVM (§11) | readiness deadline per channel |
 
 The name-constraint comparisons of one walk, and of one fallback path, are bounded at 250,000, webpki's
-`name_constraint_comparisons`: one per name and subtree compared, and one more per AVA pair a directoryName comparison
-compares (fixture (as), "the comparison budget shared by two candidates"; `DecideFallbackTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
+`name_constraint_comparisons`: one per name and subtree of its form, and one more per AVA pair a directoryName comparison
+compares (fixture (as), "the comparison budget shared by two candidates"; `DecideFallbackTest`). A name is never compared with a subtree of
+another form, which costs nothing (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
 budget, as webpki counts it: spending it ends the walk `Budget(EXPLORATION_BUDGET)`, as `MAX_EXPLORED` does.
 
 **Flow**
@@ -1191,8 +1193,7 @@ canonical match" with raw-byte and SKI matching still applied, for any verifier)
        if any, as the reported path; `PARSE_FAILED` comes before `NO_ISSUER`, so `DEFAULT` still allows a gap leaf with
        no hit, and `STRICT` still rejects it;
      - where it would be `PATH_BUDGET_EXCEEDED` (the presented cut, a walk `Budget`, `FALLBACK_LIMIT`) or `NOT_DER`
-       (step 6), it is that, as for any leaf. Goal 3's exception holds whatever the leaf's keyability: only junk reaches
-       the budget. L1/L2 test nothing on these two statuses, which both presets reject.
+       (step 6), it is that, as for any leaf. Goal 3's exception holds whatever the leaf's keyability. L1/L2 test nothing on these two statuses, which both presets reject.
 
      Step 7 queries no key for it, and the leaf stays "never queried". An L1/L2 hit fires its evidence rule, which
      comes before `PARSE_FAILED` in `Rule.PRECEDENCE`. In M1 nothing reads the paths, so the leaf stops here.
@@ -2132,6 +2133,9 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      every depth, about 256 snapshot anchors named like a node's issuer push a presented issuer past the budget; the
      trust store controls that, not the server, as in Firefox, where roots come first. A server can spend the budget
      with junk ahead of its own issuer, which rejects its own chain.
+     The 250,000 name-constraint comparisons can reject one honest chain with no junk at all: one leaf with 501 dNSNames under an issuer
+     with 500 dNSName subtrees needs 250,500 (fixture (as), "the comparison budget"). webpki has the same bound and mozilla::pkix has none.
+     Such a chain is unknown in the Web PKI and possible in a private one, which can split its names or merge its subtrees.
   5. CRLite's (issuer key, serial) model: a certificate revoked under one issuer key and re-presented
      under a cross-issuing key with a different serial is a data-model limit, not a walker defect.
   6. The named Android residual (§5.2), including any app whose NSC carries a `<domain-config>`, where `RootTrustManager` rejects a null host: the plain-delegate binding and any path where the

@@ -807,7 +807,7 @@ private class Decider(
             }
         val names =
             parsed.mapIndexed { j, p ->
-                PresentedName.of(p, commonName = j == 0 && context.requiredEku == RequiredEku.SERVER_AUTH)
+                PresentedNames.of(p, commonName = j == 0 && context.requiredEku == RequiredEku.SERVER_AUTH)
             }
         for (i in 1 until parsed.size) {
             val nc = NameConstraints.of(parsed[i]) ?: continue

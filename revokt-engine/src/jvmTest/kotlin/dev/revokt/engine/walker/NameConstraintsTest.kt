@@ -404,3 +404,9 @@ class NameConstraintsTest {
             )
     }
 }
+
+/** [NameConstraints.check] of a plain list. */
+internal fun NameConstraints.check(
+    names: List<PresentedName>?,
+    budget: ComparisonBudget,
+): NameConstraints.Result = check(names?.let(::PresentedNames), budget)
