@@ -194,6 +194,9 @@ internal class PathTester(
     /** Whether [path] is confirmed and was held against the dates in full, whatever they say of it. */
     private fun held(path: Int): Boolean = rules.dates != null && isConfirmed(path) && paths[path].dates.complete
 
+    /** Whether [path] is confirmed, was held against the dates in full, and ends at a root past its date. */
+    private fun heldPastDate(path: Int): Boolean = held(path) && paths[path].dates.passed != null
+
     /** Whether the first path was held against the dates in full, so that only the platform's word on it is missing. */
     val firstHeldIfConfirmed: Boolean get() = rules.dates != null && paths.first().dates.complete
 
@@ -249,8 +252,7 @@ internal class PathTester(
         val fired = if (clean != null) emptySet() else listRules(chosen, inDate.isEmpty())
         val shown = paths[reported]
         val cleared = inDate.any { paths[it].clean && held(it) }
-        val reportedHeld = reported in aggregated && held(reported)
-        val distrustTested = cleared || reportedHeld
+        val distrustTested = cleared || (reported in aggregated && held(reported))
         return PathLayerResult(
             hits = pathHits(found) { it in shown.made } + pastDate(paths, shown.dates.passed),
             reported = reported,
@@ -261,7 +263,7 @@ internal class PathTester(
             distrusted = distrusted(paths, shown.condition),
             conditionTested = listOf(chosen, reported).all { it in aggregated && conditionTested(it) },
             distrustTested = distrustTested,
-            distrustAnswered = cleared || (reportedHeld && shown.dates.passed != null),
+            distrustAnswered = cleared || heldPastDate(reported),
             rootKnown = isConfirmed(reported) && !shown.dates.unread,
         )
     }
