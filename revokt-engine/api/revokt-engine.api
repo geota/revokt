@@ -1,13 +1,3 @@
-public final class dev/revokt/AnchorSnapshot {
-	public synthetic fun <init> (Ldev/revokt/AnchorSnapshot$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAnchors ()Ljava/util/List;
-	public final fun getId ()J
-	public final fun getSha256 ()[B
-	public fun hashCode ()I
-	public fun toString ()Ljava/lang/String;
-}
-
 public final class dev/revokt/ChainSource : java/lang/Enum {
 	public static final field MIXED Ldev/revokt/ChainSource;
 	public static final field PLATFORM Ldev/revokt/ChainSource;
@@ -194,7 +184,7 @@ public abstract interface class dev/revokt/Evaluator {
 
 public abstract interface class dev/revokt/Exemption {
 	public static final field Companion Ldev/revokt/Exemption$Companion;
-	public static fun anchorIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
+	public static fun anchorCertIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public static fun hostIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public static fun hostSuffixIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public abstract fun isExempt (Ldev/revokt/ExemptionContext;)Z
@@ -202,7 +192,7 @@ public abstract interface class dev/revokt/Exemption {
 }
 
 public final class dev/revokt/Exemption$Companion {
-	public final fun anchorIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
+	public final fun anchorCertIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public final fun hostIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public final fun hostSuffixIn (Ljava/util/Collection;)Ldev/revokt/Exemption;
 	public final fun platformOnly ()Ldev/revokt/Exemption;
@@ -261,9 +251,9 @@ public final class dev/revokt/FetchResponse {
 
 public final class dev/revokt/FetchResponse$Builder {
 	public fun <init> ()V
+	public final fun addHeader (Ljava/lang/String;Ljava/lang/String;)Ldev/revokt/FetchResponse$Builder;
 	public final fun body ([B)Ldev/revokt/FetchResponse$Builder;
 	public final fun build ()Ldev/revokt/FetchResponse;
-	public final fun header (Ljava/lang/String;Ljava/lang/String;)Ldev/revokt/FetchResponse$Builder;
 	public final fun headers (Ljava/util/Map;)Ldev/revokt/FetchResponse$Builder;
 	public final fun status (I)Ldev/revokt/FetchResponse$Builder;
 }
@@ -360,7 +350,7 @@ public final class dev/revokt/Finding$FallbackNotUsed : dev/revokt/Finding {
 public final class dev/revokt/Finding$Path : dev/revokt/Finding {
 	public synthetic fun <init> (Ldev/revokt/Finding$Path$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
-	public final fun getAnchorSha256 ()[B
+	public final fun getAnchorCertSha256 ()[B
 	public final fun getIssuerSpkiSha256s ()Ljava/util/List;
 	public final fun getReason ()Ldev/revokt/PathReason;
 	public final fun getSource ()Ldev/revokt/ChainSource;
@@ -519,10 +509,6 @@ public final class dev/revokt/OwnershipCheck : java/lang/Enum {
 	public static fun values ()[Ldev/revokt/OwnershipCheck;
 }
 
-public abstract interface class dev/revokt/PathBuilderFallback {
-	public abstract fun build (Ljava/util/List;Ldev/revokt/AnchorSnapshot;J)Ljava/util/List;
-}
-
 public final class dev/revokt/PathReason : java/lang/Enum {
 	public static final field ALL_CANDIDATES_INVALID Ldev/revokt/PathReason;
 	public static final field EXPLORATION_BUDGET Ldev/revokt/PathReason;
@@ -550,23 +536,6 @@ public final class dev/revokt/PathStatus : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/PathStatus;
 	public static fun values ()[Ldev/revokt/PathStatus;
-}
-
-public final class dev/revokt/PkixPathBuilderFallback : dev/revokt/PathBuilderFallback {
-	public fun <init> ()V
-	public fun build (Ljava/util/List;Ldev/revokt/AnchorSnapshot;J)Ljava/util/List;
-}
-
-public abstract interface class dev/revokt/PlatformTrust {
-	public abstract fun anchors (Ljavax/net/ssl/X509TrustManager;)Ljava/util/List;
-	public fun canonicalSubject ([B)Ljava/lang/String;
-	public abstract fun cleanedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
-	public abstract fun defaultDelegate ()Ljavax/net/ssl/X509TrustManager;
-	public abstract fun isSameTrustConfiguration (Ljavax/net/ssl/X509TrustManager;Ljava/lang/String;Ljava/lang/String;)Z
-	public abstract fun pathBuilder ()Ldev/revokt/PathBuilderFallback;
-	public abstract fun requiresExtendedDelegate ()Z
-	public fun systemAnchors ()Ldev/revokt/SystemAnchors;
-	public abstract fun verifiedChain (Ljavax/net/ssl/X509TrustManager;[Ljava/security/cert/X509Certificate;Ljava/lang/String;)Ljava/util/List;
 }
 
 public final class dev/revokt/PolicyDiagnostic {
@@ -641,7 +610,6 @@ public final class dev/revokt/RevoktEvent {
 	public final fun getHost ()Ljava/lang/String;
 	public final fun getLeafSerial ()[B
 	public final fun getPolicyEpoch ()J
-	public final fun getRejectedUnderEnforce ()Z
 	public final fun getSequence ()J
 	public final fun getShadowVerdict ()Ldev/revokt/Verdict;
 	public final fun getVerdict ()Ldev/revokt/Verdict;
@@ -708,7 +676,6 @@ public final class dev/revokt/RevoktPolicy$Builder {
 	public final fun clearStaleness (Ldev/revokt/Dataset;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun distrustWhen (Ldev/revokt/DistrustCondition;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun exempt (Ldev/revokt/Rule;Ldev/revokt/Exemption;)Ldev/revokt/RevoktPolicy$Builder;
-	public final fun exemptAnchors (Ljava/util/Collection;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun fireStaleAfter (Ldev/revokt/Dataset;Ljava/time/Duration;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun fireStaleAfterMillis (Ldev/revokt/Dataset;Ljava/lang/Long;)Ldev/revokt/RevoktPolicy$Builder;
 	public final fun requiredDatasets (Ljava/util/Set;)Ldev/revokt/RevoktPolicy$Builder;
@@ -928,21 +895,6 @@ public final class dev/revokt/SyncStopReason : java/lang/Enum {
 	public final fun getOutcome ()Ldev/revokt/SyncOutcome;
 	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/SyncStopReason;
 	public static fun values ()[Ldev/revokt/SyncStopReason;
-}
-
-public final class dev/revokt/SystemAnchors {
-	public static final field Companion Ldev/revokt/SystemAnchors$Companion;
-	public synthetic fun <init> (Ljava/util/List;ZLkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public fun equals (Ljava/lang/Object;)Z
-	public final fun getCertificates ()Ljava/util/List;
-	public final fun getComplete ()Z
-	public fun hashCode ()I
-	public static final fun of (Ljava/util/List;Z)Ldev/revokt/SystemAnchors;
-	public fun toString ()Ljava/lang/String;
-}
-
-public final class dev/revokt/SystemAnchors$Companion {
-	public final fun of (Ljava/util/List;Z)Ldev/revokt/SystemAnchors;
 }
 
 public final class dev/revokt/TrustManagerStatus {

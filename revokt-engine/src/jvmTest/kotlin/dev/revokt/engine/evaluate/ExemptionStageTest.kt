@@ -289,7 +289,7 @@ class ExemptionStageTest {
         val policy =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exemptAnchors(listOf(h.root.bytesHash.toByteArray()))
+                .exemptPrivateCa(h.root.bytesHash)
                 .build()
         val outage = Run.of(honest, policy, snapshot(noGeneration())).evaluate().verdict
         assertIs<Verdict.Accepted>(outage)

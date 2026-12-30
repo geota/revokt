@@ -47,7 +47,7 @@ public object RevoktWork {
      * registers [provider] under [name] and enqueues the unique periodic work `dev.revokt.sync.<name>`, replacing the
      * request a previous [install] under [name] enqueued (`ExistingPeriodicWorkPolicy.UPDATE`, so a library upgrade can
      * change it). Where AndroidX Lifecycle's `ProcessLifecycleOwner` resolves, it also registers the §5.2 lifecycle
-     * observer over [provider], as `RevoktAndroid.observeLifecycle` does, replacing the one a previous [install] under
+     * observer over [provider], as `RevoktAndroid.syncOnForeground` does, replacing the one a previous [install] under
      * [name] registered; [uninstall] removes it.
      *
      * The worker calls [provider] on its own thread at each run and starts a `CREATED` instance itself. [provider] must

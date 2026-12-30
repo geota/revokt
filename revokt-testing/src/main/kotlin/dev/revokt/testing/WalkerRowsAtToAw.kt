@@ -17,7 +17,7 @@ import dev.revokt.testing.WalkColumn.Companion.notFound
  * no anchor the path to it is recorded, the first recorded only (B143), and when the walk reaches no anchor that path
  * is the walk's `Found`, terminal `PRELOAD` (a path whose last certificate is not in the snapshot). An `ANCHOR` path or
  * the spent budget drops it. The decision columns beyond
- * [RecordedFixture.pathStatus] (the fallback's part, `anchorSha256`, the trust-manager bindings) are revokt-engine's.
+ * [RecordedFixture.pathStatus] (the fallback's part, `anchorCertSha256`, the trust-manager bindings) are revokt-engine's.
  */
 @RevoktTestingApi
 public object WalkerRowsAtToAw {

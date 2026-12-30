@@ -148,7 +148,7 @@ class ConditionEvidenceTest : EvidenceFixtures() {
                 "may be dropped",
             )
             val digest = MessageDigest.getInstance("SHA-256").digest(root.certificate.encoded)
-            val own = Exemption.anchorIn(listOf(digest))
+            val own = Exemption.anchorCertIn(listOf(digest))
             revokt.policy = policy(system).newBuilder().exempt(Rule.DISTRUST_CONDITION, own).build()
             assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform))
         }
@@ -198,7 +198,7 @@ class ConditionEvidenceTest : EvidenceFixtures() {
         started(p256("ISSUER_SYSTEM"), listOf(root.certificate, rsaRoot.certificate)).use { revokt ->
             for (served in listOf(chain + cross, listOf(chain[0], cross) + chain.drop(1))) {
                 val v = assertIs<Verdict.Accepted>(revokt.evaluate(served, null, platform))
-                assertContentEquals(sha256(rsaRoot.certificate.encoded), v.path.anchorSha256)
+                assertContentEquals(sha256(rsaRoot.certificate.encoded), v.path.anchorCertSha256)
             }
         }
     }

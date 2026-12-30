@@ -43,6 +43,7 @@ import javax.net.ssl.X509TrustManager
  *
  * The default `platformTrust` off Android (spec §4).
  */
+@RevoktInternalApi
 public class JvmPlatformTrust : PlatformTrust {
     private val delegate: X509ExtendedTrustManager by lazy {
         val factory = defaultFactory()

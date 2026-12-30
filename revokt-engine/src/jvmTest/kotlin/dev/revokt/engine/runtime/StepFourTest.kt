@@ -80,7 +80,7 @@ class StepFourTest {
         assertEquals(PathStatus.FOUND, verdict.path.status)
         assertEquals(ChainSource.PLATFORM, verdict.path.source)
         assertEquals(listOf(h.intermediate.keyHashHex), verdict.path.issuerSpkiSha256s.map(::hex))
-        assertEquals(h.root.bytesHashHex, hex(verdict.path.anchorSha256))
+        assertEquals(h.root.bytesHashHex, hex(verdict.path.anchorCertSha256))
         assertEquals(0, rig.verifications, "step 4 found the path: no walk")
         assertTrue(verdict is Verdict.Accepted)
     }

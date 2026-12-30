@@ -29,7 +29,7 @@ import java.util.concurrent.Executors
  * so a closed instance or a start that cannot succeed does not log a stack trace at `WARN` at every foreground.
  *
  * This class and [LifecycleHook] are the only ones that name AndroidX Lifecycle, which is `compileOnly` (spec §3), so
- * nothing loads them unless [RevoktAndroid.observeLifecycle] found `ProcessLifecycleOwner`.
+ * nothing loads them unless [RevoktAndroid.syncOnForeground] found `ProcessLifecycleOwner`.
  */
 internal class RevoktLifecycleObserver(
     private val provider: Revokt.Provider,
@@ -81,7 +81,7 @@ private object ObserverThread {
     }
 }
 
-/** Registers observers with `ProcessLifecycleOwner`; loaded only once [RevoktAndroid.observeLifecycle]'s guard passed. */
+/** Registers observers with `ProcessLifecycleOwner`; loaded only once [RevoktAndroid.syncOnForeground]'s guard passed. */
 internal object LifecycleHook {
     /**
      * Adds an observer over [provider] to `ProcessLifecycleOwner`, at once on the main thread, else posted to the main

@@ -104,7 +104,7 @@ internal fun decideVerified(
         .status(if (gated) PathStatus.PARSE_FAILED else PathStatus.FOUND)
         .reason(if (gated) parseReason(ParseReason.PRODUCER_UNKEYABLE) else null)
         .issuerSpkiSha256s(keys.map { it.toByteArray() })
-        .anchorSha256(hashes.last().toByteArray())
+        .anchorCertSha256(hashes.last().toByteArray())
     val detail =
         PathDetail(
             keyabilityClause = unkeyable,

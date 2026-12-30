@@ -166,7 +166,7 @@ internal class StepFour(
  *   step 5 and remembers that such a path existed.
  * - **Step 5:** [reconstruct], which skips candidates that are not strict DER; a `Found` is final, except that (M2) a
  *   walk whose only path ends at a preload certificate runs step 6 first: a usable fallback path is `FOUND` with
- *   `usedFallback`, and otherwise the `PRELOAD` path is `FOUND` with terminal `PRELOAD` and `anchorSha256` null, beside
+ *   `usedFallback`, and otherwise the `PRELOAD` path is `FOUND` with terminal `PRELOAD` and `anchorCertSha256` null, beside
  *   step 6's one `FallbackNotUsed` (§7.4 "The walk").
  * - **The re-walk** ([Rewalk]): a decision whose path the walk or step 4 found (not a fallback path) carries step 5's
  *   walk again, sharing the first walk's verification memo, for step 8 to run when no found path is clean
@@ -876,8 +876,9 @@ private class Decider(
                 .source(draft.source)
                 .reason(draft.reason)
                 .issuerSpkiSha256s(if (queried == null) emptyList() else keys.map { it.toByteArray() })
-                .anchorSha256(reported.lastOrNull()?.takeIf { draft.terminal == TerminalKind.ANCHOR }?.toByteArray())
-                .build()
+                .anchorCertSha256(
+                    reported.lastOrNull()?.takeIf { draft.terminal == TerminalKind.ANCHOR }?.toByteArray(),
+                ).build()
         val detail =
             PathDetail(
                 walkerReason = draft.walkerReason,

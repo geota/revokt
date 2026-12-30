@@ -49,7 +49,7 @@ class DecideFallbackTest {
                     .pathsFound(1)
                     .reportedPathSha256s(walk.path.certs.map { it.bytesHash.toByteArray() })
                     .terminalKind(TerminalKind.ANCHOR)
-                    .anchorSha256(
+                    .anchorCertSha256(
                         walk.path.certs
                             .last()
                             .bytesHash

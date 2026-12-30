@@ -409,7 +409,7 @@ tests; **live checks** are informational.
   **benchmarks** on a physical ARM device: warm fresh handshake evaluation with the signature memo populated
   (p95 < 1 ms), and first contact with an honest chain at most depth + 1 signature verifications (§2 goal 5).
 - **Walker fixtures**, schema `id | presented (ordered) | snapshot | preload | verifier.unsupported |
-  expected Walk (asserted only in the walker-only harness, revokt-engine's test set; every other path asserts the Finding.Path columns, and revokt-testing's recorded fixtures carry the Walk column as a string, in the grammar `head *(" " field)` with `head` one of `Found` with an optional `(label→…→label)` path of the row's own certificates (presented, snapshot and preload), each label naming exactly one of them, the path's terminal `PRELOAD` when its last certificate is not in the snapshot and `ANCHOR` otherwise, `NotFound(<PathReason of NO_ISSUER>)` or `Budget`, and the optional fields `leafKey=<64 lowercase hex, Found only>`, `unsupportedOids=[<sorted dotted OIDs>]`, `verifications=n`, `maxVerifications=n` and `candidatesExplored=n`, each at most once and in that order; `RecordedFixturesTest` holds every row to it) | expected PathStatus / PathReason | expected Path fields | verdict. The Path fields a row names beyond `status`, `reason`, `issuerSpkiSha256s` and `anchorSha256` (`walkerReason`, `keyabilityClause`, `anchorSnapshotId`, `usedFallback`, `pathsFound`, the reported path, `candidatesDropped` and the walk counters, `verifications` and `candidatesExplored`) are the decision's detail on the evaluation's `DEBUG` line (§4), which the tests assert on the decision; a `NO_ISSUER(X)` or `PARSE_FAILED(X)` row reads `X` as `Finding.Path.reason`, and a `PATH_BUDGET_EXCEEDED` row whose walk completed reads `reason = FALLBACK_LIMIT`
+  expected Walk (asserted only in the walker-only harness, revokt-engine's test set; every other path asserts the Finding.Path columns, and revokt-testing's recorded fixtures carry the Walk column as a string, in the grammar `head *(" " field)` with `head` one of `Found` with an optional `(label→…→label)` path of the row's own certificates (presented, snapshot and preload), each label naming exactly one of them, the path's terminal `PRELOAD` when its last certificate is not in the snapshot and `ANCHOR` otherwise, `NotFound(<PathReason of NO_ISSUER>)` or `Budget`, and the optional fields `leafKey=<64 lowercase hex, Found only>`, `unsupportedOids=[<sorted dotted OIDs>]`, `verifications=n`, `maxVerifications=n` and `candidatesExplored=n`, each at most once and in that order; `RecordedFixturesTest` holds every row to it) | expected PathStatus / PathReason | expected Path fields | verdict. The Path fields a row names beyond `status`, `reason`, `issuerSpkiSha256s` and `anchorCertSha256` (`walkerReason`, `keyabilityClause`, `anchorSnapshotId`, `usedFallback`, `pathsFound`, the reported path, `candidatesDropped` and the walk counters, `verifications` and `candidatesExplored`) are the decision's detail on the evaluation's `DEBUG` line (§4), which the tests assert on the decision; a `NO_ISSUER(X)` or `PARSE_FAILED(X)` row reads `X` as `Finding.Path.reason`, and a `PATH_BUDGET_EXCEEDED` row whose walk completed reads `reason = FALLBACK_LIMIT`
   relation to the honest chain`, on every platform path (JVM walker, JVM walker with the fallback
   disabled in the walker-only harness, Android CT-gap path, Android plain delegate, `Revokt.evaluate`; a row whose
   outcome depends on the fallback states its fallback-disabled expectation, decision step 6, revision 49; every row
@@ -461,11 +461,11 @@ tests; **live checks** are informational.
   walk aborted below the leaf, fallback skipped, `PATH_BUDGET_EXCEEDED`; **(y3)** (M2) leaf whose issuer I has one certificate under OneCRL-listed anchor A and another under a retired root present only in the preload → paths `leaf → I_A → A` (ANCHOR, hit) and `leaf → I_B` (PRELOAD); `ONECRL` fires (the PRELOAD path is not a clean alternative), the re-walk yielding the `PRELOAD` path, `pathsFound = 2`; **(pl1)** leaf → I → A with I OneCRL-listed by issuer and serial and no other path →
   `Rejected(ONECRL)`, one `PathHit(ONECRL, I, onReportedPath = true, recordId)`; the same with A listed by subject and
   key hash → `Rejected(ONECRL)` (an anchor is tested); the same with I's SPKI in the denylist → `Rejected(DENYLIST)`
-  under `exempt(ONECRL, anchorIn(A))` too; **(pl2)** I has a second certificate under anchor B, presented after the
+  under `exempt(ONECRL, anchorCertIn(A))` too; **(pl2)** I has a second certificate under anchor B, presented after the
   listed one → the re-walk finds `leaf → I_B → B`, clean: `Accepted`, `Verdict.path` that path, the hit kept as a
   `PathHit` with `onReportedPath = false`, `rewalkEnd` complete, `pathsFound = 2`; **(pl3)** path 1 carries a denylist
   hit and path 2 a OneCRL hit, no third path → `Rejected(DENYLIST)` with `Verdict.path` path 1 and `firedRules` holding only
-  `DENYLIST`; with path 1's hit OneCRL and `exempt(ONECRL, anchorIn(A))` → `Accepted` with `Finding.Exempted(ONECRL)`;
+  `DENYLIST`; with path 1's hit OneCRL and `exempt(ONECRL, anchorCertIn(A))` → `Accepted` with `Finding.Exempted(ONECRL)`;
   **(pl4)** the leaf itself OneCRL-listed while I has two clean issuers → `Rejected(ONECRL)` with no re-walk
   (`rewalkEnd` absent, `pathsFound = 1`); **(pl5)** a `PLATFORM` chain with a listed intermediate and a clean
   alternative the walker reaches → `Accepted`, `source = MIXED`; **(pl6)** a hit, then 300 presented decoys whose
@@ -481,8 +481,8 @@ tests; **live checks** are informational.
   once; with I_2 listed too and a clean I_3 under P_3 after them → `Verdict.path` the P_3 path, `pathsFound = 3`; **(pu1)** (B139) a leaf failing K8 (a subjectAltName holding
   only a URI) → I → A with I's SPKI in the denylist → `Rejected(DENYLIST)` under `DEFAULT` and `STRICT`, `rules =
   {DENYLIST, PARSE_FAILED}`, status `PARSE_FAILED(PRODUCER_UNKEYABLE)`, `keyabilityClause = EXTENSION`,
-  `anchorSha256` A's, `issuerSpkiSha256s` empty, no `Finding.Crlite` and no engine query; the same with I OneCRL-listed
-  and `exempt(ONECRL, anchorIn(A))` → `Accepted` with `Finding.Exempted(ONECRL)` under `DEFAULT`, `Rejected(PARSE_FAILED)`
+  `anchorCertSha256` A's, `issuerSpkiSha256s` empty, no `Finding.Crlite` and no engine query; the same with I OneCRL-listed
+  and `exempt(ONECRL, anchorCertIn(A))` → `Accepted` with `Finding.Exempted(ONECRL)` under `DEFAULT`, `Rejected(PARSE_FAILED)`
   under `STRICT`; **(pu2)** that leaf on a clean path → `Accepted` under `DEFAULT` with `firedRules = {PARSE_FAILED}` and
   `pathsFound = 1`, `Rejected(PARSE_FAILED)` under `STRICT`; with no candidate for its issuer →
   `PARSE_FAILED(PRODUCER_UNKEYABLE)`, never `NO_ISSUER`, `walkerReason = NO_CANDIDATE` and one `FallbackNotUsed`;
@@ -518,7 +518,7 @@ tests; **live checks** are informational.
   out of date for I under another CA and 20 for that CA, which spend the re-walk's budget, before I → `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, with
   I's rule or A's when listed, and the same before no I with a listed I only the preload holds; (id3) with 40
   preload certificates for I's name, all out of date → the re-walk completes, accepted; an
-  exempt `ONECRL` hit on the leaf does not hide a `DENYLIST` hit on I, and `anchorIn(B)` does not exempt `ONECRL` while
+  exempt `ONECRL` hit on the leaf does not hide a `DENYLIST` hit on I, and `anchorCertIn(B)` does not exempt `ONECRL` while
   the reported path is the one out of date under B; **(id5)** a `PLATFORM`, verified or fallback path
   through I_x → taken as it is, and I_x beside a listed `PLATFORM` path → rejected; **(id6)** an expired anchor or leaf →
   no effect; **(id7)** a `PRELOAD` terminal out of date → no clean path, and an `ANCHOR` path out of date beside a listed
@@ -571,7 +571,7 @@ tests; **live checks** are informational.
   recorded; (an) a presented certificate unrelated to the leaf that verifies it and signs itself with a probe-listed
   OID → never a candidate, so its OID is not recorded: `NO_ISSUER(NO_CANDIDATE)`; (ao) the
   candidate order: an issuer that is itself a self-signed snapshot anchor P, presented beside its cross-certificate
-  under another anchor in both orders → reported path `[L, P]` and `anchorIn([P])` exempts in both; two cross-signed
+  under another anchor in both orders → reported path `[L, P]` and `anchorCertIn([P])` exempts in both; two cross-signed
   intermediates under two different anchors → the reported path follows the presented order, as Firefox's does;
   (ap) 256 snapshot anchors named like the leaf's issuer ahead of the presented issuer → `Budget`, no path,
   `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`, `usedFallback = true` and only the fallback's key
@@ -620,7 +620,7 @@ tests; **live checks** are informational.
   also presented → found through the presented copy, the preload's exact-byte duplicate never explored; a preload
   certificate equal to R's bytes → explored once, as the anchor.
   (au) (M2) the leaf presented alone, its issuer I only in the preload, I issued by a root in neither the snapshot nor
-  the preload → `Found` (leaf→I), terminal `PRELOAD`, `anchorSha256` null, `leafKey` I's, and on a trust-manager
+  the preload → `Found` (leaf→I), terminal `PRELOAD`, `anchorCertSha256` null, `leafKey` I's, and on a trust-manager
   binding no `NO_ISSUER`; the same with a fallback that returns leaf→I→R' for a snapshot root R' →
   `Found(fallback)`, `usedFallback = true`, terminal `ANCHOR`; a fallback that fails or is disabled → `Found` (leaf→I),
   terminal `PRELOAD`, with one `FallbackNotUsed` of step 6's reason; I's issuer I2 also only in the preload, under the
@@ -698,7 +698,7 @@ tests; **live checks** are informational.
   (`StrictDerTest`); per-dataset
   `NO_DATA` and `STALE` with a fresh CRLite and a 30-day-old OneCRL generation (M2) fire nothing;
   `DEFAULT.newBuilder().rule(STALE, REJECT)` with 4-day-old data → `Accepted`, `DataState.stale`,
-  `firedRules` empty; the same with `fireStaleAfter(CRLITE, 3 d)` on a generation that is not `fromSeed` (or, when `fromSeed`, after a sync attempt has completed since the seed install: persisted `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`) → `Rejected(STALE)`, and with `exempt(STALE, anchorIn(privateCa))` a chain under that anchor → `Accepted` with `Finding.Exempted(STALE)`;
+  `firedRules` empty; the same with `fireStaleAfter(CRLITE, 3 d)` on a generation that is not `fromSeed` (or, when `fromSeed`, after a sync attempt has completed since the seed install: persisted `datasetLastAttemptAtMillis ≥ seedInstalledAtMillis`) → `Rejected(STALE)`, and with `exempt(STALE, anchorCertIn(privateCa))` a chain under that anchor → `Accepted` with `Finding.Exempted(STALE)`;
   `dataStates[CRLITE].firedRules == {STALE}`; a `NO_SCTS` chain under `DEFAULT` → `Accepted`;
   `requiredDatasets = {CRLITE}`, no generation after the start task completed (`pending == false`), and a walker that throws → `Rejected(NO_DATA)` with
   `firedRules == {ENGINE_ERROR, NO_DATA}`; the golden fixture accepts the `ALLOW → REJECT` flip exactly
@@ -775,7 +775,7 @@ tests; **live checks** are informational.
   - `RevoktListenerTest`: a listener registered later sees only later events; a throwing `onVerdict` counts
     `listenerFailures` and the drain continues; an executor that is shut down removes its listener; 65 `Accepted`
     events with the listener's executor held drop the oldest (`droppedEvents == 1`); a `Rejected` event evicts an `Accepted` one; an `Exempted` event
-    overflows to the side queue; under `OBSERVE` a revoked chain → `rejectedUnderEnforce == false` and
+    overflows to the side queue; under `OBSERVE` a revoked chain → `enforcement == OBSERVE` and
     `wouldRejects[REVOKED] == 1`; `onStateChanged` sees `STARTED`, then `CLOSED`; a listener whose executor is held
     while two states publish gets only the latest, and never one state twice. The ring, the side queue and the drain
     (§5.1 "Listeners"; the listener's executor held unless stated): 65 `Rejected` events → the oldest moves to the
@@ -908,8 +908,7 @@ tests; **live checks** are informational.
     from the same properties (each output type an evaluation, a sync or the state flow produces, read from a `FakeRevokt`
     instance or a revokt-engine evaluation, rebuilt property by property), and one built with only the factory's
     arguments has the stated starting values (`timeoutMillis == FETCH_TIMEOUT`; `RevoktCounters`'s maps zero-filled);
-    `rejected(rule, path)` → `firedRules == {rule}`; `revoktEvent(…)` → `rejectedUnderEnforce` true exactly for a `Rejected` verdict
-    under `ENFORCE`; an `ExemptionContext` host of `"Foo.Example."` → `"foo.example"`; `presentedChain` with a second
+    `rejected(rule, path)` → `firedRules == {rule}`; an `ExemptionContext` host of `"Foo.Example."` → `"foo.example"`; `presentedChain` with a second
     certificate that does not parse → `parsed(1)` false and its other fields empty; each check of testing.md's
     "Checks" list → `IllegalArgumentException`, and a value revokt would never produce (`ready` true in `CREATED`)
     builds; a set collection or array changed afterwards leaves the value unchanged; reflection over revokt-engine's
@@ -1069,7 +1068,7 @@ tests; **live checks** are informational.
     one daemon `revokt-observer` thread that every observer shares; a provider or a `start()` that throws is logged at
     `WARN` and no sync runs, a `start()` that throws again on the same instance at `DEBUG`; a `CLOSED` instance is logged
     at `WARN` once, then at `DEBUG`, and that foreground skipped, and the next `onStart`, whose provider returns a fresh
-    instance, syncs, a later failure being a `WARN` again; `observeLifecycle` on the main thread registers at once, and the
+    instance, syncs, a later failure being a `WARN` again; `syncOnForeground` on the main thread registers at once, and the
     process's `onStart` reaches the provider; off the main thread its registration is posted to the main looper; without
     AndroidX Lifecycle on the classpath nothing is registered and nothing throws (`RevoktLifecycleAbsentTest`, under
     `testDebugUnitTestNoLifecycle`, which drops Lifecycle's jars); a removal posted off the main thread runs behind the
@@ -1168,7 +1167,7 @@ tests; **live checks** are informational.
     from its original name (§3 "an obfuscated worker fails silently"), which tags `RevoktWork.install`'s periodic work,
     and a one-time run of it ends after one attempt as a success (no fetching source, so the gated sync is skipped); and
     the process's `onStart` (an activity starting) reaches the provider on the observer's thread, so
-    `observeLifecycle`'s `Class.forName` guard found `ProcessLifecycleOwner` under the name R8 gave it (#385).
+    `syncOnForeground`'s `Class.forName` guard found `ProcessLifecycleOwner` under the name R8 gave it (#385).
   - `consumers/android-consumer` [its own build, AGP 8.10.0, minSdk 28, compileSdk 37] (§3, §11): an app depending on
     every Android artifact (`revokt-jsse`, `revokt-android`, `revokt-android-work`, `revokt-okhttp`, `revokt-ktor-core`,
     `revokt-ktor-android`, `revokt-ktor-okhttp`) passes `checkAarMetadata`, dexes each one (`verifyDex` finds a class of
@@ -1183,7 +1182,7 @@ tests; **live checks** are informational.
     a key among the preload keys → `NOT_ENROLLED` alone, for any other key → `ISSUER_UNKNOWN_TO_MOZILLA` alone; with no
     `INTERMEDIATES` generation → `NOT_ENROLLED`; a leaf issued directly by a snapshot root → `ISSUER_UNKNOWN_TO_MOZILLA`;
     two evaluated keys, one of each → both rules, each on its own key; `STRICT` rejects either, `DEFAULT` allows both,
-    and `STRICT.newBuilder().exemptAnchors(privateCa)` exempts both under that anchor; on the upki engine (§9.3) neither
+    and `STRICT` with the private CA's recipe (core §8) exempts both under that anchor; on the upki engine (§9.3) neither
     fires, the key's answer being `NOT_COVERED`.
   - `PreloadIndexTest` (§7.4 "The preload set"): an install republishes every live trust manager's index under a new
     `AnchorSnapshot.id` whose `preloadGenerationId` is the generation's, `getAcceptedIssuers()` not called, and the next
@@ -1271,7 +1270,7 @@ tests; **live checks** are informational.
     the leaf and on both → `DISTRUST_CONDITION` where the table says so; a clean path beside it, before and after → accepted, the hit kept
     off the path; a blocked key in both certificates of a cross-signed CA; a root whose
     key cannot be read → `DISTRUST_CONDITION` with no `key`, lifted by another path; `restedOnUnknown` for a known and an unknown root; an expired certificate, decoys that spend the re-walk's budget, a certificate on no path → the hit stands; a
-    OneCRL hit on the other path → both rejected; `anchorIn` on a path in date → exempted, on one out of date → rejected.
+    OneCRL hit on the other path → both rejected; `anchorCertIn` on a path in date → exempted, on one out of date → rejected.
   - `ConditionUncheckedTest`: each status with no path, a throw before and during the walk, an unreadable certificate, a
     preload terminal, a path out of date, a path taken away by the search among certificates that are not strict DER →
     `DISTRUST_CONDITION_UNCHECKED`; the same with a condition that can distrust nothing in that position → accepted; an unreadable
@@ -1342,12 +1341,12 @@ tests; **live checks** are informational.
     not known, where it lifts less; for generated tables, an unknown value lifts only where every value does; none lifts with both unknown; what names nothing → refused;
     a condition's text, a text cut anywhere and any text `toJson()` does not write → refused. `CompiledExemptionFuzzTest`: over any text the same. `ExemptionGoldenTest`: the
     JSON each release wrote. `RevoktCelExemptionTest`: the table equals direct CEL evaluation for generated expressions, and the refusals.
-  - `CompiledExemptionStageTest`: each exemptable rule lifted by root and by host, on a path of its own, and each other rule left; a throw; the cases that hide the root, from `anchorIn` too;
-    a platform path whose last certificate is not known to be the root, after a re-walk too → `anchorIn` lifts and the compiled exemption does not; the shadow policy, on a path of its own too; the place of the root worked out only when one asks;
-    a path out of date → the root hidden for every rule, from `anchorIn`, `exemptAnchors` and an app's own exemption too, and kept in the verdict, in the shadow too; one that takes no anchor for a match lifts; an expired cross-certificate of the exempt root before another root's chain → nothing lifted; an old intermediate beside the renewed one.
-  - `AnchorInDateTest` [TLS]: that chain under `STRICT`, with `anchorIn` and with `exemptAnchors`, with and without a source of the CT log list, whose search reports the other root, for each rule `exemptAnchors` covers but those of CT and `MTC_UNCHECKED` → refused; the private CA's own server → accepted.
+  - `CompiledExemptionStageTest`: each exemptable rule lifted by root and by host, on a path of its own, and each other rule left; a throw; the cases that hide the root, from `anchorCertIn` too;
+    a platform path whose last certificate is not known to be the root, after a re-walk too → `anchorCertIn` lifts and the compiled exemption does not; the shadow policy, on a path of its own too; the place of the root worked out only when one asks;
+    a path out of date → the root hidden for every rule, from `anchorCertIn`, core §8's recipe and an app's own exemption too, and kept in the verdict, in the shadow too; one that takes no anchor for a match lifts; an expired cross-certificate of the exempt root before another root's chain → nothing lifted; an old intermediate beside the renewed one.
+  - `AnchorInDateTest` [TLS]: that chain under `STRICT`, with `anchorCertIn`, with and without a source of the CT log list, whose search reports the other root, for each rule of core §8's recipe but those of CT and `MTC_UNCHECKED` → refused; the private CA's own server → accepted.
   - `ExemptionGuideTest` [JDK trust manager], over `docs/guide/exemptions.md`: each JSON parses and names the CEL beside it; a private CA under `STRICT`, and a chain only the platform
-    completes → accepted for the company's hosts alone; over TLS, a public server with an expired certificate of the company's root → refused; watched first → nothing changes and the listener reports it.
+    completes → accepted for the company's hosts alone; each rule exempted by root → that root's servers accepted and another's refused; over TLS, a public server with an expired certificate of the company's root → refused; watched first → nothing changes and the listener reports it.
   - `PrivateCaGuideTest` [JDK trust manager, TLS], over `docs/guide/private-ca.md`: the JDK's `PKIXRevocationChecker` inside the delegate, with an OCSP responder on loopback. Each row of the page's
     table, with and without soft fail → refused by the delegate with nothing evaluated or counted, or evaluated: accepted under `DEFAULT`, `NO_SCTS` under `STRICT`, accepted there once the root is exempt;
     a revoked certificate under each `Enforcement` → refused; a resumed session → no lookup; an issuing CA without a responder → refused, but for `ONLY_END_ENTITY`; a stapled answer → used in place of the lookup.
@@ -1363,7 +1362,7 @@ tests; **live checks** are informational.
     same; a dated intermediate under a root with no date → accepted; an anchor leaf → its own date; a path to a root with no date
     beside the dated one, in both orders → accepted; an expired certificate, decoys that spend the re-walk's budget, an
     unreadable issuer, a certificate that is not strict DER → the hit stands; an allowed or exempt OneCRL hit on the other
-    path → rejected; a condition and a date in one policy, on one path and on two → each its own answer; `anchorIn` on a path in
+    path → rejected; a condition and a date in one policy, on one path and on two → each its own answer; `anchorCertIn` on a path in
     date → exempted, on one out of date → rejected; no generation → as before, the shadow included.
   - `DistrustUncheckedTest`: a preload terminal, a path out of date, a root or leaf that cannot be read, a throw in the
     path rules → `DISTRUST_AFTER_UNCHECKED`, allowed in `DEFAULT` and rejected in `STRICT`; each status with no path → that status's rule
@@ -1425,7 +1424,7 @@ tests; **live checks** are informational.
     week: the 38,953 with an SCT extension meet the policy but for one test certificate with an empty list, and none of a sample does under another issuer's key; the 141 without one do not.
 - **M3: the CT rules** (§5.7 "The decision", "The shadow"):
   - `CtLayerTest`: each row, and each pair of neighbouring rows that can hold together → the earlier one's answer; invented SCTs that name real logs → `CT_NOT_MET` where
-    TLS was observed and `CT_UNVERIFIED` where it was not, also with `CT_LIST_UNUSABLE` allowed; `exemptAnchors` covers the two non-answers and not `CT_NOT_MET`;
+    TLS was observed and `CT_UNVERIFIED` where it was not, also with `CT_LIST_UNUSABLE` allowed; core §8's recipe covers the two non-answers and not `CT_NOT_MET`;
     the verifier's failures → findings of their own, any other throw, as the leaf is hashed too → `ENGINE_ERROR` beside a CRLite rejection; `DEFAULT` accepts all of it.
   - `CtDecisionOracleTest`: the table stated a second time over each of 4,320 combinations of root, MTC, list, embedded SCTs and TLS SCTs.
   - `CtExpiredPathTest`: a path with an expired intermediate to an added root → judged, and one in date beside it → reported and judged, or excused under an added root,
@@ -1459,7 +1458,7 @@ tests; **live checks** are informational.
   - `MtcRevocationTest`: a denylist, OneCRL or CRLSet hit on the MTC or its CA → `Rejected` in both presets; with no
     platform path, a listed MTC CA in the trust store → `Rejected`; a re-walk that reports another path, one with an MTC
     path's certificates included → as for any leaf; the MTC or its CA expired by revokt's clock → the same verdict.
-  - `MtcExemptionTest`: `STRICT` with `exemptAnchors(mtcCa)` accepts its certificates and no other CA's; an exemption of
+  - `MtcExemptionTest`: `STRICT` with `MTC_UNCHECKED` exempted under the private MTC CA accepts its certificates and no other CA's; an exemption of
     `NO_SCTS` covers none.
   - `MtcRouteTest` [Robolectric]: the socket, engine and three-argument overloads with a host, and `evaluate` with a
     `verifiedPath` → `MTC_UNCHECKED`; no host, the two-argument overload, a plain delegate, a platform path that throws,
@@ -1950,7 +1949,7 @@ the certificate carries (revision 44). Raw-byte equality is asserted against 3a,
     leaf's issuer. The filters hold no revocation of any other issuer's leaf, so a gap entry there leaves no revocation
     unchecked (revision 45). A gap leaf is `PARSE_FAILED(PRODUCER_UNKEYABLE)` whatever its issuer; a keyable leaf of
     another issuer would be `NOT_ENROLLED`, which `STRICT` also rejects. The two differ only where `NOT_ENROLLED` is
-    exempted, as under `anchorIn` for a private anchor, since `PARSE_FAILED` is not exemptable; revision 34's caveat for
+    exempted, as under `anchorCertIn` for a private anchor, since `PARSE_FAILED` is not exemptable; revision 34's caveat for
     a gap entry under a private anchor (§10 item 8) covers that case.
   - **Re-decision**: if gap entries among the seed corpus's unexpired CT leaves of index issuers exceed 10^-4 of them
     once at least 100 000 leaves are pinned (re-evaluated whenever a later pin changes them), exact keyability is

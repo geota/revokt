@@ -45,10 +45,12 @@ class PolicyValidationTest {
 
     private fun strict() = RevoktPolicy.STRICT.newBuilder()
 
+    private val anchored = Exemption.anchorCertIn(listOf(ByteArray(32)))
+
     @Test
     fun `neither preset has a diagnostic under any enforcement`() {
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) assertAlways(emptyList(), policy)
-        assertAlways(emptyList(), strict().exemptAnchors(listOf(ByteArray(32))).build())
+        assertAlways(emptyList(), strict().exempt(Rule.NO_SCTS, anchored).build())
     }
 
     @Test
@@ -81,10 +83,10 @@ class PolicyValidationTest {
             emptyList(),
             default().rule(Rule.NO_SCTS, Outcome.REJECT).exempt(Rule.NO_SCTS, Exemption { true }).build(),
         )
-        // exemptAnchors made while the rule rejected, then the rule lowered.
+        // An exemption made while the rule rejected, then the rule lowered.
         assertAlways(
             listOf(Seen(DiagnosticCode.EXEMPT_ON_ALLOW, Severity.WARNING, Rule.NO_SCTS)),
-            strict().exemptAnchors(listOf(ByteArray(32))).rule(Rule.NO_SCTS, Outcome.ALLOW).build(),
+            strict().exempt(Rule.NO_SCTS, anchored).rule(Rule.NO_SCTS, Outcome.ALLOW).build(),
         )
     }
 

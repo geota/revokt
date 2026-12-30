@@ -38,7 +38,7 @@ internal fun response(
         .Builder()
         .status(status)
         .body(body)
-        .apply { for ((name, value) in headers) header(name, value) }
+        .apply { for ((name, value) in headers) addHeader(name, value) }
         .build()
 
 internal fun ok(

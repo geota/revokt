@@ -414,8 +414,8 @@ internal class WalkerFuzzRun(
             ensure(
                 decision.detail.terminalKind == walk.path.terminal,
             ) { "P1: terminal ${decision.detail.terminalKind}" }
-            ensure((decision.path.anchorSha256 == null) == (walk.path.terminal == TerminalKind.PRELOAD)) {
-                "P1: anchorSha256 against terminal ${walk.path.terminal}"
+            ensure((decision.path.anchorCertSha256 == null) == (walk.path.terminal == TerminalKind.PRELOAD)) {
+                "P1: anchorCertSha256 against terminal ${walk.path.terminal}"
             }
         }
         // P2: a spent walk carries no key; only a fallback path's key, one of the reference's, is evaluated.
@@ -660,7 +660,7 @@ internal class WalkerFuzzRun(
                 .last()
                 .bytesHash
                 .takeIf { reported.terminal == TerminalKind.ANCHOR }
-        ensure(verdict.path.anchorSha256?.toByteString() == anchor) { "P9: Verdict.path anchor, want $anchor" }
+        ensure(verdict.path.anchorCertSha256?.toByteString() == anchor) { "P9: Verdict.path anchor, want $anchor" }
     }
 
     private fun listedCert(c: Cert): Boolean = (c.issuerRaw.toByteString() to c.serial.toByteString()) in listedIds

@@ -25,7 +25,7 @@ internal class ChallengeRefused(
     /** The response the fetcher returns: the status and headers, and no body. */
     fun toFetchResponse(): FetchResponse {
         val builder = FetchResponse.Builder().status(status)
-        for (i in 0 until headers.size) builder.header(headers.name(i), headers.value(i))
+        for (i in 0 until headers.size) builder.addHeader(headers.name(i), headers.value(i))
         return builder.build()
     }
 }

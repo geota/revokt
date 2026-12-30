@@ -95,7 +95,7 @@ internal object PolicyTable {
 
     /**
      * The rules marked "empty path" in the spec §8 table: they fire where revokt sees no anchor, or not one it can
-     * vouch for, so `anchorIn` has nothing to match and `exemptAnchors` skips them.
+     * vouch for, so `anchorCertIn` has nothing to match.
      */
     val EMPTY_PATH: Set<Rule> = setOf(Rule.NO_ISSUER, Rule.DISTRUST_AFTER_UNCHECKED)
 

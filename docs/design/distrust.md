@@ -198,11 +198,11 @@ enforces: `ENFORCE` refuses a policy that lowers an evidence rule below its pres
 instance under `OBSERVE`.
 
 - Existing `revokt-denylist` users get the dates with an ordinary update, so the release notes lead with that.
-- `exemptAnchors` never covers `DISTRUST_AFTER`, since it skips evidence rules. `DISTRUST_AFTER_UNCHECKED` joins `NO_ISSUER` in
-  the set it skips for having no anchor to match.
+- `DISTRUST_AFTER` is exempted by anchor. `DISTRUST_AFTER_UNCHECKED` joins `NO_ISSUER` in the rules marked "empty path", for having no
+  anchor to match.
 - **The date applies whatever the anchor's origin.** Browsers exempt a root the user added. `ADDED` is not the same:
   an app's own bundle of public roots gets it too, and there the date should apply. An operator who means it writes
-  `exempt(Rule.DISTRUST_AFTER, Exemption.anchorIn(...))`.
+  `exempt(Rule.DISTRUST_AFTER, Exemption.anchorCertIn(...))`.
 - Neither preset requires the dataset.
 
 ## 7. API and internal changes
@@ -213,8 +213,8 @@ enum class Layer   { DISTRUST_AFTER }
 enum class Dataset { DISTRUST_AFTER }
 ```
 
-- No new class, finding or builder method. `Finding.Path` with a null `anchorSha256` already shows a missing anchor.
-- The "distrust record" that §4 plans for `ExemptionContext` is dropped: `path.anchorSha256` is enough.
+- No new class, finding or builder method. `Finding.Path` with a null `anchorCertSha256` already shows a missing anchor.
+- The "distrust record" that §4 plans for `ExemptionContext` is dropped: `path.anchorCertSha256` is enough.
 - Internal: `notBeforeMillis` on `PathMatchCertificate` (`Cert` has it, `MatchKeys` drops it), and the matcher.
 - Nothing differs on Android except the stores. Cost: one set lookup per path, and a file of about 4 KB.
 

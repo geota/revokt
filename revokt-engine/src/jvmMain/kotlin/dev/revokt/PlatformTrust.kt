@@ -11,9 +11,10 @@ import javax.net.ssl.X509TrustManager
  * What revokt needs from a platform's TLS stack (spec §3, §5.2, §5.3): the default trust manager, its trust anchors, the
  * verified chain decision step 4 takes, the 3-arg overload's return, the PKIX fallback and the name equality the walker
  * relates certificates by. The JVM's is `JvmPlatformTrust` (revokt-jsse); Android's is `AndroidPlatformTrust`
- * (revokt-android). Both are final. Public from 0.3, with its first consumer outside revokt-engine and revokt-jsse, the
- * Android binding (spec §3).
+ * (revokt-android). Both are final, and revokt picks one by itself. An app that trusts other roots passes its own trust
+ * manager to `Revokt.trustManager` or `Revokt.sslContext` (spec §3).
  */
+@RevoktInternalApi
 public interface PlatformTrust {
     /**
      * The platform's default trust manager, the delegate a `Revokt` captures at `build()`. A platform that has none is an

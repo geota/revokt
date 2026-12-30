@@ -68,8 +68,8 @@ class EvaluateTest {
         generation: dev.revokt.engine.generation.DatasetGeneration? = generation(),
     ): Verdict = Run.of(f, policy, snapshot(generation), StubEngine.always(crlite)).evaluate().verdict
 
-    private fun anchorIn(vararg anchors: FixtureCert): Exemption =
-        Exemption.anchorIn(
+    private fun anchorCertIn(vararg anchors: FixtureCert): Exemption =
+        Exemption.anchorCertIn(
             anchors.map {
                 it.bytesHash.toByteArray()
             },
@@ -87,13 +87,13 @@ class EvaluateTest {
         val exempting =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exempt(Rule.NO_SCTS, anchorIn(h.root))
+                .exempt(Rule.NO_SCTS, anchorCertIn(h.root))
                 .build()
         val v = verdictOf(policy = exempting, crlite = CrliteQueryResult.NO_SCTS, generation = old)
         assertEquals(setOf(Rule.NO_SCTS, Rule.STALE), v.firedRules)
         assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rejectingRule)
         assertEquals(listOf(Rule.NO_SCTS), v.findings.filterIsInstance<Finding.Exempted>().map { it.rule })
-        val both = exempting.newBuilder().exempt(Rule.STALE, anchorIn(h.root)).build()
+        val both = exempting.newBuilder().exempt(Rule.STALE, anchorCertIn(h.root)).build()
         val accepted = verdictOf(policy = both, crlite = CrliteQueryResult.NO_SCTS, generation = old)
         assertIs<Verdict.Accepted>(accepted)
         assertNull(accepted.rejectingRule)
@@ -159,7 +159,7 @@ class EvaluateTest {
             val v = verdictOf(policy = policy, generation = gen)
             assertEquals(Rule.STALE, assertIs<Verdict.Rejected>(v).rejectingRule, case)
             assertEquals(setOf(Rule.STALE), v.dataStates.getValue(Dataset.CRLITE).firedRules, case)
-            val exempt = policy.newBuilder().exempt(Rule.STALE, anchorIn(h.root)).build()
+            val exempt = policy.newBuilder().exempt(Rule.STALE, anchorCertIn(h.root)).build()
             val e = verdictOf(policy = exempt, generation = gen)
             assertIs<Verdict.Accepted>(e, case)
             assertEquals(listOf(Rule.STALE), e.findings.filterIsInstance<Finding.Exempted>().map { it.rule }, case)
@@ -592,7 +592,7 @@ class EvaluateTest {
         val exempt =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exempt(Rule.NO_SCTS, anchorIn(h.root))
+                .exempt(Rule.NO_SCTS, anchorCertIn(h.root))
                 .build()
         val run = Run.of(honest, exempt, engine = StubEngine.always(CrliteQueryResult.NO_SCTS))
         val evaluated = run.evaluate()

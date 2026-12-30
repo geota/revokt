@@ -186,7 +186,7 @@ class EnrolmentSplitTest {
     }
 
     @Test
-    fun `STRICT rejects either rule, DEFAULT allows both, and exemptAnchors exempts both under that anchor`() {
+    fun `STRICT rejects either rule, DEFAULT allows both, and the recipe exempts both under that anchor`() {
         val keys = listOf(h.intermediate.keyHash, unrelated.keyHash)
         val held = preload(h.intermediate)
         for (one in keys) {
@@ -201,7 +201,7 @@ class EnrolmentSplitTest {
         val privateCa =
             RevoktPolicy.STRICT
                 .newBuilder()
-                .exemptAnchors(listOf(h.root.bytesHash.toByteArray()))
+                .exemptPrivateCa(h.root.bytesHash)
                 .build()
         val exempted = verdict(held, policy = privateCa, keys = keys)
         assertIs<Verdict.Accepted>(exempted, "$exempted")

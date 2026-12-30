@@ -45,6 +45,7 @@ import java.util.IdentityHashMap
  * Thread-safe; one instance serves every snapshot. Public from 0.3, like `PlatformTrust`, whose `pathBuilder()` returns
  * it.
  */
+@RevoktInternalApi
 public class PkixPathBuilderFallback : PathBuilderFallback {
     /** One snapshot's anchors as the builder takes them: null [base] when none of them parses. */
     private class Anchors(

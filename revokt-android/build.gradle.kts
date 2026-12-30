@@ -163,7 +163,7 @@ val testDebugUnitTestOkHttp =
     }
 
 // Spec §3's Class.forName guard (RevoktLifecycleAbsentTest, #382): the debug unit tests again without AndroidX
-// Lifecycle's classes, so observeLifecycle meets an app that lacks it. The test reads which leg it is on.
+// Lifecycle's classes, so syncOnForeground meets an app that lacks it. The test reads which leg it is on.
 val testDebugUnitTestNoLifecycle =
     tasks.register<Test>("testDebugUnitTestNoLifecycle") {
         description = "RevoktLifecycleAbsentTest without AndroidX Lifecycle on the class path (spec §3, §5.2)."

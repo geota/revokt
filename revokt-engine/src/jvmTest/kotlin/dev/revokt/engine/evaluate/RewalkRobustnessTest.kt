@@ -116,7 +116,7 @@ class RewalkRobustnessTest {
         assertEquals(keys(v), engine.queries.map { ByteString.of(*it.issuerSpkiHash) }, "step 7 queries the final keys")
         assertEquals(1, v.findings.filterIsInstance<Finding.Crlite>().size)
         assertTrue(Rule.ENGINE_ERROR in v.firedRules, "the keyless first path's error stands")
-        assertEquals(c.b.bytesHash, ByteString.of(*assertNotNull(v.path.anchorSha256)))
+        assertEquals(c.b.bytesHash, ByteString.of(*assertNotNull(v.path.anchorCertSha256)))
     }
 
     @Test
@@ -335,7 +335,7 @@ class RewalkRobustnessTest {
         assertTrue(Rule.ENGINE_ERROR in evaluated.verdict.firedRules)
         assertNull(evaluated.detail().rewalkEnd)
         assertEquals(1, evaluated.detail().pathsFound)
-        assertEquals(c.h.root.bytesHash, ByteString.of(*assertNotNull(evaluated.verdict.path.anchorSha256)))
+        assertEquals(c.h.root.bytesHash, ByteString.of(*assertNotNull(evaluated.verdict.path.anchorCertSha256)))
     }
 
     /** A cross-call memo that forgets everything once [evicted], as another evaluation's puts would make it. */

@@ -4,12 +4,15 @@
 package dev.revokt.jsse
 
 import dev.revokt.CompiledExemption
+import dev.revokt.Exemption
 import dev.revokt.Finding
 import dev.revokt.Outcome
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktListener
 import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
+import java.security.MessageDigest
+import java.security.cert.X509Certificate
 
 // The Kotlin of docs/guide/exemptions.md: ExemptionGuideTest compares each region with the guide's block, and runs it.
 
@@ -25,6 +28,25 @@ fun strictExceptCompany(exemptionJson: String): RevoktPolicy {
         .build()
 }
 // endregion company
+
+// region root
+// Revokt { ...; policy = strictExceptUnder(privateRoot) }
+fun strictExceptUnder(privateRoot: X509Certificate): RevoktPolicy {
+    val sha256 = MessageDigest.getInstance("SHA-256").digest(privateRoot.encoded)
+    val root = Exemption.anchorCertIn(listOf(sha256))
+    return RevoktPolicy.STRICT
+        .newBuilder()
+        .exempt(Rule.NO_SCTS, root)
+        .exempt(Rule.NOT_ENROLLED, root)
+        .exempt(Rule.ISSUER_UNKNOWN_TO_MOZILLA, root)
+        .exempt(Rule.NO_DATA, root)
+        .exempt(Rule.STALE, root)
+        .exempt(Rule.CT_UNVERIFIED, root)
+        .exempt(Rule.CT_LIST_UNUSABLE, root)
+        .exempt(Rule.MTC_UNCHECKED, root)
+        .build()
+}
+// endregion root
 
 // region platform
 // Revokt { ...; policy = needingPath(PLATFORM_ONLY_JSON) }

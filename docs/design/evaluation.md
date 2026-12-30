@@ -138,7 +138,7 @@ the question can be asked of any terminal, also one that is not in the snapshot 
 - `ADDED` is about how the root came to be trusted, not about who runs it. A public CA's root that
   the platform does not ship, bundled by an app, is `ADDED`; such an app writes a condition without `root.isSystem`.
 - For `UNKNOWN`, a condition is evaluated with the root as `SYSTEM` and as `ADDED`, and either answer can distrust. An operator's
-  private CA on such a platform needs an explicit `exempt()` by anchor: `exemptAnchors` skips evidence rules.
+  private CA on such a platform needs an `exempt()` by anchor.
 - A path that ends at a preload certificate has no anchor, so its origin is `UNKNOWN`.
 
 ## 6. The shadow policy
@@ -214,5 +214,5 @@ Built: L1/L2 with no path (B180), and the dates (B181), with the re-walk they st
    eligible on Android under a condition, and the hit stands.
 
 **Decided (lead, 2026-12-27, for the maintainer to confirm).** When the reported path is not in date, an exemption of any rule
-does not see its anchor, so `anchorIn` does not match (B181, B288): a server could otherwise choose the exempt anchor with an expired
+does not see its anchor, so `anchorCertIn` does not match (B181, B288): a server could otherwise choose the exempt anchor with an expired
 certificate.

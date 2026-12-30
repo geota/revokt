@@ -75,7 +75,7 @@ class RewalkTest {
         val v = evaluated.verdict
         assertIs<Verdict.Accepted>(v)
         assertEquals(emptySet(), v.firedRules)
-        assertEquals(c.b.bytesHash, ByteString.of(*v.path.anchorSha256!!), "Verdict.path is the clean path")
+        assertEquals(c.b.bytesHash, ByteString.of(*v.path.anchorCertSha256!!), "Verdict.path is the clean path")
         assertEquals(listOf(hit(Rule.ONECRL, c.h.intermediate, false)), hits(v))
         val detail = evaluated.detail()
         assertEquals(RewalkEnd.COMPLETE, detail.rewalkEnd)
@@ -94,7 +94,7 @@ class RewalkTest {
         val clean = Run.of(c.fixture(), snapshot = onecrl()).evaluate()
         assertNull(clean.detail().rewalkEnd, "no hit, no re-walk")
         assertEquals(1, clean.detail().pathsFound)
-        assertEquals(c.h.root.bytesHash, ByteString.of(*clean.verdict.path.anchorSha256!!))
+        assertEquals(c.h.root.bytesHash, ByteString.of(*clean.verdict.path.anchorCertSha256!!))
         val hit = Run.of(c.fixture(), snapshot = onecrl(c.h.root)).evaluate()
         assertIs<Verdict.Accepted>(hit.verdict)
         assertEquals(2, hit.detail().pathsFound)
@@ -107,7 +107,7 @@ class RewalkTest {
         val evaluated = Run.of(c.fixture(), snapshot = onecrl(c.h.root, c.b)).evaluate()
         val v = evaluated.verdict
         assertEquals(Rule.ONECRL, assertIs<Verdict.Rejected>(v).rejectingRule)
-        assertEquals(c.h.root.bytesHash, ByteString.of(*v.path.anchorSha256!!), "the first path with a hit")
+        assertEquals(c.h.root.bytesHash, ByteString.of(*v.path.anchorCertSha256!!), "the first path with a hit")
         assertEquals(listOf(hit(Rule.ONECRL, c.h.root, true), hit(Rule.ONECRL, c.b, false)), hits(v))
         assertEquals(RewalkEnd.COMPLETE, evaluated.detail().rewalkEnd)
         assertEquals(2, evaluated.detail().pathsFound)
@@ -150,7 +150,7 @@ class RewalkTest {
         val v = evaluated.verdict
         assertIs<Verdict.Accepted>(v)
         assertEquals(ChainSource.MIXED, v.path.source)
-        assertEquals(c.b.bytesHash, ByteString.of(*v.path.anchorSha256!!))
+        assertEquals(c.b.bytesHash, ByteString.of(*v.path.anchorCertSha256!!))
         assertEquals(2, evaluated.detail().pathsFound, "the walk's copy of the platform path counts once")
         // Without a hit the platform chain stands alone.
         val alone = Run(f.presented, snapshot = onecrl(), decide = decideStepFour()).evaluate()
@@ -304,7 +304,7 @@ class RewalkTest {
         val detail = evaluated.detail()
         assertEquals(hashes(w.h.leaf, w.i[1], w.p[1]), detail.reportedPathSha256s)
         assertEquals(TerminalKind.PRELOAD, detail.terminalKind)
-        assertNull(v.path.anchorSha256)
+        assertNull(v.path.anchorCertSha256)
         assertEquals(RewalkEnd.COMPLETE, detail.rewalkEnd)
         assertEquals(2, detail.pathsFound)
         assertEquals(listOf(w.h.intermediate.keyHash), keys(v), "I's key once")
@@ -441,17 +441,17 @@ class RewalkTest {
             assertEquals(PathStatus.PARSE_FAILED, v.path.status)
             assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
             assertEquals(KeyabilityClause.EXTENSION, evaluated.detail().keyabilityClause)
-            assertEquals(h.root.bytesHash, ByteString.of(*v.path.anchorSha256!!))
+            assertEquals(h.root.bytesHash, ByteString.of(*v.path.anchorCertSha256!!))
             assertEquals(emptyList(), keys(v))
             assertEquals(emptyList(), v.findings.filterIsInstance<Finding.Crlite>())
             assertEquals(emptyList(), engine.queries, "no engine query")
         }
-        // I OneCRL-listed and exempt(ONECRL, anchorIn(A)): the exemption holds, PARSE_FAILED stays.
+        // I OneCRL-listed and exempt(ONECRL, anchorCertIn(A)): the exemption holds, PARSE_FAILED stays.
         val listed = onecrl(h.intermediate)
         val exempt = { base: RevoktPolicy ->
             base
                 .newBuilder()
-                .exempt(Rule.ONECRL, Exemption.anchorIn(listOf(h.root.bytesHash.toByteArray())))
+                .exempt(Rule.ONECRL, Exemption.anchorCertIn(listOf(h.root.bytesHash.toByteArray())))
                 .build()
         }
         val allowed = Run.of(f, exempt(RevoktPolicy.DEFAULT), listed).evaluate().verdict
@@ -486,7 +486,7 @@ class RewalkTest {
         val v = evaluated.verdict
         assertIs<Verdict.Accepted>(v, "DEFAULT allows PARSE_FAILED on the clean path")
         assertEquals(setOf(Rule.PARSE_FAILED), v.firedRules)
-        assertEquals(b.bytesHash, ByteString.of(*assertNotNull(v.path.anchorSha256)))
+        assertEquals(b.bytesHash, ByteString.of(*assertNotNull(v.path.anchorCertSha256)))
         assertEquals(2, evaluated.detail().pathsFound)
         assertEquals(emptyList(), keys(v), "never queried")
         assertEquals(emptyList(), engine.queries)
@@ -504,7 +504,7 @@ class RewalkTest {
         assertEquals(setOf(Rule.DENYLIST, Rule.PARSE_FAILED), v.firedRules)
         assertEquals(PathReason.PRODUCER_UNKEYABLE, v.path.reason)
         assertEquals(ChainSource.PLATFORM, v.path.source)
-        assertEquals(h.root.bytesHash, ByteString.of(*assertNotNull(v.path.anchorSha256)))
+        assertEquals(h.root.bytesHash, ByteString.of(*assertNotNull(v.path.anchorCertSha256)))
         assertEquals(emptyList(), keys(v))
         assertEquals(emptyList(), engine.queries)
         assertNull(rig.detail(v).rewalkEnd)

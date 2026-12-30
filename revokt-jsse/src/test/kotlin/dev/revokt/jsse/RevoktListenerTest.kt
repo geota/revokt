@@ -355,7 +355,6 @@ class RevoktListenerTest {
         val event = listener.events.single()
         assertEquals<Verdict?>(thrown.verdict, event.verdict)
         assertEquals(Rule.NO_ISSUER, event.verdict.rejectingRule)
-        assertTrue(event.rejectedUnderEnforce)
         assertEquals(Enforcement.ENFORCE, event.enforcement)
         assertEquals("example.com", event.host)
         assertContentEquals(chainHash(chain), event.chainSha256)
@@ -375,7 +374,6 @@ class RevoktListenerTest {
         watcher.received.awaitOrFail()
         val o = watcher.events.single()
         assertIs<Verdict.Rejected>(o.verdict)
-        assertFalse(o.rejectedUnderEnforce)
         assertEquals(Enforcement.OBSERVE, o.enforcement)
         assertEquals(null, o.host, "the 2-arg overload has no host")
         assertEquals(1, observed.counters().wouldRejects.getValue(Rule.NO_ISSUER))
@@ -397,7 +395,6 @@ class RevoktListenerTest {
         val event = listener.events.single()
         assertIs<Verdict.Accepted>(event.verdict)
         assertTrue(event.verdict.findings.any { it is Finding.Exempted })
-        assertFalse(event.rejectedUnderEnforce)
     }
 
     @Test

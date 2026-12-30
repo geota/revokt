@@ -472,7 +472,7 @@ private fun PathDecision.pathFor(
 ): Finding.Path {
     val dates = rule == Rule.DISTRUST_AFTER || rule == Rule.DISTRUST_AFTER_UNCHECKED
     val seen = inDate && (layer.rootKnown || !dates)
-    return if (seen) path else path.newBuilder().anchorSha256(null).build()
+    return if (seen) path else path.newBuilder().anchorCertSha256(null).build()
 }
 
 /**

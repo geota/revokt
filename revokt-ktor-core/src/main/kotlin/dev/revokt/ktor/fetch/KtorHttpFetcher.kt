@@ -204,13 +204,13 @@ private fun decoded(
     val headers = response.headers.entries()
     val builder = FetchResponse.Builder().status(status)
     if (status == HTTP_UNAUTHORIZED || status == HTTP_PROXY_AUTH) {
-        for ((name, values) in headers) for (value in values) builder.header(name, value)
+        for ((name, values) in headers) for (value in values) builder.addHeader(name, value)
         return builder.build()
     }
     val gzip = isGzip(headers)
     for ((name, values) in headers) {
         if (gzip && describesEncodedBody(name)) continue
-        for (value in values) builder.header(name, value)
+        for (value in values) builder.addHeader(name, value)
     }
     // A blocking stream over the body channel, read on the fetch's thread (the caller runs this on its event loop);
     // cancelling [job], the fetch's timeout scope, ends its reads.

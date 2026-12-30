@@ -18,10 +18,7 @@ revokt:
     excludes: ['**/test/**', '**/jvmTest/**', '**/commonTest/**']
     allowedClasses:
       - 'dev.revokt.KotlinRevocationEngine'
-      - 'dev.revokt.jsse.JvmPlatformTrust'
-      - 'dev.revokt.android.AndroidPlatformTrust'
       - 'dev.revokt.verify.JcaSignatureVerifier'
-      - 'dev.revokt.PkixPathBuilderFallback'
       - 'dev.revokt.jsse.JdkHttpFetcher'
       - 'dev.revokt.android.AndroidHttpFetcher'
       - 'dev.revokt.okhttp.OkHttpFetcher'

@@ -49,8 +49,8 @@ import java.security.cert.X509Certificate
  * [IllegalArgumentException] exactly where that builder does and checks nothing more, and its value equals the one
  * revokt builds from the same properties. A property a factory does not take starts at null, empty, 0 or false (a
  * counter map zero-filled), except `FetchRequest.timeoutMillis`, which starts at `RevoktLimits.FETCH_TIMEOUT`. A
- * collection or array is copied when set. Derived properties have no setter: `RevoktEvent.rejectedUnderEnforce` follows the verdict
- * and the enforcement, and the internal `generationEpoch` is 0.
+ * collection or array is copied when set. The internal `generationEpoch` has no
+ * setter and is 0.
  */
 @RevoktTestingApi
 @Suppress("TooManyFunctions") // One factory per spec §4 output type (testing.md).
@@ -66,7 +66,7 @@ public object TestOutputs {
         path: Finding.Path,
     ): RejectedBuilder = RejectedBuilder(rule, path)
 
-    /** A `Finding.Path`; set `reason`, `issuerSpkiSha256s` and `anchorSha256`. */
+    /** A `Finding.Path`; set `reason`, `issuerSpkiSha256s` and `anchorCertSha256`. */
     @JvmStatic
     public fun path(
         status: PathStatus,
@@ -209,7 +209,7 @@ public object TestOutputs {
         presentedChain(certificates.map { it.encoded })
 
     /**
-     * An `ExemptionContext`; set `host` (normalised as revokt normalises it) and `dataStates`. The path's `anchorSha256` counts as the
+     * An `ExemptionContext`; set `host` (normalised as revokt normalises it) and `dataStates`. The path's `anchorCertSha256` counts as the
      * root it ends at, for a `CompiledExemption` (spec §4.3).
      */
     @JvmStatic
@@ -259,7 +259,7 @@ public object TestOutputs {
         atMillis: Long,
     ): SyncResultBuilder = SyncResultBuilder(outcome, atMillis)
 
-    /** A `RevoktEvent`; set `policyEpoch`, `host`, `leafSerial` and `shadowVerdict`. `rejectedUnderEnforce` follows the arguments. */
+    /** A `RevoktEvent`; set `policyEpoch`, `host`, `leafSerial` and `shadowVerdict`. */
     @JvmStatic
     public fun revoktEvent(
         sequence: Long,
@@ -363,7 +363,10 @@ public object TestOutputs {
         public fun issuerSpkiSha256s(issuerSpkiSha256s: List<ByteArray>): PathBuilder =
             apply { builder.issuerSpkiSha256s(issuerSpkiSha256s) }
 
-        public fun anchorSha256(anchorSha256: ByteArray?): PathBuilder = apply { builder.anchorSha256(anchorSha256) }
+        public fun anchorCertSha256(anchorCertSha256: ByteArray?): PathBuilder =
+            apply {
+                builder.anchorCertSha256(anchorCertSha256)
+            }
 
         public fun build(): Finding.Path = builder.build()
     }
