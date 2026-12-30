@@ -802,11 +802,8 @@ private fun pathless(
     val hits = before.hits.map { it.newBuilder().onReportedPath(false).build() }.distinct()
     val distrusted = before.distrusted.map { it.newBuilder().onReportedPath(false).build() }
     // The new status fires its own rule only, so the one it replaces is kept beside it: step 3's unkeyable leaf, a spent budget.
-    val replaced =
-        setOfNotNull(
-            layered.decision.path.status
-                .firedRule(),
-        )
+    val given = layered.decision.path.status
+    val replaced = setOfNotNull(given.firedRule())
     return Layered(
         pathless(layered.decision, status, clause),
         PathLayerResult(hits, 0, before.rules + replaced, before.failure, distrusted),
