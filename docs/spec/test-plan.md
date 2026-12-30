@@ -1348,6 +1348,9 @@ tests; **live checks** are informational.
   - `AnchorInDateTest` [TLS]: that chain under `STRICT`, with `anchorIn` and with `exemptAnchors`, with and without a source of the CT log list, whose search reports the other root, for each rule `exemptAnchors` covers but those of CT and `MTC_UNCHECKED` → refused; the private CA's own server → accepted.
   - `ExemptionGuideTest` [JDK trust manager], over `docs/guide/exemptions.md`: each JSON parses and names the CEL beside it; a private CA under `STRICT`, and a chain only the platform
     completes → accepted for the company's hosts alone; over TLS, a public server with an expired certificate of the company's root → refused; watched first → nothing changes and the listener reports it.
+  - `PrivateCaGuideTest` [JDK trust manager, TLS], over `docs/guide/private-ca.md`: the JDK's `PKIXRevocationChecker` inside the delegate, with an OCSP responder on loopback. Each row of the page's
+    table, with and without soft fail → refused by the delegate with nothing evaluated or counted, or evaluated: accepted under `DEFAULT`, `NO_SCTS` under `STRICT`, accepted there once the root is exempt;
+    a revoked certificate under each `Enforcement` → refused; a resumed session → no lookup; an issuing CA without a responder → refused, but for `ONLY_END_ENTITY`; a stapled answer → used in place of the lookup.
   - `CtGuideExamplesTest` [TLS], over `docs/guide/certificate-transparency.md`: each Kotlin block equals the source the test runs, and no two share a name; each row of its table, under `DEFAULT`, the guide's policy and
     `STRICT` → these rules do as it says; a leaf revokt cannot read, one outside the profile with no path, and a clock that throws → accepted without `PARSE_FAILED` and `ENGINE_ERROR`, refused with them; the caller's
     example under `DEFAULT`, with no source and while the first list is pending → allowed without `MET`; each arm of the joined exemption → exempts alone.
