@@ -273,7 +273,10 @@ class DistrustPlatformTest : NoPathFixtures() {
         val old = cw.expired { cw.cross(i, c) }
         val looseDecoys = decoys(c).map { cw.w.withOuterAlgorithm(it, LOOSE) }
         // Spent by the search among strict certificates, or only by the one with the others in.
-        for (presented in listOf(listOf(end, loose, old, iB) + decoys(c), listOf(end, loose, old) + looseDecoys + iB)) {
+        for (presented in listOf(
+            listOf(end, loose, old, iB) + decoys(c),
+            listOf(end, old) + looseDecoys + iB + loose,
+        )) {
             for ((snapshot, dates) in listOf(
                 layers().distrusting(a, b) to setOf(a.bytesHash to false, b.bytesHash to false),
                 layers().distrusting(b) to setOf(b.bytesHash to false),

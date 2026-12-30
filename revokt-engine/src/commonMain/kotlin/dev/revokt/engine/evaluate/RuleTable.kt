@@ -27,7 +27,8 @@ import okio.ByteString
  *   anchor that issued one, when no path was found
  *   (onecrl.md §4 "With no path"), or on `Verdict.path` once the path aggregation found no
  *   clean path (onecrl.md §4 "Aggregation"); empty when a path is clean or no L1/L2 dataset has a generation. After
- *   step 8's `NOT_DER` (B177) those fired before it, with no path reported, and the `PARSE_FAILED` it replaced;
+ *   step 8's `NOT_DER` (B177) those fired before it, with no path reported, and the rule of the status it
+ *   replaced, `PARSE_FAILED` or `PATH_BUDGET_EXCEEDED`;
  * - [crliteKeys], the key each of [crliteResults] answered for, and [preloadKeys], the preload keys of the set the
  *   decision's index holds, null when it holds none: the `NOT_ENROLLED` split (spec §7.4);
  * - [mtc], whether the reported path is an MTC path (spec §5.1 step 3), for which CRLite is not asked;
@@ -124,7 +125,9 @@ internal val RULE_TABLE: List<RuleRow> =
         RuleRow(Rule.POLICY) { Rule.POLICY in it.pathRules },
         RuleRow(Rule.DISTRUST) { Rule.DISTRUST in it.pathRules },
         RuleRow(Rule.CT) { it.ctRule == Rule.CT },
-        RuleRow(Rule.PATH_BUDGET_EXCEEDED) { it.pathRule == Rule.PATH_BUDGET_EXCEEDED },
+        RuleRow(Rule.PATH_BUDGET_EXCEEDED) {
+            it.pathRule == Rule.PATH_BUDGET_EXCEEDED || Rule.PATH_BUDGET_EXCEEDED in it.pathRules
+        },
         RuleRow(Rule.NO_DATA) { it.dataRule(Rule.NO_DATA) },
         RuleRow(Rule.ENGINE_ERROR) { Rule.ENGINE_ERROR in it.crliteRules || it.boundaryError || it.exemptionError },
         RuleRow(Rule.PARSE_FAILED) { it.pathRule == Rule.PARSE_FAILED || Rule.PARSE_FAILED in it.pathRules },

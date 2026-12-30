@@ -64,7 +64,8 @@ internal class CtResult(
 }
 
 /**
- * The CT layer (L4, spec §5.7 "The decision") over the path [decision] reports, which it never changes; null where CT
+ * The CT layer (L4, spec §5.7 "The decision") over the path [decision] reports, or reported before a path that
+ * is not strict DER took its place ([Layered.judged]), which it never changes; null where CT
  * says nothing. [signatures] are the evaluation's answers, which its shadow shares.
  */
 internal fun ctLayer(

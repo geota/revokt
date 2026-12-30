@@ -364,12 +364,13 @@ private fun testPaths(
         // Each stage is published as it completes, so a later throw keeps the evidence already confirmed.
         layerPaths(walked, input.pathRules(policy)) {
             acc.decision = it.decision
+            acc.judged = it.judged
             acc.layer = it.result
         }
         acc.layer.failure?.let { throw it }
     }
     guarded(acc) { queryCrlite(acc.decision ?: walked, input.snapshot, acc, known) }
-    guarded(acc) { acc.ct = ctLayer(acc.decision ?: walked, input, ct.now, ct.signatures) }
+    guarded(acc) { acc.ct = ctLayer(acc.judged ?: walked, input, ct.now, ct.signatures) }
 }
 
 /**
@@ -636,6 +637,9 @@ private class Accumulator(
     private val engineName: String,
 ) {
     var decision: PathDecision? = null
+
+    /** The decision whose path CT judges ([Layered.judged]). */
+    var judged: PathDecision? = null
     val crlite = ArrayList<Finding.Crlite>()
     var layer: PathLayerResult = PathLayerResult.NONE
     var ct: CtResult? = null

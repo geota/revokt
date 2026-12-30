@@ -16,6 +16,7 @@ import dev.revokt.Rule
 import dev.revokt.TerminalKind
 import dev.revokt.engine.generation.PATH_LAYER_RULES
 import dev.revokt.engine.generation.PathEvidence
+import dev.revokt.engine.policy.firedRule
 import dev.revokt.engine.walker.PathDecision
 import dev.revokt.engine.walker.PathMatchCertificate
 import dev.revokt.engine.walker.PlatformQuestion
@@ -45,8 +46,8 @@ internal class FoundPath(
  * The L1/L2 layer's outcome (onecrl.md §4 "Hits", "Aggregation"): every [hits] finding, ordered by path in the order
  * found, then leaf to terminal, then by rule precedence; [reported], the index of the path that is `Verdict.path`; and
  * [rules], the path-level evidence rules that fire, those with a hit on that path once no aggregated path is clean.
- * [besideNotStrict]'s exit reports no path: it keeps the rules fired before it, and `PARSE_FAILED` where its status
- * replaces that one's.
+ * [besideNotStrict]'s exit reports no path: it keeps the rules fired before it, and the rule of the
+ * status that its own replaces.
  *
  * [distrusted] are the certificates the policy's condition distrusts, ordered as [hits], and [conditionTested] is
  * whether the path reported was tested in full with it (spec §4.1 "On a path"): false without a condition, and until
@@ -497,10 +498,14 @@ internal fun foundPaths(decision: PathDecision): List<FoundPath> {
     return listOf(FoundPath(certs, terminal, decision.inDate, decision.placed))
 }
 
-/** Step 8's path rules as they leaves the decision: [decision], after any re-walk, and the layer's [result]. */
+/**
+ * Step 8's path rules as they leave the decision: [decision], after any re-walk, and the layer's [result]. [judged] is the
+ * decision whose path CT judges (spec §5.7 "The decision"): the one [besideSetAside] replaced, else [decision] itself.
+ */
 internal class Layered(
     val decision: PathDecision,
     val result: PathLayerResult,
+    val judged: PathDecision = decision,
 )
 
 /**
@@ -542,7 +547,7 @@ internal fun layerPaths(
     val questions = Questions(decision, rules, tester)
     val rewalk = decision.rewalk
     val settle = { layered: Layered ->
-        (besideSetAside(layered, decision.setAside, rules) ?: besideNotStrict(layered, rules)).also(publish)
+        besideSetAside(besideNotStrict(layered, rules), decision.setAside, rules).also(publish)
     }
     // The first path is the one path so far: a hit on it, or its dates, means no found path is clean. A first path in
     // date that only L1/L2 could not be tested on runs none: its ENGINE_ERROR stands (B170). A leaf hit ends the search
@@ -753,22 +758,25 @@ private fun besideNotStrict(
 
 /**
  * [layered] with the status `NOT_DER` when the platform's own path, which step 4 [setAside] as not strict DER, ends at a
- * root past its date and no confirmed path is clean or past its own (spec §4.2 "Certificates that are not strict DER"); null
- * otherwise. Any other path is then the server's to add, one the platform refuses or a list holds included.
+ * root past its date and no confirmed path is clean or past its own (spec §4.2 "Certificates that are not strict DER"); [layered]
+ * itself otherwise. Any other path is then the server's to add, one the platform refuses or a list holds included. It only
+ * adds to what [layered] decided, [besideNotStrict]'s search included: the rule of the status it replaces stays, and CT
+ * still judges the path it replaces.
  */
 private fun besideSetAside(
     layered: Layered,
     setAside: SetAside?,
     rules: PathRules,
-): Layered? {
+): Layered {
     val before = layered.result
-    if (rules.dates == null || setAside == null) return null
-    if (before.distrustCleared || before.heldPastDate) return null
+    if (rules.dates == null || setAside == null) return layered
+    if (before.distrustCleared || before.heldPastDate) return layered
     val tester = PathTester(PathRules(emptyMap(), dates = rules.dates))
     tester.add(FoundPath(setAside.certs, TerminalKind.ANCHOR, placed = setAside.placed))
-    if (!tester.datedInDate(0)) return null
+    if (!tester.datedInDate(0)) return layered
     val hits = together(before.hits, tester.result().hits)
-    return pathless(Layered(layered.decision, before.copy(hits = hits)), PathStatus.NOT_DER, setAside.clause)
+    val left = pathless(Layered(layered.decision, before.copy(hits = hits)), PathStatus.NOT_DER, setAside.clause)
+    return Layered(left.decision, left.result, judged = layered.decision)
 }
 
 /** [hits] and [more], a finding both have once, those of a root past its date last (`Finding.PathHit`). */
@@ -793,8 +801,12 @@ private fun pathless(
     // No path is reported, so no hit is on it.
     val hits = before.hits.map { it.newBuilder().onReportedPath(false).build() }.distinct()
     val distrusted = before.distrusted.map { it.newBuilder().onReportedPath(false).build() }
-    // The new status fires its own rule only, so the one it replaces is kept beside it (step 3's unkeyable leaf).
-    val replaced = setOfNotNull(Rule.PARSE_FAILED.takeIf { layered.decision.path.status == PathStatus.PARSE_FAILED })
+    // The new status fires its own rule only, so the one it replaces is kept beside it: step 3's unkeyable leaf, a spent budget.
+    val replaced =
+        setOfNotNull(
+            layered.decision.path.status
+                .firedRule(),
+        )
     return Layered(
         pathless(layered.decision, status, clause),
         PathLayerResult(hits, 0, before.rules + replaced, before.failure, distrusted),
