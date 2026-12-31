@@ -42,7 +42,7 @@ class PreloadStartTest {
         runBlocking { withTimeout(30_000) { state.first(predicate) } }
 
     @Test
-    fun `fixture (j) a seed-only start has no intermediates generation, is not pending, and fires no NO_DATA for it`() {
+    fun `data-path (j) a seed-only start has no intermediates generation, is not pending, and fires no NO_DATA`() {
         for (policy in listOf(RevoktPolicy.DEFAULT, RevoktPolicy.STRICT)) {
             val revokt =
                 TestSeed

@@ -12,6 +12,7 @@ import dev.revokt.RevoktLimits
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncStopReason
 import dev.revokt.engine.fetch.client
+import dev.revokt.engine.fetch.json
 import dev.revokt.engine.fetch.ok
 import dev.revokt.engine.generation.DatasetGeneration
 import dev.revokt.engine.generation.GenerationSnapshot
@@ -27,6 +28,7 @@ import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.store.StoreRead
 import dev.revokt.engine.walker.Cert
 import dev.revokt.engine.walker.WalkerCerts
+import dev.revokt.verify.JcaFixtures
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.io.File
@@ -254,51 +256,77 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         )
     }
 
-    @Test
-    fun `data-path (oc2) a record with no string id fails ONECRL alone, the CRLite install kept`() {
-        failsAlone(
-            SyncStopReason.SIGNATURE_INVALID,
-            """{"changes":[{"id":1,"last_modified":$ts}],"timestamp":$ts,"metadata":{"signatures":""" +
-                """[{"x5u":"$x5u","signature":"${"A".repeat(128)}","mode":"p384ecdsa"}]}}""",
+    /** Autograph's signature over [records] as they stand, whatever `ContentSignature` makes of them. */
+    private fun signedAsServed(
+        records: List<String>,
+        at: Long,
+    ): String {
+        val payload = """{"data":[${records.joinToString(",")}],"last_modified":"$at"}"""
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(
+            JcaFixtures.sign(
+                "SHA384withECDSAinP1363Format",
+                leafKey.private,
+                "Content-Signature:\u0000".encodeToByteArray() + CanonicalJson.write(json(payload)),
+            ),
         )
     }
 
     @Test
-    fun `data-path (oc2) malformed changes preserve the live OneCRL state while CRLite advances`() {
-        val server = server()
+    fun `data-path (oc2) each refused collection leaves the live ONECRL as it was beside a CRLite install`() {
+        val server = Server()
+        server.overrides[monitor] = { ok(listed("cert-revocations" to server.ts, "onecrl" to oneCrl.ts)) }
         val sync = source(server)
         sync.syncOnce(ts + hour).assert(SyncOutcome.INSTALLED)
         val before = oneCrlState()
-        val failures =
-            listOf(
-                SyncStopReason.CHANGESET_MALFORMED to "1",
-                SyncStopReason.SIGNATURE_INVALID to """{"id":1,"last_modified":$ts}""",
-                SyncStopReason.SCHEMA_REJECTED to """{"deleted":true,"last_modified":$ts}""",
-            )
-        for ((index, failure) in failures.withIndex()) {
-            val (reason, change) = failure
-            val next = ts + (index + 1) * hour
-            server.ts = next
-            server.overrides[monitor] = { ok(listed("cert-revocations" to next, "onecrl" to next)) }
-            oneCrl.ts = next
+        val valid = oneCrl.records
+
+        /** Both collections changed at [at], an hour before the sync. */
+        fun syncAt(at: Long): SyncRun {
+            server.ts = at
+            oneCrl.ts = at
             oneCrl.serve(server)
-            // §7.1 omits tombstones from the signed collection. Only that case reaches schema validation.
-            val signature = sign(emptyList(), next)
-            oneCrl.answer = {
-                ok(
-                    """{"changes":[$change],"timestamp":$next,"metadata":{"signatures":""" +
-                        """[{"x5u":"$x5u","signature":"$signature","mode":"p384ecdsa"}]}}""",
-                )
-            }
-            val run = sync.syncOnce(next + hour)
-            assertEquals(
-                listOf(SyncOutcome.FAILED, reason, Dataset.ONECRL, setOf(Dataset.CRLITE)),
-                run.result.summary(),
-            )
-            assertEquals(before, oneCrlState(), "$reason")
-            assertEquals(next, record(store).watermarkMillis, "$reason")
-            assertEquals(index + 1, entry(oneCrlLayout).consecutiveFailures, "$reason")
+            return sync.syncOnce(at + hour)
         }
+
+        fun body(
+            changes: List<String>,
+            at: Long,
+        ) = """{"changes":[${changes.joinToString(",")}],"timestamp":$at,"metadata":{"signatures":""" +
+            """[{"x5u":"$x5u","signature":"${signedAsServed(changes, at)}","mode":"p384ecdsa"}]}}"""
+        val cases =
+            listOf<Triple<String, SyncStopReason, (Long) -> Unit>>(
+                Triple("a change that is not an object", SyncStopReason.CHANGESET_MALFORMED) { at ->
+                    oneCrl.answer = { ok(body(valid + "1", at)) }
+                },
+                // Signed as served, and first, where an id read as "" or "1" would sort: only its missing id refuses it.
+                Triple("a record with no string id", SyncStopReason.SIGNATURE_INVALID) { at ->
+                    oneCrl.answer = { ok(body(listOf("""{"id":1,"last_modified":$at}""") + valid, at)) }
+                },
+                Triple("a tombstone with no string id", SyncStopReason.SCHEMA_REJECTED) { at ->
+                    oneCrl.answer = null
+                    oneCrl.records = valid + """{"deleted":true,"last_modified":$at}"""
+                },
+            )
+        for ((n, case) in cases.withIndex()) {
+            val (name, stopReason, refuse) = case
+            val at = ts + (n + 1) * day
+            refuse(at)
+            val run = syncAt(at)
+            assertEquals(
+                listOf(SyncOutcome.FAILED, stopReason, Dataset.ONECRL, setOf(Dataset.CRLITE)),
+                run.result.summary(),
+                name,
+            )
+            assertEquals(before, oneCrlState(), name)
+            assertEquals(at, record(store).watermarkMillis, "$name: the CRLite install stands")
+            for (s in listOf(store, oneCrlLayout)) assertEquals(n + 1, entry(s).consecutiveFailures, "$name: ${s.root}")
+        }
+        // The control: the same source with a collection that passes installs, signed as the cases are.
+        val at = ts + 9 * day
+        val good = valid + listed("o2", byteArrayOf(0x02), at = at)
+        oneCrl.answer = { ok(body(good, at)) }
+        syncAt(at).assert(SyncOutcome.INSTALLED)
+        assertEquals("$at", generation(Dataset.ONECRL).generationId)
     }
 
     @Test
