@@ -30,10 +30,13 @@ public class ShippedRoots(
         val complete: Boolean,
     )
 
-    /** The origins beside [index]'s anchors, read for one build. */
-    internal fun beside(index: CandidateIndex): AnchorOrigins {
-        val named = named()
-        return synchronized(lock) {
+    /**
+     * The origins beside [index]'s anchors, read for one build. The read is under the lock too: a factory and a refresh can
+     * build at once, and a later read must find what an earlier one named or missed.
+     */
+    internal fun beside(index: CandidateIndex): AnchorOrigins =
+        synchronized(lock) {
+            val named = named()
             if (named?.complete != true) missed = true
             if (named == null) return@synchronized AnchorOrigins.NONE
             seen += named.roots
@@ -45,7 +48,6 @@ public class ShippedRoots(
                 platformTrust::canonicalSubject,
             )
         }
-    }
 
     /** Null for null, a throw or no root. A root whose bytes or parse fail leaves the read incomplete. */
     @Suppress("TooGenericExceptionCaught") // A platform that cannot say which roots it ships says nothing.

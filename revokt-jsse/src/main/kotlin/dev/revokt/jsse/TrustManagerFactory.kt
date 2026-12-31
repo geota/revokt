@@ -5,7 +5,6 @@
 
 package dev.revokt.jsse
 
-import dev.revokt.Dataset
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
 import dev.revokt.engine.walker.AnchorSnapshots

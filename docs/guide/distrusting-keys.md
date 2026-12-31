@@ -433,7 +433,8 @@ this happens to your servers. These cases are known:
 
 ### Connecting anyway
 
-If one of these cases hits servers you need, and an exemption does not help, you can let revokt connect when it cannot check:
+If servers you need are refused with `DISTRUST_CONDITION_UNCHECKED`, you can let revokt connect when it cannot check. This does not help
+against `DISTRUST_CONDITION`: exempt the root for that.
 
 <!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/GuideExamples.kt#unchecked -->
 ```kotlin
@@ -442,7 +443,7 @@ fun RevoktPolicy.connectingUnchecked(): RevoktPolicy =
 ```
 
 **This weakens the condition for every server, not only for yours.** revokt still refuses a bad key that it sees. But a server with a bad
-key can send a chain that revokt cannot check, and then it gets through. So use it when the condition is there to find old servers, and
+key gets through if it finds a chain that the platform accepts and revokt cannot check. So use it when the condition is there to find old servers, and
 not when it must stop an attacker, as in the [emergency runbook](#emergency-runbook). `isEnforcing` there returns false with this setting.
 
 ### Not covered

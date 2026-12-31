@@ -6,7 +6,6 @@
 
 package dev.revokt.jsse
 
-import dev.revokt.DistrustCondition
 import dev.revokt.Enforcement
 import dev.revokt.EvaluationRequest
 import dev.revokt.LogLevel
@@ -14,7 +13,6 @@ import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
-import dev.revokt.RevoktPolicy
 import dev.revokt.SystemAnchors
 import dev.revokt.TrustManagerStatus
 import dev.revokt.engine.walker.AnchorSnapshots

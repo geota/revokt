@@ -20,6 +20,8 @@ import java.security.cert.X509Certificate
 import java.util.Collections
 import java.util.Date
 import java.util.Enumeration
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.X509TrustManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -142,6 +144,28 @@ class AnchorOriginTest {
         assertTrue(after.sameOrigins(build()))
         val fresh = AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = ShippedRoots(trust))
         assertFalse(after.sameOrigins(fresh), "it has not seen the dropped root")
+    }
+
+    @Test
+    fun `a build that reads while another does finds what that one named`() {
+        lateinit var roots: ShippedRoots
+        lateinit var trust: Trust
+        var second: CompletableFuture<IndexedSnapshot>? = null
+
+        fun build() = AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = roots)
+        trust =
+            Trust(listOf(shipped.x509, added.x509)) {
+                if (second != null) return@Trust SystemAnchors.of(listOf(other.x509), complete = true)
+                // The first read names the root. It is dropped, and another build starts, before the first one ends.
+                second = CompletableFuture.supplyAsync { build() }
+                runCatching { second?.get(200, TimeUnit.MILLISECONDS) }
+                SystemAnchors.of(listOf(shipped.x509, other.x509), complete = true)
+            }
+        roots = ShippedRoots(trust)
+        assertEquals(AnchorOrigin.SYSTEM, build().origin(shipped.der))
+        val later = checkNotNull(second).get(10, TimeUnit.SECONDS)
+        assertEquals(AnchorOrigin.UNKNOWN, later.origin(shipped.der))
+        assertEquals(AnchorOrigin.ADDED, later.origin(added.der))
     }
 
     @Test

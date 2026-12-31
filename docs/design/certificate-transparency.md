@@ -15,7 +15,7 @@ revokt code was run.
 
 - **A path that is not in date** is judged whatever root it ends at, and an exemption by anchor does not reach it. A source of the list
   starts the search for a path in date (B243, B247).
-- **Every build with a source of the list** reads the roots the platform ships, since only a root known to be added is excused (B242).
+- **Every build** reads the roots the platform ships, since only a root known to be added is excused (B242, B351).
 - **Verified SCT signatures** are kept in the walk's memo (B246), and the verifier's failures are one finding for each different one (B244).
 - **§10's devices:** the emulator matrix is API 28, 31, 34 and 36, and the CT tests run there; there is no pinned image of API 35 or 37 (B253).
 - **The corpus test** runs wherever the large corpus is, not only at night (B241).

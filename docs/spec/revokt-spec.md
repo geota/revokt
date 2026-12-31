@@ -770,8 +770,9 @@ a value is known (`DistrustConditionTest`; `DistrustConditionFuzzTest`, over gen
 (`AnchorOriginTest`). Every build reads them, whatever the policy and the sources, so a condition set later finds the same answer as one
 set at the start (`ConditionEvidenceTest`). A delegate can go on trusting a root the platform has since dropped, as the JDK's does after an
 upgrade in place, and that is not an added root: one that an earlier read of the instance named is `UNKNOWN` once a read does not
-name it, and after one read that failed or was not complete, no root is `ADDED` for the life of the
-instance, a rebuild included (`ConditionEvidenceTest`, `AnchorOriginTest`). An evaluation reads one snapshot, so a refresh while it
+name it, and after one read that failed or was not complete, no snapshot built from then on, for the life of the
+instance, has an `ADDED` root (`ConditionEvidenceTest`, `AnchorOriginTest`). Reads are one at a time, so each finds what the ones before it named. A root the platform dropped
+between the making of the delegate and the first read does look added: nothing says that it was shipped. An evaluation reads one snapshot, so a refresh while it
 runs does not change its answer (`EvaluatorTest`).
 
 The cost of such a read is that a private CA the user added then stays `UNKNOWN` until the app makes a new instance, in practice until its process
@@ -1580,7 +1581,7 @@ certificate sources by building the pre-start snapshots, and revokt registers no
 the NSC sources read and cache: [core-rationale.md §5.1](../design/core-rationale.md#51-common-flow)).
 `trustManager(d)` on Android runs the delegate's `getAcceptedIssuers()` under `StrictMode.allowThreadDiskReads`
 **whatever the delegate and the thread** (the previous policy is restored in a `finally`; the index build runs outside
-the guard); the guard hides the StrictMode report, not the read. A consumer that
+the guard); the guard hides the StrictMode report, not the read. Each build also reads the shipped roots from `AndroidCAStore` (§4.1), under the same policy, also when the delegate has its own cached. A consumer that
 wants no main-thread work at all creates its trust managers before `start()`. **Rebuild**:
 `refreshAnchors()` (public on `RevoktTrustManager` for delegates that reload their store; also scheduled by the walker-reason trigger of "Anchor refresh", which is how a newly installed
 user CA is picked up: its first chain walks `UNANCHORED`) rebuilds on the loader and publishes the

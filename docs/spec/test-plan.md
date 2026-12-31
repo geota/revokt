@@ -1117,7 +1117,7 @@ tests; **live checks** are informational.
     TLS-only server's.
   - `AndroidWiringStrictModeTest` [emulator] ((h)): wiring on the main thread under `StrictMode.detectDiskReads()`
     (a listener penalty, so a violation fails its test with its stack rather than ending the run as `penaltyDeath()`
-    would) reads nothing there: on a cold process (a service in a process of its own, killed before and after), with
+    would) reports no read there: on a cold process (a service in a process of its own, killed before and after), with
     `revokt-okhttp` on the class path (`build()` creates `OkHttpClient()`) and with `AndroidHttpFetcher()`, the default
     `http` without it, passed explicitly since one test APK has one class path (`AndroidHttpDefaultTest` covers the
     lookup); after a trust-store change (`KeyChain.ACTION_TRUST_STORE_CHANGED` broadcast as root, on the userdebug
