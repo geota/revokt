@@ -1332,15 +1332,16 @@ tests; **live checks** are informational.
   - `ShadowConditionTest`, and `ConditionPropertyTest`'s worlds: with each pair of conditions, none included, on the two policies → the
     enforced verdict as without a shadow, and the shadow's as its policy gives alone; each key queried once; a budget of its own.
   - `ConditionEvidenceTest` [JDK trust manager, TLS]: an expired twin before and after the real chain → refused; a cross-certificate
-    in date → accepted; a shipped, an added and an unknown root; a condition set after `start()` → no root is taken
-    for an added one; a root the platform dropped and the delegate still trusts → rejected, after a refresh, in the shadow and after
+    in date → accepted; a shipped, an added and an unknown root; a condition set after `start()` → an added root is still known
+    as one; a root the platform dropped and the delegate still trusts → rejected, after a refresh, in the shadow and after
     a first read that failed too; a private CA after such a read → rejected until exempt.
   - `GuideExamplesTest` [JDK trust manager, TLS], over the blocks of `docs/guide/distrusting-keys.md` as the page holds them: each JSON
     parses, writes itself again and names the CEL beside it; a blocked CA → refused under a renewed certificate with the same key bytes too;
     a root blocked for new certificates, a short RSA key (under `pkcs-1` too), a leaf valid for over 200 days, another root for one host and a private root outside its domain → refused as the page says, and their neighbours accepted;
     the page's hash of an RSA key as usual, without its NULL parameters and under `2.5.8.1.1` → each blocks its own encoding alone; a file that is not one
     certificate → the page's Kotlin throws; each server of the page's table → as its row says; the condition in the
-    shadow → nothing refused, one report; an exempt private CA → accepted; each Kotlin block equals the source the test runs.
+    shadow → nothing refused, one report; a first condition set late → a private CA accepted; an exempt private CA → accepted; a chain without its CA → refused, and accepted once
+    `DISTRUST_CONDITION_UNCHECKED` is `ALLOW`; each Kotlin block equals the source the test runs.
     `GuideConditionsTest`, in `revokt-cel`: the CEL of each block compiles to the JSON beside it.
   - **Compiled exemptions** (§4.3). `CompiledExemptionTest`: each expression equals its helper, for generated hosts and roots; the rows of the host table and a root that is
     not known, where it lifts less; for generated tables, an unknown value lifts only where every value does; none lifts with both unknown; what names nothing → refused;

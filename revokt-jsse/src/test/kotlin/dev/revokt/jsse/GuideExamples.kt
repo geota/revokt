@@ -65,6 +65,11 @@ fun RevoktPolicy.trusting(privateRoot: X509Certificate): RevoktPolicy {
 }
 // endregion exempt
 
+// region unchecked
+fun RevoktPolicy.connectingUnchecked(): RevoktPolicy =
+    newBuilder().rule(Rule.DISTRUST_CONDITION_UNCHECKED, Outcome.ALLOW).build()
+// endregion unchecked
+
 // region hash
 @OptIn(RevoktTestingApi::class)
 fun keyHash(caFile: File): String {

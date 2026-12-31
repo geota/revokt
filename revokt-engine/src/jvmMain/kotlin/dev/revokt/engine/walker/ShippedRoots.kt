@@ -12,26 +12,17 @@ import dev.revokt.engine.parse.PlatformRead
 /**
  * The roots [platformTrust] ships, over the life of one instance (spec §4.1 "Where a root comes from"). A delegate can go
  * on trusting a root the platform has since dropped, as the JDK's does after an upgrade in place, and such a root must not
- * be taken for one the user added. So one that an earlier read named is `UNKNOWN` once a read does not. When a snapshot was
- * built without a read, or a read failed or was not complete, no later one can tell the two apart: then no root is `ADDED`
- * for the rest of the instance's life. A build reads them when something [asks]: a policy's condition, or a source of
- * `CT_LOGS` (spec §5.7, row 3).
+ * be taken for one the user added. So one that an earlier read named is `UNKNOWN` once a read does not. When a read failed
+ * or was not complete, no later one can tell the two apart: then no root is `ADDED` for the rest of the instance's life.
+ * Every build reads them, whatever the policy, so that a condition set later finds the same answer.
  */
 @RevoktInternalApi
 public class ShippedRoots(
     private val platformTrust: PlatformTrust,
-    private val asks: () -> Boolean,
 ) {
     private val lock = Any()
     private val seen = HashSet<RootIdentity>()
     private var missed = false
-
-    /** The origins beside [index]'s anchors, for one build: read at once when it [asks], else on first use. */
-    internal fun beside(index: CandidateIndex): Lazy<AnchorOrigins> {
-        if (asks()) return lazyOf(read(index))
-        synchronized(lock) { missed = true }
-        return lazy { read(index) }
-    }
 
     /** What one read named, and whether that was every root the platform ships. */
     private class Named(
@@ -39,7 +30,8 @@ public class ShippedRoots(
         val complete: Boolean,
     )
 
-    private fun read(index: CandidateIndex): AnchorOrigins {
+    /** The origins beside [index]'s anchors, read for one build. */
+    internal fun beside(index: CandidateIndex): AnchorOrigins {
         val named = named()
         return synchronized(lock) {
             if (named?.complete != true) missed = true

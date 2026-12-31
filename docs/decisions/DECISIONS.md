@@ -1398,7 +1398,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     `34182aa0…`, `a9975d64…`, `ea761b24…`) and two with the UTCTime `notBefore` `500101000000Z` (`93bc17bf…`,
     `eb473e31…`). Those two fall inside K6's 1950 floor and below `TIME`'s 1970 floor. Both references reject them
     too: mozilla::pkix `TimeChoice` and webpki `time.rs` refuse a year before 1970. The decision stands.
-- 2026-12-04 (lead decision, maintainer to confirm, #471): **how strict DER reads where the references differ or are
+- 2026-12-04 (lead decision, confirmed by the maintainer 2026-12-30, #471): **how strict DER reads where the references differ or are
   silent (B92).**
   - Anchors are held to the rule: #469's note that Firefox skips its key check for anchors misread
     `pkixcheck.cpp` 1093-1097, which skips only `CheckSignatureAlgorithm`; `CheckSubjectPublicKeyInfo` runs after the
@@ -2866,13 +2866,13 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - An expression over 250 levels deep is refused. CEL's parser has the same limit, but does not count repeated unary
     operators.
   - The text is core §4.1, not a companion file.
-- 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **where a root comes from (B193).** A root is matched by its
+- 2026-12-28 (agent, CEL milestone; confirmed by the maintainer 2026-12-30): **where a root comes from (B193).** A root is matched by its
   canonical subject and exact key, against the roots the platform ships: AndroidCAStore's `system:` entries, and the JDK's
   entries marked ` [jdk` in its own `cacerts`. When they cannot all be read, a root that is not among them has an unknown
   origin, and a condition tries both.
   - A Linux distribution's replaced `cacerts` has no such mark, so there every root is unknown. That is the stricter side.
   - Firefox and Chrome ask the same question (`isBuiltInRoot`, `is_issued_by_known_root`) of a root list they compile in.
-- 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **a policy takes a distrust condition, and a chain
+- 2026-12-28 (agent, CEL milestone; confirmed by the maintainer 2026-12-30): **a policy takes a distrust condition, and a chain
   revokt could not ask it about is rejected (B194).**
   - `POLICY` and `POLICY_UNCHECKED` enter at 0.4 with `REJECT` in both presets, and neither fires without a condition.
   - The condition is asked about paths only, never about a presented certificate on no path: `POLICY_UNCHECKED` already
@@ -2882,11 +2882,11 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     delegate. A finding of its own names each distrusted certificate, since `PathHit` names a dataset and a condition has none.
   - mozilla::pkix asks its trust domain about each certificate's key while it builds, and Chrome and webpki discard a path with
     a distrusted key and try the next, as here. They hold no unchecked state: they fail a chain they cannot build.
-- 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **a shadow with a condition runs the path rules again
+- 2026-12-28 (agent, CEL milestone; confirmed by the maintainer 2026-12-30): **a shadow with a condition runs the path rules again
   (B195).** Over the enforced verdict's path a shadow would miss every chain its condition moves or rejects, and the count of
   those is the reason to run it. The cost is one more test of the found paths, a re-walk only on a hit, and at most one CRLite query
   per new key. Without a condition on either policy nothing changes. No reference has a shadow policy.
-- 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **on Android only a path the platform verified answers a
+- 2026-12-28 (agent, CEL milestone; confirmed by the maintainer 2026-12-30): **on Android only a path the platform verified answers a
   condition (B196).** Conscrypt answers `verifiedChain` with the path it is given, on the API 31 and API 37 images, so
   the question evaluation.md §9 item 5 asks can be put.
   - It covers the first path too when the platform did not name it: after a failed step 4, with no host, for an anchor leaf or a
@@ -2909,7 +2909,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     hosts until the app exempts the anchor.
   - Left: a delegate that leaves out a root whose own key is distrusted hides that key. android.md requires the last element to be the
     anchor, and Conscrypt returns it.
-- 2026-12-28 (agent, CEL milestone; for the lead and the maintainer to confirm): **the shipped roots are read only for a condition (B198).**
+- 2026-12-28 (agent, CEL milestone; replaced by B351, maintainer 2026-12-30): **the shipped roots are read only for a condition (B198).**
   Reading them with every build cost all apps, on the thread that makes the trust manager: a warm build went from 4.3 to 5.1 ms on the
   JDK (118 anchors) and from about 33 to 68 ms on an API 37 emulator.
   A condition set later reads them in the first evaluation that asks, on the handshake's thread.
@@ -3211,3 +3211,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   build does not wire, and Conscrypt states no support period. 2.8.0 stays on the classpath of the Android unit tests, where Robolectric 4.18 brings it. The maintainer approved the key `3EC80CAD1A3D50AFBBEFC136C2B98E64C61147AC` for 2.9.0 and 2.10.0, and tag `v9` of revokt-corpus.
 - 2026-12-30 (maintainer): **the 114 entries marked "confirmed by the maintainer 2026-12-30" are confirmed as built.** They carried "for the maintainer to confirm" until then. Eight that an app can notice were put one by one: B182, B200, B211, B255, B288, B290, B292 and B320.
   Six more stay open, since their marks are worded differently and were left out of the count the maintainer was given: B92, B193, B194, B195, B196 and B198.
+- 2026-12-30 (maintainer, #703): **every anchor snapshot build reads the platform's shipped roots, whatever the policy and the sources (B351, replaces B198 and widens B242).** An app with Mozilla's feed did already, for CT. One without
+  it could set its first condition late, and then no root was known to be added for the rest of the instance's life. Now the answer does not depend on what the app configured, and the lazy read is gone. The cost, for an app with neither: about
+  1 ms on the JDK and 35 ms on an API 37 emulator (B198's figures), on the thread that builds the snapshot. A read that fails still leaves every other root unknown.
+- 2026-12-30 (maintainer, #703): **the last six pending entries are settled.** B92, B193, B194, B195 and B196 are confirmed, and B198 is replaced. For B194 the guide now names the setting that connects when a condition could not be checked, and its risk; both presets still reject.

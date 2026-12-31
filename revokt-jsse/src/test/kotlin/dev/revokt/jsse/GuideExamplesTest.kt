@@ -10,6 +10,7 @@ import dev.revokt.Verdict
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.net.Socket
 import java.security.KeyPair
 import java.security.cert.X509Certificate
 import java.security.interfaces.RSAPublicKey
@@ -19,6 +20,9 @@ import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.X509ExtendedTrustManager
+import javax.net.ssl.X509TrustManager
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
@@ -54,7 +58,8 @@ class GuideExamplesTest : GuideFixtures() {
             val shown = c.cel.replace("\"", "\\\"")
             assertTrue("\"expression\":\"$shown\"," in c.json, "$name: the JSON names another expression")
         }
-        assertEquals(setOf("hash", "watch", "listen", "enforce", "exempt", "explain", "check"), Guide.snippets.keys)
+        val snippets = setOf("hash", "watch", "listen", "enforce", "exempt", "explain", "check", "unchecked")
+        assertEquals(snippets, Guide.snippets.keys)
         for ((name, both) in Guide.snippets) assertEquals(both.second, both.first, name)
     }
 
@@ -318,13 +323,13 @@ class GuideExamplesTest : GuideFixtures() {
     }
 
     @Test
-    fun `a condition watched from the start lets a private CA through, and a first one set late does not`() {
+    fun `a condition lets a private CA through, watched from the start or first set late`() {
         val json = Guide.json("p256-issuers")
         for (watched in listOf(true, false)) {
             starting { if (watched) watch(json) }.use { revokt ->
                 enforce(revokt, json)
                 assertIs<Verdict.Rejected>(revokt.evaluate(publicP256Ca, null, platform))
-                assertEquals(watched, revokt.evaluate(privateP256Ca, null, platform) is Verdict.Accepted)
+                assertIs<Verdict.Accepted>(revokt.evaluate(privateP256Ca, null, platform), "watched: $watched")
             }
         }
     }
@@ -338,6 +343,62 @@ class GuideExamplesTest : GuideFixtures() {
                 assertIs<Verdict.Accepted>(revokt.evaluate(privateP256Ca, null, platform), name)
                 assertIs<Verdict.Rejected>(revokt.evaluate(publicP256Ca, null, platform), name)
             }
+        }
+    }
+
+    /** [platform], but it finds the CA that a server leaves out, and does not name it. */
+    private class FindsIssuers(
+        private val platform: X509TrustManager,
+    ) : X509ExtendedTrustManager() {
+        override fun checkServerTrusted(
+            chain: Array<X509Certificate>,
+            authType: String,
+        ) = Unit
+
+        override fun checkServerTrusted(
+            chain: Array<X509Certificate>,
+            authType: String,
+            socket: Socket?,
+        ) = Unit
+
+        override fun checkServerTrusted(
+            chain: Array<X509Certificate>,
+            authType: String,
+            engine: SSLEngine?,
+        ) = Unit
+
+        override fun checkClientTrusted(
+            chain: Array<X509Certificate>,
+            authType: String,
+        ) = error("a client")
+
+        override fun checkClientTrusted(
+            chain: Array<X509Certificate>,
+            authType: String,
+            socket: Socket?,
+        ) = error("a client")
+
+        override fun checkClientTrusted(
+            chain: Array<X509Certificate>,
+            authType: String,
+            engine: SSLEngine?,
+        ) = error("a client")
+
+        override fun getAcceptedIssuers(): Array<X509Certificate> = platform.acceptedIssuers
+    }
+
+    @Test
+    fun `a server revokt cannot check is refused until the app allows it, and then a P-256 CA can hide`() {
+        val finds = FindsIssuers(platform)
+        starting().use { revokt ->
+            enforce(revokt, Guide.json("p256-issuers"))
+            val hidden = publicP256Ca.take(1)
+            val verdict = assertIs<Verdict.Rejected>(revokt.evaluate(hidden, null, finds))
+            assertEquals(Rule.DISTRUST_CONDITION_UNCHECKED, verdict.rejectingRule)
+            revokt.policy = revokt.policy.connectingUnchecked()
+            assertIs<Verdict.Accepted>(revokt.evaluate(hidden, null, finds))
+            assertIs<Verdict.Rejected>(revokt.evaluate(publicP256Ca, null, finds))
+            assertFalse(isEnforcing(revokt))
         }
     }
 

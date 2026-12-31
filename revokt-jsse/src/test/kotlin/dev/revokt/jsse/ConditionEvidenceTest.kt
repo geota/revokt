@@ -79,27 +79,21 @@ class ConditionEvidenceTest : EvidenceFixtures() {
             .also { it.start() }
 
     @Test
-    fun `the shipped roots are read at start only for a condition, and one set later takes no root for an added one`() {
-        val given = Ships(listOf(root.certificate))
-        started(p256("ISSUER_SYSTEM"), null, given).use { assertEquals(1, given.reads, "at start") }
-        val trust = Ships(listOf(root.certificate))
-        started(null, null, trust).use { revokt ->
-            assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform))
-            assertEquals(0, trust.reads)
-            revokt.policy = policy(p256("ISSUER_ADDED"))
-            assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform), "shipped")
-            revokt.policy = policy(p256("ISSUER_SYSTEM"))
-            assertEquals(setOf(Rule.DISTRUST_CONDITION), revokt.evaluate(chain, null, platform).firedRules)
+    fun `the shipped roots are read at start without a condition too, and one set later knows an added root`() {
+        for (condition in listOf(p256("ISSUER_SYSTEM"), null)) {
+            val trust = Ships(listOf(root.certificate))
+            started(condition, null, trust).use { assertEquals(1, trust.reads, "at start") }
         }
-        started(null, listOf(rsaRoot.certificate)).use { revokt ->
-            revokt.evaluate(chain, null, platform)
-            for (position in listOf("ISSUER_ADDED", "ISSUER_SYSTEM")) {
-                revokt.policy = policy(p256(position))
-                assertEquals(
-                    setOf(Rule.DISTRUST_CONDITION),
-                    revokt.evaluate(chain, null, platform).firedRules,
-                    position,
-                )
+        // Whether the platform ships the P-256 root, and the condition that then distrusts its keys.
+        for ((ships, fires) in listOf(root to "ISSUER_SYSTEM", rsaRoot to "ISSUER_ADDED")) {
+            started(null, listOf(ships.certificate)).use { revokt ->
+                assertIs<Verdict.Accepted>(revokt.evaluate(chain, null, platform))
+                val rejecting =
+                    listOf("ISSUER_ADDED", "ISSUER_SYSTEM").filter { position ->
+                        revokt.policy = policy(p256(position))
+                        Rule.DISTRUST_CONDITION in revokt.evaluate(chain, null, platform).firedRules
+                    }
+                assertEquals(listOf(fires), rejecting)
             }
         }
     }

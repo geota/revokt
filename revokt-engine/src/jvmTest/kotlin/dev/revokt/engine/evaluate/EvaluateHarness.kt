@@ -180,7 +180,7 @@ internal class Run(
     /** The evaluation; [keepAnswers] keeps step 7's answers for `Evaluated.shadow`, as a shadowed handshake does. */
     fun evaluate(keepAnswers: Boolean = false): Evaluated =
         evaluate(
-            EvaluationInput(presented, host, snapshot, policy.form, origins = lazyOf(origins), tlsScts = tlsScts),
+            EvaluationInput(presented, host, snapshot, policy.form, origins = origins, tlsScts = tlsScts),
             engine.name,
             clock,
             decide,

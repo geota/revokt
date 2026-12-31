@@ -165,6 +165,6 @@ evaluation and reports its diagnostics (`FreshEvaluationTest`). `Evaluator.evalu
   `ANCHOR_REFRESH_MIN_INTERVAL`; otherwise every call shares one deferred rebuild, started at the later of the
   in-flight rebuild's end and the interval's end, and the walker-reason trigger drops its request (`RefreshAnchorsTest`,
   `FreshEvaluationTest`). A rebuild keeps the published preload set, and keeps the current snapshot and id only when three things are
-  unchanged: the anchors' `sha256`, the `preloadGenerationId`, and which roots the platform ships, where something asked (§4.1; `RefreshAnchorsTest`) ([intermediates.md](intermediates.md) "The preload set"). A failed rebuild completes its future exceptionally with the `IllegalStateException`;
+  unchanged: the anchors' `sha256`, the `preloadGenerationId`, and which roots the platform ships (§4.1; `RefreshAnchorsTest`) ([intermediates.md](intermediates.md) "The preload set"). A failed rebuild completes its future exceptionally with the `IllegalStateException`;
   `refreshAnchors()` throws `IllegalStateException` in `CREATED` and `CLOSED`, and `close()` fails a pending or
   deferred future with `IllegalStateException("closed")` (`RefreshAnchorsTest`).

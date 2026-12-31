@@ -89,7 +89,7 @@ internal fun ctLayer(
  * date: the server chooses which expired certificates it sends, and with them the root.
  */
 private fun PathDecision.endsAtAddedRoot(input: EvaluationInput): Boolean =
-    inDate && input.origins.value.of(reportedPath.last()) == AnchorOrigin.ADDED
+    inDate && input.origins.of(reportedPath.last()) == AnchorOrigin.ADDED
 
 private fun judged(
     decision: PathDecision,

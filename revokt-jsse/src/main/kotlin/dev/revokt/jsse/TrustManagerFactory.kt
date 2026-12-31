@@ -149,15 +149,8 @@ internal class TrustManagerFactory(
         }
     }
 
-    /**
-     * The roots the platform ships, read by a snapshot build when either policy has a distrust condition (spec §4.1), and
-     * always with a source of the log list: CT excuses a root only when it is known to be added (§5.7).
-     */
-    val shippedRoots =
-        ShippedRoots(owner.config.platformTrust) {
-            owner.config.hasFetchingSource(Dataset.CT_LOGS) ||
-                owner.policy.distrustCondition != null || owner.shadowPolicy?.distrustCondition != null
-        }
+    /** The roots the platform ships, read by every snapshot build (spec §4.1). */
+    val shippedRoots = ShippedRoots(owner.config.platformTrust)
 
     /** The evaluator's index over the default delegate, which no trust manager fronts; null when it cannot be built. */
     fun evaluatorIndex(): IndexedSnapshot? =

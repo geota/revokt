@@ -72,7 +72,7 @@ class AnchorOriginTest {
 
     private fun built(system: () -> SystemAnchors?): IndexedSnapshot {
         val trust = Trust(listOf(shipped.x509, added.x509), system)
-        return AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = ShippedRoots(trust) { true })
+        return AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = ShippedRoots(trust))
     }
 
     private fun keys(der: ByteArray): MatchKeys = MatchKeys.of(WalkerCerts.parse(der))
@@ -93,7 +93,7 @@ class AnchorOriginTest {
         val namesake = PkixPki.root("Shipped Root")
         val trust =
             Trust(listOf(shipped.x509, namesake.x509)) { SystemAnchors.of(listOf(shipped.x509), complete = true) }
-        val built = AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = ShippedRoots(trust) { true })
+        val built = AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = ShippedRoots(trust))
         assertEquals(AnchorOrigin.ADDED, built.origin(namesake.der))
     }
 
@@ -111,31 +111,26 @@ class AnchorOriginTest {
     }
 
     @Test
-    fun `the shipped roots are read once, at the build when told so and else when first asked`() {
+    fun `the shipped roots are read once by each build, and not again when asked or given another preload set`() {
         var reads = 0
-        val trust =
-            Trust(listOf(shipped.x509, added.x509)) {
+        val built =
+            built {
                 reads++
                 SystemAnchors.of(listOf(shipped.x509), complete = true)
             }
-        val eager = AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = ShippedRoots(trust) { true })
         assertEquals(1, reads)
-        val asked = AnchorSnapshots.build(trust, NoDelegate, 0)
-        val republished = AnchorSnapshots.withPreload(asked, preload("1", added.x509))
-        assertTrue(asked.sameOrigins(republished), "not asked yet")
+        val republished = AnchorSnapshots.withPreload(built, preload("1", added.x509))
+        assertTrue(built.sameOrigins(republished))
+        assertEquals(AnchorOrigin.SYSTEM, built.origin(shipped.der))
+        assertEquals(AnchorOrigin.ADDED, republished.origin(added.der))
         assertEquals(1, reads)
-        assertEquals(AnchorOrigin.SYSTEM, asked.origin(shipped.der))
-        assertEquals(AnchorOrigin.UNKNOWN, republished.origin(added.der), "it may have been shipped at the build")
-        assertFalse(eager.sameOrigins(asked))
-        assertEquals(2, reads)
     }
 
     @Test
-    fun `a root one read names and the next does not is UNKNOWN, and one read after a build without is never ADDED`() {
+    fun `a root one read names and the next does not is UNKNOWN`() {
         var ships = listOf(shipped.x509, other.x509)
         val trust = Trust(listOf(shipped.x509, added.x509)) { SystemAnchors.of(ships, complete = true) }
-        var asks = true
-        val roots = ShippedRoots(trust) { asks }
+        val roots = ShippedRoots(trust)
 
         fun build() = AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = roots)
         val before = build()
@@ -145,15 +140,8 @@ class AnchorOriginTest {
         assertEquals(AnchorOrigin.UNKNOWN, after.origin(shipped.der), "dropped")
         assertEquals(AnchorOrigin.ADDED, after.origin(added.der))
         assertTrue(after.sameOrigins(build()))
-        val fresh = AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = ShippedRoots(trust) { true })
+        val fresh = AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = ShippedRoots(trust))
         assertFalse(after.sameOrigins(fresh), "it has not seen the dropped root")
-        asks = false
-        build()
-        asks = true
-        val late = build()
-        assertEquals(AnchorOrigin.SYSTEM, late.origin(other.der))
-        assertEquals(AnchorOrigin.UNKNOWN, late.origin(added.der))
-        assertFalse(after.sameOrigins(late))
     }
 
     @Test
@@ -168,7 +156,7 @@ class AnchorOriginTest {
         )) {
             var system = first
             val trust = Trust(listOf(shipped.x509, other.x509)) { system() }
-            val roots = ShippedRoots(trust) { true }
+            val roots = ShippedRoots(trust)
 
             fun build() = AnchorSnapshots.build(trust, NoDelegate, 0, shippedRoots = roots)
             assertEquals(AnchorOrigin.UNKNOWN, build().origin(shipped.der), name)
