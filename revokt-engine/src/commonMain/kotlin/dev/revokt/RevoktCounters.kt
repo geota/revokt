@@ -26,7 +26,7 @@ public class RevoktCounters private constructor(
     /** Verdicts applied. */
     public val evaluations: Long = builder.evaluations
 
-    /** `Rejected` verdicts by `Verdict.rejectingRule`, under `ENFORCE` only. */
+    /** `Rejected` verdicts by `Verdict.rejectingRule`, under `ENFORCE` only, those of `Revokt.evaluate` included. */
     public val rejects: Map<Rule, Long> = filled(builder.rejects, Rule.entries)
 
     /** `Rejected` verdicts by `Verdict.rejectingRule`, under `OBSERVE` only: what `ENFORCE` would have rejected. */

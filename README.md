@@ -311,6 +311,11 @@ val client =
   Mozilla's feed host would stop them. `build()` refuses such a default, and a fetch refuses one set later, but neither
   can see a factory that wraps revokt's or your own `SSLContext` over a revokt trust manager. Wire revokt into each
   client instead ([trust-managers.md](docs/spec/trust-managers.md), "The fetcher over a wired client").
+- **Counting refused connections.** `revokt.evaluate(...)` sends the same events as a connection and raises the same counters. If you call it, count the events
+  whose `verdict` is `Rejected`, whose `enforcement` is `ENFORCE` and whose `origin` is `TRUST_MANAGER`. That is close, not exact: on Android, OkHttp can ask
+  again about a connection that is already open. `evaluate` does not check that the certificate is for the host.
+- **Events name your users' servers.** `RevoktEvent.toString()` prints the host and the certificate's serial number. That helps when you debug; think before
+  you send it to a log service.
 - **Call `.revokt(...)` last.** A later `sslSocketFactory(...)` on the same builder, from a debug proxy or pinning
   module, replaces revokt silently. `client.revoktTrustManager()` answers null then, for a startup check, and
   `client.withRevokt(revokt)` wires a client another module built

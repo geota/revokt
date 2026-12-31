@@ -6,7 +6,9 @@
 package dev.revokt.jsse
 
 import dev.revokt.Enforcement
+import dev.revokt.EvaluationOrigin
 import dev.revokt.Outcome
+import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktEvent
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLifecycle
@@ -142,6 +144,23 @@ class RevoktEvaluateTest {
         assertSame(manager, revokt.trustManager(delegate))
         assertEquals(1, revokt.counters().trustManagerCount)
         Reference.reachabilityFence(manager)
+    }
+
+    @Test
+    fun `an event says whether a trust manager or a call of evaluate asked, and evaluate checks no host`() {
+        val revokt = rejectingRevokt()
+        val events = LinkedBlockingQueue<RevoktEvent>()
+        revokt.addListener(collecting(events)) { it.run() }
+        assertFailsWith<RevoktCertificateException> {
+            revokt.trustManager.checkServerTrusted(chain.toTypedArray(), "UNKNOWN")
+        }
+        assertIs<Verdict.Rejected>(revokt.evaluate(chain))
+        val origins = List(2) { assertNotNull(events.poll(10, TimeUnit.SECONDS)).origin }
+        assertEquals(listOf(EvaluationOrigin.TRUST_MANAGER, EvaluationOrigin.DIRECT), origins)
+        assertEquals(2, revokt.counters().rejects.getValue(Rule.NO_ISSUER), "the counters take both")
+
+        val other = builder().open().also { it.start() }
+        assertIs<Verdict.Accepted>(other.evaluate(chain, "not-in-the-certificate.example"))
     }
 
     @Test

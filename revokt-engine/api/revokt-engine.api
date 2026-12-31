@@ -160,6 +160,14 @@ public final class dev/revokt/EngineErrorProducer : java/lang/Enum {
 	public static fun values ()[Ldev/revokt/EngineErrorProducer;
 }
 
+public final class dev/revokt/EvaluationOrigin : java/lang/Enum {
+	public static final field DIRECT Ldev/revokt/EvaluationOrigin;
+	public static final field TRUST_MANAGER Ldev/revokt/EvaluationOrigin;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Ldev/revokt/EvaluationOrigin;
+	public static fun values ()[Ldev/revokt/EvaluationOrigin;
+}
+
 public final class dev/revokt/EvaluationRequest {
 	public synthetic fun <init> (Ldev/revokt/EvaluationRequest$Builder;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun equals (Ljava/lang/Object;)Z
@@ -609,6 +617,7 @@ public final class dev/revokt/RevoktEvent {
 	public final fun getEnforcement ()Ldev/revokt/Enforcement;
 	public final fun getHost ()Ljava/lang/String;
 	public final fun getLeafSerial ()[B
+	public final fun getOrigin ()Ldev/revokt/EvaluationOrigin;
 	public final fun getPolicyEpoch ()J
 	public final fun getSequence ()J
 	public final fun getShadowVerdict ()Ldev/revokt/Verdict;
