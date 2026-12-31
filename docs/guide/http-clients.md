@@ -24,14 +24,14 @@ Wire the client with `.revokt(...)` as in the README, and give that client to th
 
 `java.net.http.HttpClient`:
 
-<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/HttpClientsGuideExamples.kt#jdk -->
+<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/fetch/HttpClientsGuideExamples.kt#jdk -->
 ```kotlin
 fun jdkClient(revokt: Revokt): HttpClient = HttpClient.newBuilder().sslContext(revokt.sslContext()).build()
 ```
 
 `HttpsURLConnection`, for each connection you open:
 
-<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/HttpClientsGuideExamples.kt#url -->
+<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/fetch/HttpClientsGuideExamples.kt#url -->
 ```kotlin
 fun open(
     url: URI,

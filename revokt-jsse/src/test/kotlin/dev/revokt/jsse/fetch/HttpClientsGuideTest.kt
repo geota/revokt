@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-package dev.revokt.jsse
+package dev.revokt.jsse.fetch
 
 import dev.revokt.PlatformTrust
 import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktTestingApi
-import dev.revokt.jsse.fetch.LoopbackHttps
-import dev.revokt.jsse.fetch.TestPki
-import dev.revokt.jsse.fetch.respond
+import dev.revokt.jsse.GuidePage
+import dev.revokt.jsse.JvmPlatformTrust
+import dev.revokt.jsse.Revokt
 import dev.revokt.testing.FakeRevokt
 import dev.revokt.testing.RevokedSerial
 import org.junit.jupiter.api.Timeout

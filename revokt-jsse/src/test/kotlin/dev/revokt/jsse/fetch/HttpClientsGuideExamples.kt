@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 revokt contributors
 // SPDX-License-Identifier: Apache-2.0
 
-package dev.revokt.jsse
+package dev.revokt.jsse.fetch
 
+import dev.revokt.jsse.Revokt
 import java.net.URI
 import java.net.http.HttpClient
 import javax.net.ssl.HttpsURLConnection
