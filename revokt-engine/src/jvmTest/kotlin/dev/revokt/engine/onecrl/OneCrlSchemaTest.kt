@@ -47,7 +47,7 @@ class OneCrlSchemaTest {
     ): String = """{"id":"$id","subject":"$subjectName","pubKeyHash":"$pubKeyHash"}"""
 
     @Test
-    fun `fixture (oc2) one valid record beside records that give no entry gives the one entry, the others counted`() {
+    fun `data-path (oc2, part) only the valid record gives an entry and the others are counted`() {
         val read =
             read(
                 issuerSerial("valid"),
@@ -63,7 +63,7 @@ class OneCrlSchemaTest {
     }
 
     @Test
-    fun `fixture (oc2) a chosen form that does not decode skips the record, with no fall back to the other form`() {
+    fun `data-path (oc2, part) an undecodable form skips the record without trying the other form`() {
         val both =
             """{"id":"r","issuerName":"%%%%","serialNumber":"${b64(serial)}",""" +
                 """"subject":"${b64(subject)}","pubKeyHash":"${b64(keyHash)}"}"""
@@ -86,7 +86,7 @@ class OneCrlSchemaTest {
     }
 
     @Test
-    fun `fixture (oc2) a record that is not an object or has no string id rejects the whole set`() {
+    fun `data-path (oc2, part) a record that is not an object or has no string id rejects the whole set`() {
         for (bad in listOf("1", "\"r\"", "null", "[]", """{"issuerName":"x"}""", """{"id":1}""", """{"id":null}""")) {
             val read = OneCrlRecords.read(records(issuerSerial("valid"), bad))
             assertIs<OneCrlRecords.Read.Rejected>(read, bad)
@@ -107,7 +107,7 @@ class OneCrlSchemaTest {
     }
 
     @Test
-    fun `fixture (oc3) enabled false, details and schema are not read`() {
+    fun `data-path (oc3, part) enabled false, details and schema are not read`() {
         val read =
             read(
                 """{"id":"r","enabled":false,"details":{"bug":"x"},"schema":1,""" +
