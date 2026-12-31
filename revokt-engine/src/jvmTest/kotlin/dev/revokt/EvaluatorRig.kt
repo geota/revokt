@@ -192,7 +192,7 @@ internal class EvaluatorRig(
                     .createdMillis(NOW)
                     .build(),
                 CandidateIndex(anchors),
-                shipped = lazyOf(origins),
+                origins = origins,
             )
     }
 }

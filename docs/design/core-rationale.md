@@ -119,7 +119,7 @@ own `handleTrustStorageUpdate()` push when the trust store changes, with no app 
 `start()` warms it by building the pre-start snapshots. Under `trustManager(d)`'s `StrictMode.allowThreadDiskReads`
 guard, with the default delegate the call reads disk only after a trust-store change, a Conscrypt `TrustManagerImpl`
 over `AndroidCAStore` re-enumerates the cacerts directories on every call, and a consumer-written delegate is
-arbitrary.
+arbitrary. Each build also reads the shipped roots from `AndroidCAStore`, whatever the delegate (B351).
 
 **Fetches run no revokt trust manager**, so revokt's verdicts never gate its own feed, as in Firefox and upki.
 

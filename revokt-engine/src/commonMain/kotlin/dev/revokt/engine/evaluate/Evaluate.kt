@@ -56,7 +56,7 @@ internal class EvaluationInput(
     val policy: PolicyForm,
     val source: ChainSource = ChainSource.RECONSTRUCTED,
     val preload: PreloadIndex? = null,
-    val origins: Lazy<AnchorOrigins> = lazyOf(AnchorOrigins.NONE),
+    val origins: AnchorOrigins = AnchorOrigins.NONE,
     val tlsScts: ByteString? = null,
 ) {
     constructor(
@@ -66,7 +66,7 @@ internal class EvaluationInput(
         policy: PolicyForm,
         source: ChainSource = ChainSource.RECONSTRUCTED,
         preload: PreloadIndex? = null,
-        origins: Lazy<AnchorOrigins> = lazyOf(AnchorOrigins.NONE),
+        origins: AnchorOrigins = AnchorOrigins.NONE,
         tlsScts: ByteString? = null,
     ) : this(ByteChain(presented), host, snapshot, policy, source, preload, origins, tlsScts)
 
@@ -74,7 +74,7 @@ internal class EvaluationInput(
     fun pathRules(policy: PolicyForm): PathRules {
         val ctLogs = Dataset.CT_LOGS in snapshot.datasets
         return policy.distrustCondition
-            ?.let { PathRules(snapshot.pathEvidence, it, origins.value, snapshot.dates, ctLogs, host) }
+            ?.let { PathRules(snapshot.pathEvidence, it, origins, snapshot.dates, ctLogs, host) }
             ?: PathRules(snapshot.pathEvidence, dates = snapshot.dates, ctLogs = ctLogs)
     }
 

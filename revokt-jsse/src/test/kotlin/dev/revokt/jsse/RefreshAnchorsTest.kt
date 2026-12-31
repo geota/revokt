@@ -6,7 +6,6 @@
 
 package dev.revokt.jsse
 
-import dev.revokt.DistrustCondition
 import dev.revokt.Enforcement
 import dev.revokt.EvaluationRequest
 import dev.revokt.LogLevel
@@ -14,7 +13,6 @@ import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLogger
-import dev.revokt.RevoktPolicy
 import dev.revokt.SystemAnchors
 import dev.revokt.TrustManagerStatus
 import dev.revokt.engine.walker.AnchorSnapshots
@@ -174,20 +172,6 @@ class RefreshAnchorsTest {
         val revokt = started()
         val tm = revokt.trustManager
         val before = assertNotNull(tm.anchors)
-        trust.system = SystemAnchors.of(listOf(TestPki.wrongHost.certificate), complete = true)
-        tm.refreshAnchors().await()
-        assertSame(before, tm.anchors, "no policy has a condition")
-        val condition =
-            DistrustCondition.parse(
-                """{"conditionFormat":1,"facts":1,"expression":"e",""" +
-                    """"axes":{"cert.key":[["EC_P256"]],"cert.isIssuer":[false,true],"root.isSystem":[false,true]},"distrusts":"10"}""",
-            )
-        revokt.shadowPolicy =
-            RevoktPolicy.DEFAULT
-                .newBuilder()
-                .distrustWhen(condition)
-                .build()
-        time += 60.seconds
         tm.refreshAnchors().await()
         assertSame(before, tm.anchors, "both read the same")
         time += 60.seconds

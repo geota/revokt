@@ -767,23 +767,23 @@ a value is known (`DistrustConditionTest`; `DistrustConditionFuzzTest`, over gen
 
 **Where a root comes from.** The anchor snapshot (§5.1) carries an index of the roots the platform ships, read from
 `PlatformTrust.systemAnchors()`, so the question can be asked of any certificate a path ends at, in the snapshot or not
-(`AnchorOriginTest`). A build reads them when the policy or the shadow policy has a condition, and always when a source provides
-[M3] `CT_LOGS`, since CT excuses only a root known to be added (§5.7); otherwise the first evaluation under a condition set later does. A delegate can go on trusting a root the platform has since dropped, as the JDK's does after an
+(`AnchorOriginTest`). Every build reads them, whatever the policy and the sources, so a condition set later finds the same answer as one
+set at the start (`ConditionEvidenceTest`). A delegate can go on trusting a root the platform has since dropped, as the JDK's does after an
 upgrade in place, and that is not an added root: one that an earlier read of the instance named is `UNKNOWN` once a read does not
-name it, and after a build that read none, or one read that failed or was not complete, no root is `ADDED` for the life of the
-instance, a rebuild included (`ConditionEvidenceTest`, `AnchorOriginTest`). An evaluation reads one snapshot, so a refresh while it
+name it, and after one read that failed or was not complete, no snapshot built from then on, for the life of the
+instance, has an `ADDED` root (`ConditionEvidenceTest`, `AnchorOriginTest`). Reads are one at a time, so each finds what the ones before it named. A root the platform dropped
+between the making of the delegate and the first read does look added: nothing says that it was shipped. An evaluation reads one snapshot, so a refresh while it
 runs does not change its answer (`EvaluatorTest`).
 
-The cost is that a private CA the user added then stays `UNKNOWN` until the app makes a new instance, in practice until its process
-restarts, and a condition on shipped roots distrusts that CA's keys as it does a shipped root's (`ConditionEvidenceTest`). A condition
-in the policy or the shadow policy that the instance starts with avoids this for a condition set late. It does not help when a read
-fails: only an exemption of the CA's anchor from `DISTRUST_CONDITION` does.
+The cost of such a read is that a private CA the user added then stays `UNKNOWN` until the app makes a new instance, in practice until its process
+restarts, and a condition on shipped roots distrusts that CA's keys as it does a shipped root's (`ConditionEvidenceTest`).
+Only an exemption of the CA's anchor from `DISTRUST_CONDITION` helps.
 
 | Origin | `root.isSystem` | When |
 |---|---|---|
 | `SYSTEM` | true | the root is one the platform ships |
-| `ADDED` | false | it is not and never was in this instance, it is an anchor of the snapshot, and the platform read every root it ships, at every build of this instance |
-| `UNKNOWN` | both are tried | anything else: the path's last certificate is not known to be its root (§4.2 "A full test"), the certificate is neither, the platform shipped it before, a build of this instance did not read the shipped roots, `systemAnchors()` was once null, threw or named no root, `complete` was once false or one of its roots could not be read, or the path's last certificate cannot be read or is a preload certificate |
+| `ADDED` | false | it is not and never was in this instance, it is an anchor of the snapshot, and the platform read every root it ships, at every build of this instance up to the snapshot's |
+| `UNKNOWN` | both are tried | anything else: the path's last certificate is not known to be its root (§4.2 "A full test"), the certificate is neither, the platform shipped it before, at the snapshot's build or an earlier one `systemAnchors()` was null, threw or named no root, `complete` was false or one of its roots could not be read, or the path's last certificate cannot be read or is a preload certificate |
 
 A root is matched by its canonical subject (`PlatformTrust.canonicalSubject`, else the subject's bytes) and its exact public
 key, not by its bytes as a whole: Android can report the server's copy of a root it ships. A last certificate in neither place can
@@ -794,7 +794,7 @@ cost: a condition on shipped roots can reject a private CA trusted for one domai
 `DISTRUST_CONDITION_UNCHECKED`, which no exemption lifts, and one on the root's key takes that root for any, so it can be `DISTRUST_CONDITION`. On the JVM the shipped roots are the
 entries of `${java.home}/lib/security/cacerts` whose alias carries the JDK's ` [jdk` mark (`JvmPlatformTrustTest`); on
 Android, [android.md](android.md)'s. Neither depends on the delegate, nor on any dataset revokt loads. A rebuild of the snapshot
-publishes a change in the shipped roots alone, once something has asked for them: a condition, or a source of `CT_LOGS` (`RefreshAnchorsTest`).
+publishes a change in the shipped roots alone (`RefreshAnchorsTest`).
 
 **On a path** (`ConditionPathTest`, `ConditionUncheckedTest`; `ConditionPropertyTest`, over generated chains; `ConditionEvidenceTest`, over
 the JDK's trust manager and TLS). The condition is a path rule beside L1 and L2, asked about every path they test
@@ -1581,7 +1581,7 @@ certificate sources by building the pre-start snapshots, and revokt registers no
 the NSC sources read and cache: [core-rationale.md §5.1](../design/core-rationale.md#51-common-flow)).
 `trustManager(d)` on Android runs the delegate's `getAcceptedIssuers()` under `StrictMode.allowThreadDiskReads`
 **whatever the delegate and the thread** (the previous policy is restored in a `finally`; the index build runs outside
-the guard); the guard hides the StrictMode report, not the read. A consumer that
+the guard); the guard hides the StrictMode report, not the read. Each build also reads the shipped roots from `AndroidCAStore` (§4.1), under the same policy, also when the delegate has its own cached. A consumer that
 wants no main-thread work at all creates its trust managers before `start()`. **Rebuild**:
 `refreshAnchors()` (public on `RevoktTrustManager` for delegates that reload their store; also scheduled by the walker-reason trigger of "Anchor refresh", which is how a newly installed
 user CA is picked up: its first chain walks `UNANCHORED`) rebuilds on the loader and publishes the
@@ -1792,7 +1792,7 @@ reported. It runs under every policy, also one that allows its rules. The first 
 | 10 | anything else | `NOT_MET` | `CT_NOT_MET` |
 
 - **Row 3** excuses only a root known to be the user's or the app's. An `UNKNOWN` origin is judged as a shipped root is, and so is a path that
-  ends at a preload certificate, or one that is out of date: a server chooses which expired certificates it sends, and with them the root. So with a source of `CT_LOGS` every anchor snapshot reads the shipped roots, whatever the policy.
+  ends at a preload certificate, or one that is out of date: a server chooses which expired certificates it sends, and with them the root.
   A public root that the app keeps in its own trust store and the platform does not ship counts as added under the same conditions (§4.1), so CT does not judge it. One the platform stops shipping
   while an instance runs is `UNKNOWN` to that instance, and added for one made later.
 - **Exemptions** of the three rules see no anchor when `Verdict.path` is not in date, as for every rule (onecrl.md §4 "Exemptions"; `CtExpiredPathTest`).

@@ -263,13 +263,7 @@ fun Revokt.Builder.watch(conditionJson: String) {
 }
 ```
 
-There are two reasons to do it this way:
-
-- **You learn what would break** before a user does.
-- **revokt learns which roots came with the device.** It looks at them when it starts, and only if a condition is set by then or Mozilla's
-  feed is, which brings the list for [Certificate Transparency](certificate-transparency.md). If you set the first condition later without
-  the feed, revokt can no longer be sure which roots were added. To be safe, it then treats your private CA like a public one, until the app
-  starts again with a condition already set.
+This way you learn what would break before a user does.
 
 A listener tells you which servers would be refused:
 
@@ -368,7 +362,7 @@ your own way to reach your installed apps. The steps below were tried from end t
    that only adds a refusal: a forged one could cut your app off.
 3. **Make sure the instruction can still arrive.** The server that sends it must work under `p256-anywhere`, so neither its own
    certificate nor its CAs may use P-256. Test that with the condition enforced.
-4. **Watch `p256-anywhere` in the shadow policy.** You then know what it breaks, and revokt knows your private CAs.
+4. **Watch `p256-anywhere` in the shadow policy.** You then know what it breaks.
 
 ### During: send the instruction
 
@@ -436,6 +430,23 @@ this happens to your servers. These cases are known:
   under that root. Use another engine with conditions on the host.
 - **The list of the device's roots could not be read.** This is rare. revokt then treats every root as a public one until the app
   restarts. Exempt your private CA if this must never affect it.
+
+### Connecting anyway
+
+If servers you need are refused with `DISTRUST_CONDITION_UNCHECKED`, you can let revokt connect when it cannot check. This does not help
+against `DISTRUST_CONDITION`: exempt the root for that.
+
+<!-- snippet: revokt-jsse/src/test/kotlin/dev/revokt/jsse/GuideExamples.kt#unchecked -->
+```kotlin
+fun RevoktPolicy.connectingUnchecked(): RevoktPolicy =
+    newBuilder().rule(Rule.DISTRUST_CONDITION_UNCHECKED, Outcome.ALLOW).build()
+```
+
+**This weakens the condition for every server, not only for yours.** revokt still refuses a bad key that it sees. But a server with a bad
+key can get through if it finds a chain that the platform accepts, in which revokt does not see that key, and that no other rule refuses. So use it when the condition is there to find old servers, and
+not when it must stop an attacker, as in the [emergency runbook](#emergency-runbook). `isEnforcing` there returns false with this setting.
+
+### Not covered
 
 **What a condition does not cover:**
 

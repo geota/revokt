@@ -82,7 +82,7 @@ internal class RevoktEvaluator(
                 policy(),
                 source = request.chainSource,
                 preload = indexed.preload,
-                origins = indexed.shipped,
+                origins = indexed.origins,
                 tlsScts = request.tlsScts,
             )
         return run(Route.EVALUATOR, input, indexed, verified = verified != null, nowMillis = request.nowMillis).verdict
@@ -120,7 +120,7 @@ internal class RevoktEvaluator(
                 snapshot,
                 form,
                 preload = indexed.preload,
-                origins = indexed.shipped,
+                origins = indexed.origins,
             )
         return run(
             Route.TRUST_MANAGER,
