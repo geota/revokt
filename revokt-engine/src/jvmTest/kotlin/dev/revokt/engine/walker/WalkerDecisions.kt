@@ -9,12 +9,14 @@ import dev.revokt.CrliteQueryResult
 import dev.revokt.DerClause
 import dev.revokt.FallbackReason
 import dev.revokt.Finding
+import dev.revokt.KeyabilityClause
 import dev.revokt.NoIssuerReason
 import dev.revokt.PathBuilderFallback
 import dev.revokt.PathReason
 import dev.revokt.PathStatus
 import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
+import dev.revokt.RevoktPolicy
 import dev.revokt.Rule
 import dev.revokt.TerminalKind
 import dev.revokt.Verdict
@@ -35,15 +37,16 @@ import kotlin.test.assertTrue
  * the JVM walker and the JVM walker with the fallback disabled (#136, #140). The Walk column is [WalkerFixtureTest]'s.
  */
 
-/** A verdict under `DEFAULT`: the [rules] fired and [rule], null for `Accepted`. */
+/** A verdict: the [rules] fired, `DEFAULT`'s rejecting [rule] and [strict], `STRICT`'s, each null for `Accepted`. */
 internal data class VerdictWant(
     val rules: Set<Rule>,
     val rule: Rule?,
+    val strict: Rule? = rule,
 )
 
 /**
- * The verdict column, run twice with §9.1's CRLite stub: [revoked] with the honest leaf-issuer key `REVOKED`, [clean]
- * with it `NOT_REVOKED`, every other key `NOT_ENROLLED` in both.
+ * The verdict column under each preset, run twice with §9.1's CRLite stub: [revoked] with the honest
+ * leaf-issuer key `REVOKED`, [clean] with it `NOT_REVOKED`, every other key `NOT_ENROLLED` in both.
  */
 internal enum class Verdicts(
     val revoked: VerdictWant,
@@ -53,15 +56,21 @@ internal enum class Verdicts(
     HONEST(VerdictWant(setOf(Rule.REVOKED), Rule.REVOKED), VerdictWant(emptySet(), null)),
 
     /** Another key alone is evaluated, so the honest key's revocation is not seen (§10 residual 15). */
-    OTHER_KEY(VerdictWant(setOf(Rule.NOT_ENROLLED), null), VerdictWant(setOf(Rule.NOT_ENROLLED), null)),
+    OTHER_KEY(
+        VerdictWant(setOf(Rule.NOT_ENROLLED), null, Rule.NOT_ENROLLED),
+        VerdictWant(setOf(Rule.NOT_ENROLLED), null, Rule.NOT_ENROLLED),
+    ),
 
-    /** `NO_ISSUER`, no key evaluated; `DEFAULT` allows it. */
-    NO_ISSUER(VerdictWant(setOf(Rule.NO_ISSUER), null), VerdictWant(setOf(Rule.NO_ISSUER), null)),
+    /** `NO_ISSUER`, no key evaluated; `DEFAULT` allows it and `STRICT` rejects it. */
+    NO_ISSUER(
+        VerdictWant(setOf(Rule.NO_ISSUER), null, Rule.NO_ISSUER),
+        VerdictWant(setOf(Rule.NO_ISSUER), null, Rule.NO_ISSUER),
+    ),
 
     /** `NO_ISSUER` with the honest issuer presented: only its `REVOKED` counts (§5.1 step 7 "With no path"). */
     NO_ISSUER_HONEST(
         VerdictWant(setOf(Rule.REVOKED, Rule.NO_ISSUER), Rule.REVOKED),
-        VerdictWant(setOf(Rule.NO_ISSUER), null),
+        VerdictWant(setOf(Rule.NO_ISSUER), null, Rule.NO_ISSUER),
     ),
 
     /** `PATH_BUDGET_EXCEEDED`, no key evaluated: rejected whatever the honest key's state. */
@@ -79,6 +88,12 @@ internal enum class Verdicts(
     /** `NOT_DER`, no key evaluated: rejected in every preset whatever the honest key's state, row (r). */
     NOT_DER(VerdictWant(setOf(Rule.NOT_DER), Rule.NOT_DER), VerdictWant(setOf(Rule.NOT_DER), Rule.NOT_DER)),
 
+    /** A `PARSE_FAILED` leaf, never queried: `DEFAULT` allows it and `STRICT` rejects it. */
+    PARSE_FAILED(
+        VerdictWant(setOf(Rule.PARSE_FAILED), null, Rule.PARSE_FAILED),
+        VerdictWant(setOf(Rule.PARSE_FAILED), null, Rule.PARSE_FAILED),
+    ),
+
     /** A `PARSE_FAILED` leaf with no CRLite generation, row (ab). */
     PARSE_FAILED_NO_DATA(
         VerdictWant(setOf(Rule.PARSE_FAILED, Rule.NO_DATA), Rule.NO_DATA),
@@ -91,7 +106,8 @@ internal enum class Verdicts(
  * [usedFallback], the reported [path] as fixture labels, leaf → anchor (null: the walk's own path, for the generated
  * rows), whose second certificate's key is the one leaf-issuer key (a one-certificate path: its own), the decision's
  * [findings] before step 6's, then exactly one `FallbackNotUsed` with [notUsed] when it is set, and the [verdict].
- * `pathsFound` is 1 on `FOUND` and 0 otherwise. [terminal] is the reported path's (M2: `PRELOAD`, whose
+ * `pathsFound` is 1 on `FOUND` and 0 otherwise. A leaf outside the keyability profile at [keyabilityClause] has no
+ * leaf-issuer key, and its `pathsFound` is 1 when it has a path. [terminal] is the reported path's (M2: `PRELOAD`, whose
  * `anchorCertSha256` is null).
  */
 internal data class Want(
@@ -105,6 +121,7 @@ internal data class Want(
     val findings: List<Finding> = emptyList(),
     val derClause: DerClause? = null,
     val terminal: TerminalKind = TerminalKind.ANCHOR,
+    val keyabilityClause: KeyabilityClause? = null,
 ) {
     /**
      * The same row on the disabled path, where the fallback never runs: a walk that is final ([usedFallback] false)
@@ -208,14 +225,17 @@ internal object WalkerDecisionRunner {
         at: String,
     ) {
         val path = want.path?.map(row::der) ?: walkedPath(row)
-        val key = path.getOrNull(1) ?: path.firstOrNull()
+        val unkeyable = want.keyabilityClause != null
+        val key = (path.getOrNull(1) ?: path.firstOrNull()).takeUnless { unkeyable }
+        val found = want.status == PathStatus.FOUND || (unkeyable && path.isNotEmpty())
         assertPath(d, at) {
             status(want.status)
                 .reason(want.reason)
                 .derClause(want.derClause)
+                .keyabilityClause(want.keyabilityClause)
                 .walkerReason(want.walkerReason)
                 .usedFallback(want.usedFallback)
-                .pathsFound(if (want.status == PathStatus.FOUND) 1 else 0)
+                .pathsFound(if (found) 1 else 0)
                 .reportedPathSha256s(path.map { WalkerHarness.hash(it).toByteArray() })
                 .terminalKind(if (path.isEmpty()) null else want.terminal)
                 .anchorCertSha256(
@@ -251,20 +271,23 @@ internal object WalkerDecisionRunner {
         at: String,
     ) {
         for ((revoked, expected) in listOf(true to want.verdict.revoked, false to want.verdict.clean)) {
-            val honest = if (revoked) CrliteQueryResult.REVOKED else CrliteQueryResult.NOT_REVOKED
-            val engine = StubEngine { if (it == row.honestKey) honest else CrliteQueryResult.NOT_ENROLLED }
-            val fallback = if (enabled) row.fallback() else null
-            val run =
-                Run(row.fixture.presented, snapshot = snapshot(row.crlite), engine = engine) { row.decide(fallback) }
-            val v = run.evaluate().verdict
-            val case = "$at, honest key $honest"
-            assertEquals(expected.rules, v.firedRules, "$case: rules")
-            assertEquals(expected.rule, (v as? Verdict.Rejected)?.rejectingRule, "$case: rule")
-            if (expected.rule == null) assertIs<Verdict.Accepted>(v, case)
-            // The relation to the honest chain: REVOKED fires exactly when the honest key is evaluated (s2, revision 49).
-            if (revoked && row.crlite?.generationId != null) {
-                val evaluated = row.honestKey in d.issuerKeys || want.verdict == Verdicts.NO_ISSUER_HONEST
-                assertEquals(evaluated, Rule.REVOKED in v.firedRules, "$case: REVOKED ⇔ honest key")
+            for ((preset, rule) in listOf("DEFAULT" to expected.rule, "STRICT" to expected.strict)) {
+                val honest = if (revoked) CrliteQueryResult.REVOKED else CrliteQueryResult.NOT_REVOKED
+                val engine = StubEngine { if (it == row.honestKey) honest else CrliteQueryResult.NOT_ENROLLED }
+                val fallback = if (enabled) row.fallback() else null
+                val policy = if (preset == "STRICT") RevoktPolicy.STRICT else RevoktPolicy.DEFAULT
+                val run =
+                    Run(row.fixture.presented, policy, snapshot(row.crlite), engine) { row.decide(fallback) }
+                val v = run.evaluate().verdict
+                val case = "$at, $preset, honest key $honest"
+                assertEquals(expected.rules, v.firedRules, "$case: rules")
+                assertEquals(rule, (v as? Verdict.Rejected)?.rejectingRule, "$case: rule")
+                if (rule == null) assertIs<Verdict.Accepted>(v, case)
+                // The relation to the honest chain: REVOKED fires exactly when the honest key is evaluated (s2, revision 49).
+                if (revoked && row.crlite?.generationId != null) {
+                    val evaluated = row.honestKey in d.issuerKeys || want.verdict == Verdicts.NO_ISSUER_HONEST
+                    assertEquals(evaluated, Rule.REVOKED in v.firedRules, "$case: REVOKED ⇔ honest key")
+                }
             }
         }
     }

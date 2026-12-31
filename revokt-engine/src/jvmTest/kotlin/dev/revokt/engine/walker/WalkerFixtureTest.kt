@@ -10,8 +10,7 @@ import kotlin.test.assertTrue
 /**
  * The expected Walk column of the §9 walker fixtures, in the walker-only harness (spec §9, §5.1): one test per row id,
  * every case of the row, the cross-call memo cleared. The rows themselves are [WalkerFixturesAToR] and
- * [WalkerFixturesS1ToAj]. Rows (aq), (ar) and (as) say `part` (docs/dev/fixtures.md): no test checks their `Finding.Path`
- * fields and verdict, and [RecordedFixtureTest] checks their status and reason with the fallback disabled only.
+ * [WalkerFixturesS1ToAj].
  */
 class WalkerFixtureTest {
     private fun run(rows: List<WalkerFixture>): List<Walk> {

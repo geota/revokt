@@ -9,8 +9,8 @@ import kotlin.test.Test
  * The decision columns of the §9 walker fixtures (expected `PathStatus` / `PathReason`, the `Finding.Path` fields and
  * the decision's detail, the verdict's relation to the honest chain) on the JVM walker and the JVM walker with the
  * fallback disabled, both in the walker-only harness (spec §9, §5.1 decision steps 2 to 8; #136, #140). Each test runs
- * every case of one row on both paths through [WalkerDecisionRunner]; the rows are [WalkerDecisionRows] and
- * [WalkerFixturesJ], the Walk column [WalkerFixtureTest].
+ * every case of one row on both paths through [WalkerDecisionRunner]; the rows are [WalkerDecisionRows],
+ * [WalkerIssuerRows] and [WalkerFixturesJ], the Walk column [WalkerFixtureTest].
  */
 class WalkerDecisionTest {
     private fun run(rows: List<DecisionRow>) {
@@ -153,6 +153,18 @@ class WalkerDecisionTest {
     @Test
     fun `walker (aj) two unrelated anchored issuers give the fallback's outcome in every order`() =
         run(WalkerDecisionRows.aj())
+
+    @Test
+    fun `walker (aq) a refused non-CA issuer is NO_ISSUER, and REVOKED when its key signed the leaf`() =
+        run(WalkerIssuerRows.aq())
+
+    @Test
+    fun `walker (ar) an issuer outside pathLenConstraint, keyCertSign or extKeyUsage is NO_ISSUER on both paths`() =
+        run(WalkerIssuerRows.ar())
+
+    @Test
+    fun `walker (as) nameConstraints refuse the walk's path and the fallback's, and a spent bound rejects`() =
+        run(WalkerIssuerRows.`as`())
 
     @Test
     fun `walker (j) ML-DSA anchor on a provider without ML-DSA is NO_ISSUER(UNSUPPORTED_ALGORITHM)`() =
