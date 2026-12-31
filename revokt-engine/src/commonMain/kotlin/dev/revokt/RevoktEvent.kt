@@ -11,9 +11,10 @@ import okio.ByteString.Companion.toByteString
  * receives it: emitted on every verdict computed under `ENFORCE` or `OBSERVE`, never by `Evaluator.evaluate`. An output type: a
  * value with a private constructor and an internal builder, equal by content; the `ByteArray` getters return copies.
  *
- * The event is a refused connection when `verdict is Verdict.Rejected`, [enforcement] is `ENFORCE` and [origin] is
- * [EvaluationOrigin.TRUST_MANAGER]: the handshake then fails with a `RevoktCertificateException`. `Revokt.evaluate`
- * returns its verdict and refuses nothing.
+ * When `verdict is Verdict.Rejected`, [enforcement] is `ENFORCE` and [origin] is [EvaluationOrigin.TRUST_MANAGER], a trust
+ * manager refused the chain with a `RevoktCertificateException`, which normally fails a connection. It is no exact count
+ * of them: OkHttp on Android can ask again about a connection that is open, and an app can call the trust manager itself.
+ * `Revokt.evaluate` returns its verdict and refuses nothing.
  *
  * **[toString] prints the [host] and the leaf's serial**, which say whom your user connects to. Do not send it, or a log
  * that holds it, where that must not go: pick the fields you need.

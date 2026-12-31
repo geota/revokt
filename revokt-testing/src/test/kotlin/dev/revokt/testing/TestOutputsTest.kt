@@ -14,8 +14,8 @@ import dev.revokt.CtUnjudged
 import dev.revokt.Dataset
 import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
-import dev.revokt.EvaluationOrigin
 import dev.revokt.EngineErrorProducer
+import dev.revokt.EvaluationOrigin
 import dev.revokt.EvaluationRequest
 import dev.revokt.ExemptionContext
 import dev.revokt.FallbackReason
@@ -305,6 +305,8 @@ class TestOutputsTest {
         assertNull(event.leafSerial)
         assertNull(event.shadowVerdict)
         assertEquals(EvaluationOrigin.TRUST_MANAGER, event.origin)
+        val direct = TestOutputs.revoktEvent(1, 2, ByteArray(32), accepted, Enforcement.ENFORCE)
+        assertNotEquals(event, direct.origin(EvaluationOrigin.DIRECT).build())
         val status = TestOutputs.revoktCounters().build()
         assertEquals(Rule.entries, status.rejects.keys.toList())
         assertTrue(status.rejects.values.all { it == 0L })

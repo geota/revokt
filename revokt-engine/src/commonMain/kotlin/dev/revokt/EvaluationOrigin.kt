@@ -8,7 +8,7 @@ package dev.revokt
  * branch. Persist `name`, never `ordinal`.
  */
 public enum class EvaluationOrigin {
-    /** A trust manager, for a connection: under `ENFORCE` a `Rejected` verdict refused it. */
+    /** A trust manager, normally for a connection: under `ENFORCE` it threw on a `Rejected` verdict. */
     TRUST_MANAGER,
 
     /** A call of `Revokt.evaluate`, which returns the verdict and refuses no connection. */
