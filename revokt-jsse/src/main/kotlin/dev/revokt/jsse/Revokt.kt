@@ -574,12 +574,14 @@ public class Revokt private constructor(
         }
 
     /**
-     * Evaluates [chain] as a handshake on `trustManager(delegate)` would, outside any handshake (spec §4
-     * `Revokt.evaluate`): flow step 1 always runs, as the delegate's 2-arg `checkServerTrusted(chain, "UNKNOWN")`
+     * Evaluates [chain] outside any handshake, **without checking that it is for [host]**: a certificate of another host is
+     * accepted. [host] only serves the policy, which can have exemptions and conditions by host.
+     *
+     * The rest is as a handshake on `trustManager(delegate)` would do it (spec §4 `Revokt.evaluate`): flow step 1 always runs, as the delegate's 2-arg `checkServerTrusted(chain, "UNKNOWN")`
      * (SunJSSE's own TLS 1.3 authType: a signature-capable key-usage check, and no endpoint identification, there being
      * no peer), and a reject there propagates the delegate's [CertificateException] unchanged, with no verdict. Then
-     * flow steps 2 to 3b over that trust manager's snapshot: [host] is used for host' only; the verdict is counted on
-     * [counters], emitted to the listeners and measured under [shadowPolicy] as a handshake's is; it is returned, never
+     * flow steps 2 to 3b over that trust manager's snapshot: the verdict is counted on
+     * [counters], emitted to the listeners as `EvaluationOrigin.DIRECT`, and measured under [shadowPolicy] as a handshake's is; it is returned, never
      * thrown. It never waits for data. A null [delegate] is the default delegate, so [trustManager]; another delegate
      * uses, and if needed creates (counting toward `maxTrustManagers`), its registry instance, as [trustManager] does,
      * with that method's throws, which come before step 1. The registry holds its instances weakly, so a caller that

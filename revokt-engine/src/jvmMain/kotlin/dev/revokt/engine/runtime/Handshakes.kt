@@ -6,6 +6,7 @@
 package dev.revokt.engine.runtime
 
 import dev.revokt.Enforcement
+import dev.revokt.EvaluationOrigin
 import dev.revokt.Evaluator
 import dev.revokt.RevoktEvaluator
 import dev.revokt.RevoktEvent
@@ -66,6 +67,8 @@ public class Handshakes internal constructor(
      * With [platform], decision step 4 (spec §5.1, Android): when host' is known, the platform's verified chain at host'
      * (then, after a throw, at no host) is the path, `source = PLATFORM`, for this call. Without it (the JVM) step 4
      * does not run.
+     *
+     * [origin] is the event's: what called this.
      */
     @Suppress("LongParameterList") // The handshake's one read of each input, and its trust manager's refresh.
     public fun evaluate(
@@ -77,6 +80,7 @@ public class Handshakes internal constructor(
         shadowPolicy: RevoktPolicy? = shadow(),
         refresh: AnchorRefresh? = null,
         platform: PlatformChain? = null,
+        origin: EvaluationOrigin = EvaluationOrigin.TRUST_MANAGER,
     ): Verdict {
         val certificates = PlatformCertificates(chain?.toList().orEmpty())
         // Flow step 2: one read of the generation reference; the (policy, policyEpoch) pair, read once with the
@@ -103,7 +107,7 @@ public class Handshakes internal constructor(
         // catch: a throw here (a consumer clock's included) counts listenerFailures and never reaches step 4.
         if (listeners.active) {
             listeners.guarded {
-                emit(certificates, host, verdict, shadowVerdict, enforcement, enforced.epoch)
+                emit(certificates, host, verdict, shadowVerdict, enforcement, enforced.epoch, origin)
             }
         }
         refresh?.trigger(evaluation.detail)
@@ -129,6 +133,7 @@ public class Handshakes internal constructor(
         shadowVerdict: Verdict?,
         enforcement: Enforcement,
         policyEpoch: Long,
+        origin: EvaluationOrigin,
     ) {
         val chainSha256 = certificates.chainSha256()
         val leafSerial = certificates.leafSerial()
@@ -146,6 +151,7 @@ public class Handshakes internal constructor(
                 .verdict(verdict)
                 .shadowVerdict(shadowVerdict)
                 .enforcement(enforcement)
+                .origin(origin)
                 .build()
         }
     }

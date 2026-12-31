@@ -11,9 +11,12 @@ import okio.ByteString.Companion.toByteString
  * receives it: emitted on every verdict computed under `ENFORCE` or `OBSERVE`, never by `Evaluator.evaluate`. An output type: a
  * value with a private constructor and an internal builder, equal by content; the `ByteArray` getters return copies.
  *
- * The verdict was enforced when `verdict is Verdict.Rejected && enforcement == Enforcement.ENFORCE`: a handshake then fails
- * with a `RevoktCertificateException`. An event of `Revokt.evaluate` is no blocked connection: that method returns the
- * verdict, and nothing in the event tells the two apart.
+ * The event is a refused connection when `verdict is Verdict.Rejected`, [enforcement] is `ENFORCE` and [origin] is
+ * [EvaluationOrigin.TRUST_MANAGER]: the handshake then fails with a `RevoktCertificateException`. `Revokt.evaluate`
+ * returns its verdict and refuses nothing.
+ *
+ * **[toString] prints the [host] and the leaf's serial**, which say whom your user connects to. Do not send it, or a log
+ * that holds it, where that must not go: pick the fields you need.
  */
 public class RevoktEvent private constructor(
     builder: Builder,
@@ -54,6 +57,9 @@ public class RevoktEvent private constructor(
     /** The enforcement the evaluation read, once (spec §4 `revokt.enforcement`). */
     public val enforcement: Enforcement = requireNotNull(builder.enforcement) { "enforcement is not set" }
 
+    /** What asked for the verdict: a trust manager, or a call of `Revokt.evaluate`. */
+    public val origin: EvaluationOrigin = builder.origin
+
     /** Every field, named, in declaration order: equality, hashing and [toString] all read this one list. */
     private fun fields(): List<Pair<String, Any?>> =
         listOf(
@@ -66,6 +72,7 @@ public class RevoktEvent private constructor(
             "verdict" to verdict,
             "shadowVerdict" to shadowVerdict,
             "enforcement" to enforcement,
+            "origin" to origin,
         )
 
     override fun equals(other: Any?): Boolean = other is RevoktEvent && fields() == other.fields()
@@ -96,6 +103,8 @@ public class RevoktEvent private constructor(
             private set
         internal var enforcement: Enforcement? = null
             private set
+        internal var origin: EvaluationOrigin = EvaluationOrigin.TRUST_MANAGER
+            private set
 
         public fun sequence(sequence: Long): Builder = apply { this.sequence = sequence }
 
@@ -114,6 +123,8 @@ public class RevoktEvent private constructor(
         public fun shadowVerdict(verdict: Verdict?): Builder = apply { shadowVerdict = verdict }
 
         public fun enforcement(enforcement: Enforcement): Builder = apply { this.enforcement = enforcement }
+
+        public fun origin(origin: EvaluationOrigin): Builder = apply { this.origin = origin }
 
         public fun build(): RevoktEvent = RevoktEvent(this)
     }

@@ -14,6 +14,7 @@ import dev.revokt.CtUnjudged
 import dev.revokt.Dataset
 import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
+import dev.revokt.EvaluationOrigin
 import dev.revokt.EngineErrorProducer
 import dev.revokt.EvaluationRequest
 import dev.revokt.ExemptionContext
@@ -303,6 +304,7 @@ class TestOutputsTest {
         assertNull(event.host)
         assertNull(event.leafSerial)
         assertNull(event.shadowVerdict)
+        assertEquals(EvaluationOrigin.TRUST_MANAGER, event.origin)
         val status = TestOutputs.revoktCounters().build()
         assertEquals(Rule.entries, status.rejects.keys.toList())
         assertTrue(status.rejects.values.all { it == 0L })
@@ -850,6 +852,7 @@ class TestOutputsTest {
                 .host(e.host)
                 .leafSerial(e.leafSerial)
                 .shadowVerdict(e.shadowVerdict?.let(::rebuild))
+                .origin(e.origin)
                 .build()
 
         fun rebuild(chain: PresentedChain): PresentedChain =
