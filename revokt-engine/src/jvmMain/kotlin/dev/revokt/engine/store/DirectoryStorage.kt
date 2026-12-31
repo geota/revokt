@@ -171,7 +171,7 @@ internal class DirectoryStorage(
         }
     }
 
-    /** [holdsLock] for [read], which asks a directory again only once it changed. [attrs] are [dir]'s, read just before. */
+    /** [holdsLock] for [read], which asks as often as [LocklessDirectories] says. [attrs] are [dir]'s, read just before. */
     private fun isOthersRoot(
         dir: Path,
         attrs: BasicFileAttributes,
