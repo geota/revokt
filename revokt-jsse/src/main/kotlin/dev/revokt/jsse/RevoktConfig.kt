@@ -112,7 +112,7 @@ internal class RevoktConfig(
 
     val engine: RevocationEngine = builder.revocationEngine ?: KotlinRevocationEngine()
 
-    /** Read once per instance (spec §3.2): `formats` for `validate()`, `name` for every engine error. */
+    /** What `validate()` reads (spec §4); an engine answers the same at every read (§3.2). */
     val engineFormats: Set<FilterFormat> = engine.formats.toSet()
     val engineName: String = engine.name
 

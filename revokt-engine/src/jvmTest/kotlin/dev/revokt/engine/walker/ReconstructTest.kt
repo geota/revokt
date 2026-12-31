@@ -9,6 +9,7 @@ import dev.revokt.RevoktInternalApi
 import dev.revokt.RevoktLimits
 import dev.revokt.SignatureVerifier
 import dev.revokt.VerifyResult
+import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.walker.ExpectedWalk.Companion.budget
 import dev.revokt.engine.walker.ExpectedWalk.Companion.found
 import dev.revokt.engine.walker.ExpectedWalk.Companion.notFound
@@ -20,6 +21,7 @@ import dev.revokt.testing.Honest
 import dev.revokt.testing.SymOids
 import dev.revokt.testing.SymVerifier
 import okio.ByteString
+import org.junit.jupiter.api.Timeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -105,6 +107,58 @@ class ReconstructTest {
                 budget().copy(verifications = 256, candidatesExplored = 256),
             )
         check(f257)
+    }
+
+    @Test
+    fun `walker a candidate met on two paths is charged its name-constraint comparisons on each`() {
+        // The leaf's 300 names against N's 501 subtrees are 150,300 comparisons. N issued both copies of I, so it is met
+        // twice: the second time passes 250,000 though its answer is known, as if the comparisons were made again. With 500
+        // names against 250 subtrees the two come to exactly 250,000, which the budget has.
+        val unanchored = notFound(NoIssuerReason.UNANCHORED)
+        for ((count, sizes, expected) in listOf(
+            Triple(1, 300 to 501, unanchored.copy(verifications = 2, candidatesExplored = 2)),
+            Triple(2, 300 to 501, budget().copy(verifications = 2, candidatesExplored = 4)),
+            Triple(2, 500 to 250, unanchored.copy(verifications = 3, candidatesExplored = 4)),
+        )) {
+            val names = List(sizes.first) { WalkerFixturesAs.dns("n$it.leaf.example") }
+            val others = List(sizes.second - 1) { WalkerFixturesAs.dns("s$it.leaf.example") }
+            val subtrees = others + WalkerFixturesAs.dns("leaf.example")
+            val h = Honest(leafExtensions = listOf(WalkerFixturesAs.san(*names.toTypedArray())))
+            val n =
+                h.w.cert(
+                    "N",
+                    h.w.name("N"),
+                    h.w.name("Nowhere"),
+                    extensions = listOf(WalkerFixturesAs.nameConstraints(permitted = subtrees)),
+                )
+            val copies =
+                List(count) { h.w.cert("I$it", h.intermediate.subject, n.subject, h.intermediate.key, n.key) }
+            check(h.fixture("as", "$count paths to N, $sizes", listOf(h.leaf) + copies + n, expected))
+        }
+    }
+
+    @Test
+    @Timeout(10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `walker a candidate met on many paths has its long names checked once`() {
+        // 45 mailboxes of 5.5 KB against 45 excluded ones that differ in the last octet, met on 110 paths through 23
+        // certificates of 500 KB. Checked again on each path a walk took 0.9 to 3.5 seconds, and now 0.04.
+        val long = "a".repeat(5_500)
+
+        fun mailboxes(domain: String) = List(45) { TestDer.tlv(0x81, TestDer.ascii("$long$it@$domain")) }
+        val h = Honest(leafExtensions = listOf(WalkerFixturesAs.san(*mailboxes("x.example").toTypedArray())))
+        val b = h.w.name("B")
+        val c = h.w.name("C")
+        val keyB = h.w.key()
+        val keyC = h.w.key()
+        val constraints = WalkerFixturesAs.nameConstraints(excluded = mailboxes("x.examplf"))
+        val presented =
+            listOf(h.leaf) +
+                List(10) { h.w.cert("A$it", h.intermediate.subject, b, h.intermediate.key, keyB) } +
+                List(11) { h.w.cert("B$it", b, c, keyB, keyC) } +
+                h.w.cert("C", c, h.w.name("Nowhere"), keyC, extensions = listOf(constraints))
+        val expected = notFound(NoIssuerReason.UNANCHORED).copy(verifications = 22, candidatesExplored = 230)
+        val f = h.fixture("as", "110 paths to C", presented, expected)
+        repeat(30) { check(f) }
     }
 
     /** [junk] certificates named like the intermediate that share one key ahead of it: one verification, then memo hits. */

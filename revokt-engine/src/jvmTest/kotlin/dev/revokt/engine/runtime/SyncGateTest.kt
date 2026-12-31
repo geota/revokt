@@ -323,6 +323,17 @@ internal class SyncGateTest : SeedFixture() {
     }
 
     @Test
+    fun `after a fall back to the previous, a failed sync at the time of the last success leaves the trigger due`() {
+        val s = succeeded()
+        // The clock reads the stored success again, as a clock set back can.
+        val runtime = runtime(engine = refusingLive())
+        server.overrides[monitor] = { response(503) }
+        assertEquals(SyncOutcome.FAILED, syncedRestart(s, runtime).outcome)
+        assertEquals(s, record(s).datasetLastSuccessAtMillis)
+        assertNull(runtime.skipUntilMillis(s + 15 * MINUTE))
+    }
+
+    @Test
     fun `a restart within the interval after a newer seed installed with no sync since runs the first sync`() {
         val s = succeeded()
         val newer = Seed(ts = ts + 3 * hour).bytes()

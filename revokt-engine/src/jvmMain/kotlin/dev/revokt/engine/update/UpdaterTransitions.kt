@@ -96,8 +96,7 @@ internal object UpdaterTransitions {
             }
         val attempted = (record.sources[sourceId] ?: SourceRecord()).copy(lastAttemptAtMillis = nowMillis)
         val source = source(attempted, outcome, stopReason, nowMillis, serverBackoffMillis)
-        val succeeded = stopReason == null || stopReason == SyncStopReason.ROLLBACK_REFUSED
-        val success = if (succeeded) nowMillis else record.datasetLastSuccessAtMillis
+        val success = if (succeeded(stopReason)) nowMillis else record.datasetLastSuccessAtMillis
         val poll = if (verifiedPoll) nowMillis else record.datasetVerifiedPollAtMillis
         if (signedTimestampMillis == null) {
             // A verified poll stamps its source's lastVerifiedAtMillis with the poll time, as an install does (B169).
@@ -120,6 +119,10 @@ internal object UpdaterTransitions {
             sources = record.sources + (sourceId to verified.copy(lastVerifiedLastModified = signedTimestampMillis)),
         )
     }
+
+    /** Whether a sync that ended with [stopReason] did not fail, so it writes `datasetLastSuccessAtMillis` (§5.1). */
+    fun succeeded(stopReason: SyncStopReason?): Boolean =
+        stopReason == null || stopReason == SyncStopReason.ROLLBACK_REFUSED
 
     /** [after]'s preconditions: a stopped sync installs and verifies nothing, and a server wait is never negative. */
     private fun requireTransition(

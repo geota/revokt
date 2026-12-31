@@ -36,7 +36,15 @@ public object RevoktWork {
     private const val PERIOD_HOURS = 6L
     private const val FLEX_HOURS = 1L
 
-    private val providers = ConcurrentHashMap<String, Revokt.Provider>()
+    /**
+     * One [install] call's provider. Compared by identity: an app may install the same [provider] again once it supplies
+     * a fresh instance.
+     */
+    internal class Installed(
+        val provider: Revokt.Provider,
+    )
+
+    private val providers = ConcurrentHashMap<String, Installed>()
 
     /** The lifecycle observer each [install] registered, by name; guarded by [lock], as are the enqueue and cancel. */
     private val observers = HashMap<String, Any>()
@@ -78,7 +86,7 @@ public object RevoktWork {
         val workManager = WorkManager.getInstance(context)
         synchronized(lock) {
             // Registered before the enqueue, so a worker that runs at once finds it.
-            providers[name] = provider
+            providers[name] = Installed(provider)
             observers.remove(name)?.let(RevoktAndroid::unregisterObserver)
             RevoktAndroid.registerObserver(provider)?.let { observers[name] = it }
             workManager.enqueueUniquePeriodicWork(uniqueWorkName(name), ExistingPeriodicWorkPolicy.UPDATE, request)
@@ -105,22 +113,41 @@ public object RevoktWork {
     }
 
     /** The provider [install] registered under [name], or null. */
-    internal fun provider(name: String): Revokt.Provider? = providers[name]
+    internal fun provider(name: String): Revokt.Provider? = providers[name]?.provider
 
     /**
-     * The provider registered under [name]; when there is none, cancels the unique work `dev.revokt.sync.<name>` and
+     * The latest [install] under [name]; when there is none, cancels the unique work `dev.revokt.sync.<name>` and
      * returns null. Under [install]'s lock, so an [install] racing a worker run with no provider enqueues after this
      * cancel, never before it: WorkManager runs its operations in the order they were enqueued.
      */
     internal fun cancelIfUninstalled(
         context: Context,
         name: String,
-    ): Revokt.Provider? {
+    ): Installed? {
         val workManager = WorkManager.getInstance(context)
         synchronized(lock) {
             providers[name]?.let { return it }
             workManager.cancelUniqueWork(uniqueWorkName(name))
             return null
+        }
+    }
+
+    /**
+     * Cancels the unique work `dev.revokt.sync.<name>` for a run that took its instance from [installed], and returns
+     * true; when another [install] under [name] has replaced it, cancels nothing and returns false. Under [install]'s
+     * lock, for [cancelIfUninstalled]'s reason.
+     */
+    internal fun cancelUnlessReplaced(
+        context: Context,
+        name: String,
+        installed: Installed,
+    ): Boolean {
+        val workManager = WorkManager.getInstance(context)
+        synchronized(lock) {
+            val current = providers[name]
+            if (current != null && current !== installed) return false
+            workManager.cancelUniqueWork(uniqueWorkName(name))
+            return true
         }
     }
 

@@ -34,10 +34,17 @@ internal sealed interface PresentedName {
         override val form: Int get() = IP_FORM
     }
 
+    /** Read once, here: an address has no length limit of its own, and each may be compared thousands of times. */
     class Rfc822(
         val address: ByteArray,
     ) : PresentedName {
         override val form: Int get() = RFC822_FORM
+
+        /** Whether it holds an `@`: as a constraint, a mailbox and not a host. */
+        val hasAt: Boolean = '@'.code.toByte() in address
+
+        /** The domain of a valid mailbox, at most 253 octets; null when [address] is not one. */
+        val domain: ByteArray? = if (hasAt) Rfc822NameConstraint.domain(address) else null
     }
 
     /** A Name, as its complete `SEQUENCE` TLV. */
@@ -159,7 +166,9 @@ internal fun interface ComparisonBudget {
  * - A comparison error (a malformed name or constraint, a bad mask) is a violation.
  *
  * Every comparison of a name with a subtree of its form consumes one unit of the [ComparisonBudget], and a directoryName
- * comparison one more per AVA pair it compares; when it is spent the answer is [Result.EXHAUSTED]. Names and subtrees are
+ * comparison one more per AVA pair it compares; when it is spent the answer is [Result.EXHAUSTED]. One unit must stay
+ * cheap whatever a server presents, so a comparison reads no more of a long name than of the subtree it
+ * meets, or the 253 octets of a DNS name (B354). Names and subtrees are
  * held by form, so a pair of two forms is not even visited: it needs no charge to stay bounded (B321).
  */
 internal class NameConstraints private constructor(
@@ -256,7 +265,7 @@ internal class NameConstraints private constructor(
             }
 
             is PresentedName.Rfc822 -> {
-                match(Rfc822NameConstraint.matches(name.address, (base as PresentedName.Rfc822).address, excluded))
+                match(Rfc822NameConstraint.matches(name, base as PresentedName.Rfc822, excluded))
             }
 
             // pkix refuses every name under an excluded directoryName (1427–1431).

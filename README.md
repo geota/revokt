@@ -359,7 +359,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ✅ | Durable store: crash-safe, locked between processes, content-addressed | 0.3 |
 | ✅ | OkHttp and Ktor bindings, Android support, WorkManager sync, `state` and `counters()` | 0.3 |
 | ✅ | Benchmarks, the cross-engine suite against upki | 0.3 |
-| ⏳ | Baseline Profile | 0.3 |
+| ✅ | Baseline Profile, for a faster start on Android | 0.3 |
 | ✅ | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets (opt-in) | M2 (0.4 → 1.0) |
 | ✅ | Certificate Transparency policy | M3 |
 | ✅ | Distrusting a kind of key, such as P-256, or one CA by the hash of its key, with a CEL condition; the app needs no CEL library | CEL |

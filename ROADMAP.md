@@ -3,7 +3,7 @@
 
 # Roadmap
 
-**Current focus**: what is left of the backlog before 1.0: the Baseline Profile and `INITIAL_DATA_WAIT` on devices ([0.3](#03-usable-in-apps), #387), and the rest of [Merkle Tree Certificates](#m5-merkle-tree-certificates), which waits for published data. Certificate Transparency (M3), all of CEL,
+**Current focus**: what is left of the backlog before 1.0: `INITIAL_DATA_WAIT` measured on a device ([0.3](#03-usable-in-apps), #387), and the rest of [Merkle Tree Certificates](#m5-merkle-tree-certificates), which waits for published data. Certificate Transparency (M3), all of CEL,
 distrust dates (M4), step A of M5 and the names of the public API are built.
 
 > [!WARNING]
@@ -112,7 +112,8 @@ cross-engine suite (#132, #142, #116), the per-handshake benchmarks (#146), and 
 | ✅ | WorkManager | `revokt-android-work`: a periodic sync every 6 h | #383 |
 | ✅ | Android tests | The instrumented suite on API 28, 31, 34 and 36 from mirrored system images, the parser corpus on Android's `CertificateFactory`, the minified build with the shipped R8 rules; the large corpus on every image | #384, #385, #386, #389, #473, #472 |
 | ✅ | Android consumer floor | A consumer build that dexes, links and lints every artifact with AGP 8.10.0 | #388, #464 |
-| ⏳ | Baseline Profile | A Baseline Profile, and `INITIAL_DATA_WAIT` measured on devices | #387 |
+| ✅ | Baseline Profile | `revokt-android` ships one for `start()` and the first handshakes | #387 |
+| ⏳ | Device measurement | `INITIAL_DATA_WAIT` measured on a physical device | #387 |
 | ✅ | `revokt-testing` | `FakeRevokt`, the output-type test factories and the walker test kit, for consumers' tests | #390, #391, #392 |
 | ✅ | `revokt-bc` | An optional BouncyCastle `SignatureVerifier`: ML-DSA, SLH-DSA, the composite OIDs and the brainpool curves. Its release gating is open | #394; #422 |
 | ✅ | Quickstarts | The README's OkHttp, Android and Ktor quickstarts, compiled by the consumer builds | #395 |
