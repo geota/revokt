@@ -3,8 +3,7 @@
 
 # Roadmap
 
-**Current focus**: what is left of the backlog before 1.0: one release step for the distrust dates (#646), the Baseline Profile and
-`INITIAL_DATA_WAIT` on devices ([0.3](#03-usable-in-apps), #387), and the rest of [Merkle Tree Certificates](#m5-merkle-tree-certificates), which waits for published data. Certificate Transparency (M3), all of CEL,
+**Current focus**: what is left of the backlog before 1.0: the Baseline Profile and `INITIAL_DATA_WAIT` on devices ([0.3](#03-usable-in-apps), #387), and the rest of [Merkle Tree Certificates](#m5-merkle-tree-certificates), which waits for published data. Certificate Transparency (M3), all of CEL,
 distrust dates (M4), step A of M5 and the names of the public API are built.
 
 > [!WARNING]

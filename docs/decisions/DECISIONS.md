@@ -2032,7 +2032,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     with an older Conscrypt is where `DEFAULT` decided these leaves. On that device's plain delegate, an omitted G3B
     still gives `NO_ISSUER(PLATFORM_ONLY)`, which L1/L2 never see; that is #518.
 
-- 2026-12-06 (lead, #520, for the maintainer to confirm): **the weekly job publishes one seed archive per channel, in
+- 2026-12-06 (lead, #520, confirmed by the maintainer 2026-12-30): **the weekly job publishes one seed archive per channel, in
   the newest `seedFormat` both its commit and the oldest supported minor read (B146).** seed-archive.md said `seedFormat`
   must be 1, listed five fixed entries and capped the central directory at 5 + `MAX_CHANGESET_RECORDS` entries, while
   onecrl.md added three entries for `seedFormat` 2; and it said the job "publishes every `seedFormat` the oldest
@@ -2053,7 +2053,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   enter with `REJECT` and `flippedIn` null, and the build's check (#521) follows that rule rather than a list. As B131:
   0.x carries no compatibility promise, and Firefox and Chrome have no observe period for a new check; upki has no such
   rule.
-- 2026-12-06 (lead, #520, for the maintainer to confirm): **the intermediates bundle and the CRX archive are read
+- 2026-12-06 (lead, #520, confirmed by the maintainer 2026-12-30): **the intermediates bundle and the CRX archive are read
   under "The zip the loader reads"; the bundle's central directory may take 128 bytes per allowed entry (B148).**
   Mozilla's `security-state--intermediates.zip` of 2026-12-06 passes every clause (3,702 entries, a 322,074-byte
   central directory, every entry deflated with flags 0, no comment or zip64), and its 1,851 record entries match the
@@ -2072,7 +2072,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   Chromium unzips the verified CRX with minizip (`unpacker.cc:106-123`), whose rules were not read. revokt's rules are
   stricter, and a bundle that fails them costs only per-record fetches; a CRX that fails is `CRLSET_MALFORMED`. upki:
   no counterpart.
-- 2026-12-06 (lead, #520, for the maintainer to confirm): **the walker fuzzer models the preload and the re-walk from
+- 2026-12-06 (lead, #520, confirmed by the maintainer 2026-12-30): **the walker fuzzer models the preload and the re-walk from
   0.4 (B149).** §4 said "the §9.1 properties cover the re-walk from 0.4", but P1 and P2 knew no `PRELOAD` terminal and
   no property covered the re-walk. Declined: running the fuzzer with an empty preload in M2, which leaves B123's
   candidate order and the re-walk to fixtures alone, while they are the parts of the walker M2 changes. Added: the world
@@ -2082,7 +2082,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   (§10 residual 15); P5 for the re-walk's budgets; P8 for `Preload`; and P9, the re-walk's completeness against the
   reference's clean paths. S7 and S8 still take the #134-style adversarial review of a walker change. Firefox, Chrome
   and webpki: their fuzzers were not compared.
-- 2026-12-06 (lead, #520, for the maintainer to confirm): **the re-walk yields every `PRELOAD` path it completes, stops
+- 2026-12-06 (lead, #520, confirmed by the maintainer 2026-12-30): **the re-walk yields every `PRELOAD` path it completes, stops
   at the first clean `PRELOAD` path when no `ANCHOR` path exists, and `pathsFound` counts distinct paths (B150).** The
   first walk keeps only the first `PRELOAD` path because it reports one (B123); the re-walk, which yields "every sound
   path ... none skipped" (B130), now says that includes every `PRELOAD` path, each tested, counted and keyed, which only
@@ -2094,7 +2094,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `issuerSpkiSha256s` holds each key once, as step 7 queries each distinct key once. Firefox has no `PRELOAD` terminal
   (a path ending at a preloaded intermediate is `ERROR_UNKNOWN_ISSUER`, B123); mozilla::pkix, BoringSSL and webpki each
   stop at their first valid path (B130). upki: not applicable.
-- 2026-12-06 (lead, #520, for the maintainer to confirm): **a seed's `ONECRL` generation is `LAST_VERIFIED_POLL`, aged
+- 2026-12-06 (lead, #520, confirmed by the maintainer 2026-12-30): **a seed's `ONECRL` generation is `LAST_VERIFIED_POLL`, aged
   from its signed `<ts>` until a sync verifies (B151).** onecrl.md gave `ONECRL` only `LAST_VERIFIED_POLL`, store.md
   allowed `seedFormat` only beside `SEED_SIGNED_TIME`, and §7.2 said seeds age from their signed timestamp. A seed load
   is no poll, so its install writes `datasetVerifiedPollAtMillis` as the seed's signed OneCRL `<ts>`, and the first sync
@@ -2105,7 +2105,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `seedFormat` 2 beside `LAST_VERIFIED_POLL`, and `generationId` is `"<ts>"` for every OneCRL generation, as for
   intermediates. Firefox has no OneCRL freshness (`cert_storage/src/lib.rs:405-441`) and takes its dump's timestamp as
   its local one after import (§7.1). Chrome and upki: not applicable.
-- 2026-12-06 (lead, #520, for the maintainer to confirm): **`seedFormat` 2 jars are attested under seed predicate
+- 2026-12-06 (lead, #520, confirmed by the maintainer 2026-12-30): **`seedFormat` 2 jars are attested under seed predicate
   version 2, and the denylist under its own predicate, version 1 (B152).** The job refuses a OneCRL `<ts>` older than the
   previous release's (onecrl.md §2), which needs that `<ts>` attested as §7.2 attests the CRLite one, and seed-v1.md
   says a change a reader would notice is version 2. `docs/attestation/seed-v2.md` is version 1 plus
@@ -2114,7 +2114,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `docs/attestation/denylist-v1.md` records the version, format, file hash, the inputs and the entry count, and fails
   rather than attest a file the loader would refuse. No reference attests its data this way: Firefox ships signed
   dumps inside its build, Chromium compiles its blocklist in, and upki has no bundled data.
-- 2026-12-06 (lead, #528, for the maintainer to confirm): **the `PRELOAD` path kept is the first recorded, recorded when
+- 2026-12-06 (lead, #528, confirmed by the maintainer 2026-12-30): **the `PRELOAD` path kept is the first recorded, recorded when
   its search ends, so of nested preload certificates the path to the one nearest the root is kept; a preload candidate
   is one with a preload certificate's bytes, wherever it is yielded (B143).** intermediates.md said "only the first in
   exploration order", which for leaf → I → I2 with both preloaded and no anchor reads either way: leaf → I (I is
@@ -2132,7 +2132,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - webpki and upki: no preload (B123).
   - Declined: keeping the path to the first explored preload candidate (leaf → I above), which tests fewer
     certificates of the chain the platform accepted.
-- 2026-12-06 (lead, #528, for the maintainer to confirm): **a `PRELOAD` path through a presented certificate that is not
+- 2026-12-06 (lead, #528, confirmed by the maintainer 2026-12-30): **a `PRELOAD` path through a presented certificate that is not
   strict DER makes the decision `NOT_DER`, as an `ANCHOR` path through it does (B144).** Found by #537's review: when
   the strict walk finds no path, decision step 6's second walk, which does not skip such certificates, can find one that
   ends at a preload certificate. Step 6 said "no strict-DER path, but one through a certificate that is not → `NOT_DER`"
@@ -2145,7 +2145,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - webpki: `Cert::from_der` fails it before the name test (`verify_cert.rs` 112-113), the same.
   - Declined: counting only `ANCHOR` paths in the second walk, which keeps the M1 verdict but reports a chain that has a
     path through a malformed certificate as having none.
-- 2026-12-06 (lead, #522, for the maintainer to confirm): **the source's one backoff and `consecutiveFailures` live in
+- 2026-12-06 (lead, #522, confirmed by the maintainer 2026-12-30): **the source's one backoff and `consecutiveFailures` live in
   every dataset's `updater.json` and are read as the latest and the highest (B156).** §7.1 "Datasets in one sync" gives
   the source one backoff and one failure count, while store.md keeps them in each dataset's per-source entry. A sync
   computes them once from its outcome (the first `FAILED` dataset's code, else the first `SKIPPED` one's; a dataset
@@ -2159,7 +2159,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   dataset with no channel omits `channel`, its segment being `all`. Firefox keeps one server backoff for the whole poll
   (the `services.settings.server.backoff` pref, `remote-settings.sys.mjs`), and every collection syncs in that poll.
   upki and Chrome: not applicable (one dataset).
-- 2026-12-06 (lead, #522, for the maintainer to confirm): **the start task serves each Remote Settings dataset other
+- 2026-12-06 (lead, #522, confirmed by the maintainer 2026-12-30): **the start task serves each Remote Settings dataset other
   than CRLite from its own pointer, and a read of it that throws holds back that dataset alone (B157).** One generic
   chain runs for every such dataset (the pointer's `live`, then its `previous`), with the dataset's Load steps as its
   handler's callbacks: step 2's record checks on the layout, steps 3 and 4 (building the in-memory set) on the handler,
@@ -2177,7 +2177,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   fault stop the others' installs. Firefox loads each collection's local data on its own when its client first syncs
   (`RemoteSettingsClient.sys.mjs`), and a local read that throws fails that collection's sync only. upki and Chrome:
   not applicable.
-- 2026-12-06 (lead, #531, for the maintainer to confirm): **a `crl-set` hash's base64 must leave the last character's
+- 2026-12-06 (lead, #531, confirmed by the maintainer 2026-12-30): **a `crl-set` hash's base64 must leave the last character's
   unused bits zero (B158).** crlset.md asks for "RFC 4648 base64 with padding of exactly 32 bytes"; 32 bytes take 43
   characters and one `=`, the last character carrying four bits of data and two unused. RFC 4648 §3.5 has encoders zero
   them and lets a decoder refuse them when they are not. revokt refuses them, so each hash has one spelling and two
@@ -2186,7 +2186,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   parse there and be `CRLSET_MALFORMED` here; Google's encoder zeroes them, and the low-memory production CRX of
   `Sequence` 10970 (SHA-256 `9ffa6ce4…b41e377`, references.md "#520 sources") verifies, reads and parses under #531's
   code, its 186 blocked and 9 interception hashes included. Firefox and upki have no CRLSet reader.
-- 2026-12-07 (lead, #525, for the maintainer to confirm): **the denylist loader reads `/revokt/denylist.json` as an
+- 2026-12-07 (lead, #525, confirmed by the maintainer 2026-12-30): **the denylist loader reads `/revokt/denylist.json` as an
   object of exactly its four members, in any order and with any whitespace (B162).** onecrl.md §3 has the job write
   compact JSON with `denylistFormat`, `date`, `inputs` and `spkiSha256` in that order, and the loader ignore a file
   "that is not that JSON", naming the format, date and entry clauses. The loader refuses a file with a member missing
@@ -2197,7 +2197,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   No reference reads such a file: Chromium compiles `kSPKIBlockList` in and webpki compiles `DISTRUSTED_SPKIS` in;
   Chromium's CRLSet header, the nearest JSON it reads, is a parsed dictionary whose unknown keys it ignores
   (`net/cert/crl_set.cc`). Firefox and upki have no bundled SPKI denylist file.
-- 2026-12-07 (lead, #526, for the maintainer to confirm): **the path cache keeps bounded exact L1/L2 keys of the
+- 2026-12-07 (lead, #526, confirmed by the maintainer 2026-12-30): **the path cache keeps bounded exact L1/L2 keys of the
   step-4 and validated fallback paths (B163).** The platform or PKIX fallback builder may complete a path with
   certificates absent from the presented chain and revokt's anchor snapshot (PKIX fallback contract, §5.1).
   Holding the actual path's detached DER and SPKI hashes, exact issuer and subject Name TLVs and serial INTEGER
@@ -2265,7 +2265,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     part in path building, so the worst a forged denylist does is reject chains. Also declined: matching the leaf's
     issuer Name against OneCRL subject records, which would falsely hit a re-keyed CA keeping its name, the usual
     outcome after an incident.
-- 2026-12-10 (lead, #532, for the maintainer to confirm, B168): **the CRLSet source syncs after Remote Settings in each
+- 2026-12-10 (lead, #532, confirmed by the maintainer 2026-12-30, B168): **the CRLSet source syncs after Remote Settings in each
   sync step, with its own backoff and failure count, and the step merges the two results.** Remote Settings (or, with
   no Remote Settings source, `sync()`'s seed re-check) runs first, then the CRLSet. Each source keeps its
   `backoffUntilMillis` and `consecutiveFailures` in its own `updater.json` entry, keyed by its `sourceId`, and a source
@@ -2277,7 +2277,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   in one batched update check on one timer (`Configurator::NextCheckDelay`, 5 h in Chrome), each component installing
   or failing on its own; Firefox polls every Remote Settings collection in one `monitor/changes` poll; upki has no
   CRLSet. Declined: a separate timer per source, which would add a second schedule to the loader for no protection a
-  per-source backoff does not give. *Amended (lead, #557 review, for the maintainer to confirm):* the merged result keeps
+  per-source backoff does not give. *Amended (lead, #557 review, confirmed by the maintainer 2026-12-30):* the merged result keeps
   the selected result's fields (`FAILED`, `SKIPPED` or `INSTALLED`), a null `httpStatus` included, and only an all-`UNCHANGED`
   step takes the last response's status; a `close()` that cancels the loader (its lifecycle signal, which an inline I/O
   executor cannot lose as it loses the interrupt) after the first source starts no CRLSet request, and a CRLSet install
@@ -2294,7 +2294,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   is the one `current` names as `live`; one served in its place restarts its age in memory only. This fixes two cases
   from the PR #553 review: an install whose flip landed and whose `updater.json` write did not, which read the previous
   generation's poll time, and an `UNCHANGED` of a fallback beside a newer `live`, whose poll time was later read for
-  the newer generation. *Amended (lead, 2026-12-10, for the maintainer to confirm; PR #553 follow-up review):* the poll time is dataset-wide and the cursor
+  the newer generation. *Amended (lead, 2026-12-10, confirmed by the maintainer 2026-12-30; PR #553 follow-up review):* the poll time is dataset-wide and the cursor
   per-source, so the cursor alone does not prove ownership across a source change or a cursor written without a fresh
   poll. Every verified poll of a `LAST_VERIFIED_POLL` dataset therefore stamps the writing source's
   `lastVerifiedAtMillis` with the poll time in the same write, and a load also requires the configured source's
@@ -2303,7 +2303,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   last-check time in its local database in the same transaction as the records, so the association is implicit there;
   upki has no poll-time freshness. Declined: a new advisory member holding the polled `<ts>` (option A), a persisted
   format change for the same effect.
-- 2026-12-10 (lead, #527, for the maintainer to confirm): **an `Evaluator.evaluate` `verifiedPath` whose leaf is
+- 2026-12-10 (lead, #527, confirmed by the maintainer 2026-12-30): **an `Evaluator.evaluate` `verifiedPath` whose leaf is
   outside the keyability profile keeps its path for the L1/L2 layer, and the re-walk yields a `PRELOAD` path only to
   a preload certificate through which it yielded nothing (B170).** §5.1 step 3 [M2] (B139) walks such a leaf through
   decision steps 4 to 6 so that L1/L2 test its paths, but names no rule for the caller's verified path, which had
@@ -2335,7 +2335,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - (lead, PR #561 review) `ChainSource.MIXED` is set only when the paths found include one from the walk besides the
     platform's (spec §4); a re-walk that finds the platform's path again leaves `PLATFORM`. onecrl.md §4's re-walk
     paragraph, which named `MIXED` for every `PLATFORM` re-walk, now says so too.
-- 2026-12-11 (lead, #524, for the maintainer to confirm): **a seed's two parts load and report on their own, and the
+- 2026-12-11 (lead, #524, confirmed by the maintainer 2026-12-30): **a seed's two parts load and report on their own, and the
   seed's OneCRL part is bound to its collection no more than a live fetch is (B172).** PR #563 readings:
   - Both parts of one logical seed load (the start task, `sync()`'s re-check, `resetState()`, the job's self-load)
     read one archive, read once: its size and central directory are what every later read of it re-checks. Every
@@ -2422,7 +2422,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Declined: the literal reading, under which a re-encoded envelope, which an on-path attacker can produce without a
     key, turns a OneCRL rejection into an allow wherever a preload path exists; and the whole `NotFound` check, for the
     false reject above.
-- 2026-12-11 (lead, #525, for the maintainer to confirm): **the denylist job's "newest release" of rustls-webpki is
+- 2026-12-11 (lead, #525, confirmed by the maintainer 2026-12-30): **the denylist job's "newest release" of rustls-webpki is
   the highest version in the crates.io index that is neither yanked nor a pre-release, and a list it cannot read in
   its exact shape fails the job (B173).** onecrl.md §3 said the job reads "rustls-webpki's newest release on crates.io";
   the index lists pre-releases beside releases (on 2026-12-11, `0.104.0-alpha.9` after `0.103.17`), and 0.104's
@@ -2464,7 +2464,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   reads a list at run time, and each removes an entry only in a reviewed change. Firefox and upki have no SPKI
   denylist.
 
-- 2026-12-16 (lead, #567, for the maintainer to confirm): **a `seedFormat` 2 seed is `ONECRL`'s local data source, known
+- 2026-12-16 (lead, #567, confirmed by the maintainer 2026-12-30): **a `seedFormat` 2 seed is `ONECRL`'s local data source, known
   from `start()`'s header read, and its sole-seed rule is `CRLITE`'s (B174).** Readings in PR #567:
   - `validate()` cannot know a seed's format before the header is read. Before `start()` reads it, any seed counts as
     `ONECRL`'s local source; `start()` then evaluates `NO_DATA_REJECTS_WITHOUT_LOCAL_DATA` for `ONECRL` again, right after
@@ -2739,7 +2739,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - Firefox, webpki: both check each certificate's dates while they build, so such a path is never one of theirs. For an
     anchor webpki has no dates to check; mozilla::pkix checks them (DIVERGENCES L8).
 
-- 2026-12-27 (lead, #624, for the maintainer to confirm): **`sslContext()` resumes no TLS session across a
+- 2026-12-27 (lead, #624, confirmed by the maintainer 2026-12-30): **`sslContext()` resumes no TLS session across a
   change of the data, the policy or the enforcement (B182).** A resumed handshake never calls the trust manager, so a
   leaf revoked after a first connection was accepted for up to 24 h (SunJSSE) or 8 h (Conscrypt), and the server chooses
   whether to offer resumption. §8 and the README claimed otherwise.
@@ -2765,7 +2765,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     resumption store by a hash of the verifier's configuration, and upki's verifier (`0e5a125`) does nothing about
     resumption. revokt matches them on policy and is stricter on data. Chrome: not looked up.
 
-- 2026-12-27 (lead, API review batch A, for the maintainer to confirm): **`init` on the context `sslContext()` returns throws `KeyManagementException`
+- 2026-12-27 (lead, API review batch A, confirmed by the maintainer 2026-12-30): **`init` on the context `sslContext()` returns throws `KeyManagementException`
   (B183).** The façade forwarded it, so any client could replace revokt's trust manager for every client the memo hands
   the same context.
   - Why that exception: `SSLContext.init` and `SSLContextSpi.engineInit` declare it for an initialisation that fails, so a
@@ -2776,7 +2776,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - The replacement of #624 no longer keeps a consumer's own managers for later contexts; only a forwarded `init` needed it.
   - upki, webpki, Firefox: not applicable (no JSSE context).
 
-- 2026-12-27 (lead, API review batch A, for the maintainer to confirm): **every duration of a policy follows `awaitData`'s rule (B184).** Whole
+- 2026-12-27 (lead, API review batch A, confirmed by the maintainer 2026-12-30): **every duration of a policy follows `awaitData`'s rule (B184).** Whole
   milliseconds, truncated toward zero; any negative one, an infinite one and one beyond `Long` milliseconds throw
   `IllegalArgumentException`. The sign was read after the conversion, so −1 ns became 0 and passed.
   - The choice is the infinite `kotlin.time.Duration`, which clamped to `Long.MAX_VALUE` ms and passed, while the Java
@@ -2784,7 +2784,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     the millis forms still take `Long.MAX_VALUE`.
   - upki, webpki, Firefox: no equivalent looked up.
 
-- 2026-12-27 (lead, API review batch A, for the maintainer to confirm): **`MozillaRemoteSettings.Builder.build()` refuses a dataset no sync reads, an
+- 2026-12-27 (lead, API review batch A, confirmed by the maintainer 2026-12-30): **`MozillaRemoteSettings.Builder.build()` refuses a dataset no sync reads, an
   empty pin set and a pin that is not 32 bytes (B185).** A `CRLSET` or `DENYLIST` collection counted as a fetching source,
   which silenced the warning about having none, and was never fetched. An empty or wrong-length pin set failed closed at
   every sync, which a test stated on purpose; it now fails where the mistake is made.
@@ -2792,7 +2792,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     builds and still fails closed.
   - upki, webpki, Firefox: no equivalent looked up.
 
-- 2026-12-27 (lead, API review batch A, for the maintainer to confirm): **on a `verifiedPath` the exemptions see every certificate revokt read (B186).**
+- 2026-12-27 (lead, API review batch A, confirmed by the maintainer 2026-12-30): **on a `verifiedPath` the exemptions see every certificate revokt read (B186).**
   Only the leaf and its issuer were shown as parsed, so an exemption that looks for a private CA higher up did not match,
   while the testing factories and a presented chain show all of them.
   - A certificate behind an issuer the parser rejects is shown, as in a presented chain. Behind a leaf the parser rejects
@@ -2800,7 +2800,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - An exemption can now match where it did not. It only sees certificates of the path the caller says was verified.
   - upki, webpki, Firefox: not applicable (no exemptions over a chain).
 
-- 2026-12-27 (lead, API review batch A, for the maintainer to confirm): **a configuration with no revocation source warns `NO_REVOCATION_SOURCE` (B187).** With
+- 2026-12-27 (lead, API review batch A, confirmed by the maintainer 2026-12-30): **a configuration with no revocation source warns `NO_REVOCATION_SOURCE` (B187).** With
   no seed, Remote Settings, CRLSet source or bundled denylist, and `requiredDatasets` empty or `NO_DATA` allowed,
   `validate()` returned nothing.
   - A new code, since none fits: `NO_REQUIRED_DATASETS` says a CRLite source is configured, `NO_FETCHING_SOURCE` that a
@@ -2815,7 +2815,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - A denylist alone counts as a source, so an application with no CRLite but the denylist artifact is not warned.
   - upki, webpki, Firefox: no equivalent looked up.
 
-- 2026-12-27 (maintainer, step A of the Merkle Tree Certificate design; details confirmed by the lead, for the maintainer to confirm): **a Merkle Tree
+- 2026-12-27 (maintainer, step A of the Merkle Tree Certificate design; details confirmed by the lead, confirmed by the maintainer 2026-12-30): **a Merkle Tree
   Certificate the platform verified is `FOUND` and fires `MTC_UNCHECKED`: allowed in `DEFAULT`, rejected in `STRICT`,
   exemptable (B188).** Until now it was `PARSE_FAILED`, a false reason, and a rejection no exemption could lift.
   - It is an X.509 certificate in the ordinary flow. The plan of a separate credential type is dropped, with its
@@ -2847,14 +2847,14 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   `docs/dev/deps.md`. What remains: a takeover of a signer's key and of their Maven Central account before that release
   would not be noticed. An update of any of the four needs a new check. It adds about 8.3 MB of jars, Guava, protobuf-java, ANTLR and SnakeYAML among them, to
   `revokt-cel` alone. No reference has the dependency.
-- 2026-12-27 (lead, CEL milestone; confirmed by the lead, for the maintainer to confirm): **how a key is classified (B191).**
+- 2026-12-27 (lead, CEL milestone; confirmed by the lead, confirmed by the maintainer 2026-12-30): **how a key is classified (B191).**
   - X.509's `rsa` (`2.5.8.1.1`) is `RSA`, not `UNKNOWN`: JDK 17, 21, 25 and 27 each read such a key as an RSA key, so
     `UNKNOWN` would let a key the platform uses escape a condition on `RSA`.
   - Explicit EC parameters are read by structure only, RFC 3279's `ECParameters`. SEC 1's extra `hash` field makes the
     key unreadable, the stricter side.
   - An OID with an arc over 2^63 is valid, so `UNKNOWN` or `EC_OTHER`, where the verifier's reader has no name for it.
   - webpki matches whole `AlgorithmIdentifier`s and refuses every key it does not list, explicit parameters included.
-- 2026-12-27 (lead, CEL milestone; confirmed by the lead, for the maintainer to confirm): **the limits of a condition (B192).**
+- 2026-12-27 (lead, CEL milestone; confirmed by the lead, confirmed by the maintainer 2026-12-30): **the limits of a condition (B192).**
   - Equality is by the table as written, not the effective one: two conditions that differ only for `EC_UNNAMED` are not
     equal although they distrust the same keys.
   - A condition whose `toJson()` would be over `parse`'s 16 KiB is refused when it is compiled or parsed, so what
@@ -2902,7 +2902,7 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - It covers L1 and L2 hits under such a policy too: the reported path is one choice for all path rules. Without a condition
     nothing changes.
   - mozilla::pkix, Chrome and webpki build the path they accept, so they have no second verifier to ask.
-- 2026-12-28 (lead, CEL milestone; for the maintainer to confirm): **a root in neither the shipped list nor the snapshot has an unknown
+- 2026-12-28 (lead, CEL milestone; confirmed by the maintainer 2026-12-30): **a root in neither the shipped list nor the snapshot has an unknown
   origin (B197).** Taking it for an added one cleared a condition on shipped roots whenever the platform's path lacked its root, or
   the root was shipped after the snapshot.
   - Accepted cost: a private CA that one `<domain-config>` alone trusts is unknown too, so a condition on shipped roots can reject its
@@ -2921,28 +2921,28 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - The cost: after a late condition or one such read, a private CA the user added has an unknown origin for the rest of the
     instance's life, so a condition on shipped roots distrusts its keys. A condition in the initial policy or shadow policy
     avoids the first case; only an exemption avoids the second.
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **the distrust dates are Mozilla's (B199).** The job reads NSS's
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **the distrust dates are Mozilla's (B199).** The job reads NSS's
   `certdata.txt`, the file Firefox compiles in. Chrome's dates are signed and arrive sooner, but need verified SCTs, assume Chrome's own
   store and constrain roots Mozilla leaves undated. CCADB's report is unsigned and disagrees with NSS.
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **a root revokt cannot hold against the dates is `DISTRUST_UNCHECKED`: `DEFAULT`
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **a root revokt cannot hold against the dates is `DISTRUST_UNCHECKED`: `DEFAULT`
   allows it, `STRICT` rejects it (B200).** The platform accepted the chain and a dated root is rare, so rejecting would break
   goal 3 for honest chains; `STRICT` already refuses what it cannot evaluate. This differs from `POLICY_UNCHECKED`, which an app opts
   into. With no path nothing new fires. The references build the path they accept, so they hold no such state.
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **the SSL.com case without the preload is accepted and documented (B201).** One
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **the SSL.com case without the preload is accepted and documented (B201).** One
   extra certificate in the jar would lift it, but no server is known to need it (core §4.2, §10 residual 23). The design counted this
   one case; Apple IST CA 8 - G1 under GeoTrust is a second of the same kind, treated the same.
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **`DISTRUST` rejects in both presets from its first release (B202).** Firefox, Chrome
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **`DISTRUST` rejects in both presets from its first release (B202).** Firefox, Chrome
   and the JDK enforce such dates already, and the data comes only with a jar the app chose. An app that wants to look first runs the
   new jar under `OBSERVE`.
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **a dated root that NSS drops holds the dates at the last release's until a person
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **a dated root that NSS drops holds the dates at the last release's until a person
   records it (B203).** Carrying it over by itself would make the file depend on the previous release, and nobody could rebuild it.
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **a root with no `CKA_NSS_SERVER_DISTRUST_AFTER` at all has no date (B204).** The
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **a root with no `CKA_NSS_SERVER_DISTRUST_AFTER` at all has no date (B204).** The
   design names two forms only, but one root of `certdata.txt` has neither. NSS and Firefox read a missing attribute as no date. A
   renamed attribute is outside the grammar and fails the job.
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **the denylist jar's licence data gains MPL-2.0 (B205).** `certdata.txt` is
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **the denylist jar's licence data gains MPL-2.0 (B205).** `certdata.txt` is
   MPL-2.0, so its notice joins `META-INF/LICENSE-DATA`, pinned by hash as the others, and the jar's licence string names it. The file itself
   is a test input in `corpus/denylist`, in no published artifact.
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **on Android the platform is asked about a path that is to answer the dates, as for
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **on Android the platform is asked about a path that is to answer the dates, as for
   a condition (B206).** Without it a server could lift a hit with a path the platform refuses.
   - One rule in core §4.2 "Which path counts" says which path is asked about, aggregated and reported, for the dates and a condition. An
     oracle test states it a second time.
@@ -2958,16 +2958,16 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     named the real one. Both are `NOT_DER`, as such a chain is alone, and not `DISTRUST`, so a policy that allows `NOT_DER` allows it, with the
     hit as a finding, as for L1 and L2. What is left is core §10 residual 22.
   - The cost: with the dates loaded, a chain whose first path the platform did not name takes one more validation, and two when it is refused.
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **the last certificate of a path the platform or the caller named is its root only
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **the last certificate of a path the platform or the caller named is its root only
   when it is an anchor of the snapshot or signs itself (B207).** The design takes the last one for the anchor, but a delegate can
   leave the root out, and a dated root would then go unseen. An exemption by anchor for either rule sees none on a
   path the platform did not accept, or whose last certificate is not known to be the root; such a certificate is no hit either.
   - Only a custom delegate can leave the root out: Conscrypt (read at Android 9, 10, 11 and `main`) adds the anchors to every path it returns,
     and the network security config's trust manager passes that on. revokt asks such a delegate about the path with a dated root, and
     `DISTRUST` fires when it verifies it; when it refuses it, `DISTRUST_UNCHECKED` is left (core §10 residual 22).
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **the shadow keeps the enforced verdict's path under the dates (B208).** evaluation.md §6
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **the shadow keeps the enforced verdict's path under the dates (B208).** evaluation.md §6
   gave it a path of its own whenever the dates are loaded. No policy changes what the dates say, so the path would be the same.
-- 2026-12-28 (agent, M4; for the maintainer to confirm): **the job and its jar (B209).**
+- 2026-12-28 (agent, M4; confirmed by the maintainer 2026-12-30): **the job and its jar (B209).**
   - The jar always holds both files. A failing rule of the dates keeps the previous release's file and turns the run red after the denylist
     has shipped; the first release has nothing to keep, so it fails.
   - NSS's commit comes from git's own ref listing of `github.com/mozilla/nss`, and the files from `raw.githubusercontent.com`: one new host,
@@ -2979,55 +2979,55 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
     failure names the licence.
   - Predicate version 2 replaces version 1 before any denylist was released.
   - The dates alone are no revocation source, so `NO_REVOCATION_SOURCE` still warns.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **embedded SCTs are ignored when the parse skipped bytes of the leaf's TBS (B220).** The design does
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **embedded SCTs are ignored when the parse skipped bytes of the leaf's TBS (B220).** The design does
   not name this case. A log or a CA may have read the skipped bytes otherwise, so what was signed is not known, and guessing could only make an SCT
   fail or pass by accident. Firefox refuses such a certificate; certificate-transparency-go drops some of the bytes and refuses others. An SCT
   from the TLS extension is signed over the whole DER and still counts.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the strict list follows Chrome, not Firefox (B221).** As the design's §6.1 has it: a list with one
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the strict list follows Chrome, not Firefox (B221).** As the design's §6.1 has it: a list with one
   wrong length counts for nothing, where Firefox keeps the items before it, and an item with bytes after its signature does not decode, where
   Firefox takes it. Two SCT-list extensions are ignored, where Firefox refuses the certificate. No leaf of the CT sample needs the laxer reading.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **an SCT's time may not pass `now`, and before 1970 every SCT is from the future (B222).** Chrome
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **an SCT's time may not pass `now`, and before 1970 every SCT is from the future (B222).** Chrome
   allows 60 seconds more; the design does not. A negative clock compared unsigned would pass every SCT, so the time is held against it signed.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the SCT reading is core §5.6, not a companion (B223).** It is short, and the evaluation (§5) is what will use it. The log list
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the SCT reading is core §5.6, not a companion (B223).** It is short, and the evaluation (§5) is what will use it. The log list
   has its own companion.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **certificate-transparency-go is the independent reader (B224).** The Go producer oracle already pins v1.3.2, so an `sct` mode there adds
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **certificate-transparency-go is the independent reader (B224).** The Go producer oracle already pins v1.3.2, so an `sct` mode there adds
   no dependency. Its answers are recorded, as the producer's are, so `check` needs no Go. A new replay input with an SCT list needs a new recording. The
   vector for an SCT from the TLS extension is its test data (Apache-2.0), since no committed handshake holds one.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the design's four open points take its recommended answers (B210).** docs/design/certificate-transparency.md §13:
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the design's four open points take its recommended answers (B210).** docs/design/certificate-transparency.md §13:
   the three CT rules reject in `STRICT` from their first release; an old or missing list rejects there too; the list is not in the seed; `CT`
   can be exempted. The log list's part builds only the third: `CT_LOGS` has no seed. The other three bind the part that adds the rules.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **every Remote Settings source downloads `ct-logs`, with no opt-out (B211).** As for `onecrl`
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **every Remote Settings source downloads `ct-logs`, with no opt-out (B211).** As for `onecrl`
   and `intermediates`. A mirror that does not serve the collection reports each sync `FAILED` for `CT_LOGS`, and backs off, though its other
   datasets install. An opt-out would let an app hold rules it can never answer.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **one bad record refuses the whole list (B212).** OneCRL skips a bad record, since an entry
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **one bad record refuses the whole list (B212).** OneCRL skips a bad record, since an entry
   less revokes less. Here a skipped log would turn good SCTs into SCTs of an unknown log, and an unread `admissible` could keep a distrusted log.
   The old list stays usable for up to 70 days.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the loaded list holds only the logs that count (B213).** Every record is checked, then
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the loaded list holds only the logs that count (B213).** Every record is checked, then
   logs with `admissible` or `crlite_enrolled` false are dropped, so no reader can forget the test. An SCT from one reads as from an unknown log.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the store segment is `ct-logs` (B214).** Segments were the enum name in lower case; `_` now
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the store segment is `ct-logs` (B214).** Segments were the enum name in lower case; `_` now
   becomes `-`, as in the collection's name. No older dataset's name has a `_`, so no stored path moves.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **a handshake never waits for the log list (B215).** Core §5.1 said the wait is for
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **a handshake never waits for the log list (B215).** Core §5.1 said the wait is for
   the *required* datasets, but the code waits for every one, and the first sync's OneCRL and intermediates are worth it: the preload can answer
   `NO_ISSUER`. So only `CT_LOGS` is left out, and §5.1 now says what the code does.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **a list with no poll time ages from the load at the latest (B216).** B169 falls back
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **a list with no poll time ages from the load at the latest (B216).** B169 falls back
   to the signed `<ts>`, which may be ahead of the clock and would stretch the 70 days. The bound is for `CT_LOGS` alone.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **two findings of the review are left as they are (B217).** Mozilla's signature over
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **two findings of the review are left as they are (B217).** Mozilla's signature over
   another list at the same `<ts>` reads as unchanged, for every dataset, and only the signer can cause it. A P-256 key off the curve, or odd
   parameters of an unsupported key, load, and such a log can verify nothing.
-- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **one table for every fact, and `cert.spkiSha256` (B230).**
+- 2026-12-28 (agent, CEL facts; confirmed by the maintainer 2026-12-30): **one table for every fact, and `cert.spkiSha256` (B230).**
   - The layout is condition-facts.md §4's. It replaces the first one and keeps `conditionFormat` 1 and `facts` 1, since neither was released.
   - `parse` takes members and facts in any order and refuses any other text that is not the smallest table: one set of answers has one
     table, so equality of tables is equality of conditions.
   - A string fact stands only beside a literal. `cert.key == cert.spkiSha256` and a computed list have no use, and the
     check of each literal needs the fact it belongs to.
   - 16,384 combinations are counted before anything is evaluated or allocated. With today's facts the 4 KiB of an expression do not reach it.
-- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **`restedOnUnknown` is the reported path's answer (B231).** One
+- 2026-12-28 (agent, CEL facts; confirmed by the maintainer 2026-12-30): **`restedOnUnknown` is the reported path's answer (B231).** One
   certificate can be distrusted on two paths, under a known root on one and an unknown root on the other, and there is one finding for it.
   It shows the answer that counted; for a certificate not distrusted on `Verdict.path`, the first.
-- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **a certificate whose key's algorithm cannot be read is a hit of
+- 2026-12-28 (agent, CEL facts; confirmed by the maintainer 2026-12-30): **a certificate whose key's algorithm cannot be read is a hit of
   `POLICY` (B232)**, with `key` null, where some algorithm would be one. It was `POLICY_UNCHECKED`. Both reject in both presets; `POLICY`
   can be exempted by anchor or host (condition-facts.md §8 point 1).
-- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **a last certificate that is not known to be the root has missing issuers
+- 2026-12-28 (agent, CEL facts; confirmed by the maintainer 2026-12-30): **a last certificate that is not known to be the root has missing issuers
   (B233)**, as a preload certificate has (condition-facts.md §8 point 2; it settles what B197 left open for conditions).
   - Known to be the root means what it means for the dates (§4.2): an anchor of the snapshot by name and key, or self-signed.
   - Beyond the note: such a path starts the re-walk, as it does for the dates and as a preload certificate does not. No walk has shown that
@@ -3037,138 +3037,138 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   - A condition on roots the platform does not ship (`!root.isSystem`) can reject more, a leaf-only one too. A path that ends at a
     certificate with a shipped root's name and key, which the snapshot lacks and which does not sign itself, was under a shipped root and is
     now under an unknown one: `POLICY`, with `restedOnUnknown`.
-- 2026-12-28 (agent, CEL facts; for the maintainer to confirm): **`POLICY_UNCHECKED` looks at both paths when the dates replace the
+- 2026-12-28 (agent, CEL facts; confirmed by the maintainer 2026-12-30): **`POLICY_UNCHECKED` looks at both paths when the dates replace the
   reported one (B234)**, the first item of #646. `DistrustOracleTest` found the case with a root whose key cannot be read. Since B232 and
   B233 it takes a certificate on a path that cannot be read at all, so `PolicyUncheckedTest` builds the two paths itself.
-- 2026-12-28 (agent, CEL facts review; for the maintainer to confirm): **a throw after the condition's test is complete does not set
+- 2026-12-28 (agent, CEL facts review; confirmed by the maintainer 2026-12-30): **a throw after the condition's test is complete does not set
   `POLICY_UNCHECKED` (B235).** The recommended answer of condition-facts.md §8 point 9. §4.1 said it stays set, and the code never did that.
   `ENGINE_ERROR` reports the throw. The other reading would reject in `DEFAULT` on a failing CRLite query, only when a condition is set.
-- 2026-12-28 (agent, CEL facts review; for the maintainer to confirm): **a path the dates put in the report fires the L1 and L2 rules of its
+- 2026-12-28 (agent, CEL facts review; confirmed by the maintainer 2026-12-30): **a path the dates put in the report fires the L1 and L2 rules of its
   own hits (B236).** Only its `POLICY` and `DISTRUST` fired, so with `DISTRUST` allowed or exempt a chain whose reported path held a
   denylisted certificate was accepted. The dates came with that (#647); it does not need a condition.
-- 2026-12-28 (agent, CEL facts review; for the maintainer to confirm): **the guide takes a key's hash from revokt's own parser, through
+- 2026-12-28 (agent, CEL facts review; confirmed by the maintainer 2026-12-30): **the guide takes a key's hash from revokt's own parser, through
   `revokt-testing` (B237).** `openssl` and the JDK's `PublicKey.getEncoded()` write an RSA key anew, with the NULL its certificate may lack, and
   that hash matches nothing.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **judging SCTs is core §5.7, and CtUnjudged's reasons are the design's four (B240).** The order of the
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **judging SCTs is core §5.7, and CtUnjudged's reasons are the design's four (B240).** The order of the
   lines, the 32 checks per list, the 180 days and the "3 when in doubt" are the design's §6.3 and §6.4 unchanged.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the CT corpus test runs wherever the large corpus is, not only at night (B241).** It takes 9 s, so CI's
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the CT corpus test runs wherever the large corpus is, not only at night (B241).** It takes 9 s, so CI's
   `check` holds each PR to it. The list and the time are the corpus's own, of October 2026. One certificate with an SCT extension fails: a CA's
   test certificate for a `.invalid` name with an empty list, which browsers refuse too.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **a source of the log list makes every build read the platform's shipped roots, in `DEFAULT` too (B242).** They were
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **a source of the log list makes every build read the platform's shipped roots, in `DEFAULT` too (B242).** They were
   read for a distrust condition only. CT excuses a root only when it is known to be added, so without them every private CA would be judged, and a policy set later
   would find them unread. A verified path consults the anchor snapshot for the same reason.
-- 2026-12-28 (team lead, M3; for the maintainer to confirm): **CT judges the reported path whatever its status, and an added root excuses only a path in date (B243).** The
+- 2026-12-28 (team lead, M3; confirmed by the maintainer 2026-12-30): **CT judges the reported path whatever its status, and an added root excuses only a path in date (B243).** The
   design says "a reported path", and names no date. A server chooses which expired certificates it sends, so on such a path the root's origin counts as unknown, and an
   exemption by anchor of a CT rule sees none, as for L1 and L2. The cost: under `STRICT` a private CA whose platform accepts a chain with an expired
   intermediate is rejected when revokt finds no path in date, and only an exemption that does not ask about the anchor, or allowing the rule, lifts it.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the verifier's failures under CT are one finding for each different one (B244).** 64 SCTs with one cause would else give 64
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the verifier's failures under CT are one finding for each different one (B244).** 64 SCTs with one cause would else give 64
   findings. `VerifierError` gains `where`, as `UnsupportedAlgorithm` has, and it is `PATH` unless given.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the layer runs when all its rules allow (B245).** `DEFAULT` allows them, and the finding and the counters are how
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the layer runs when all its rules allow (B245).** `DEFAULT` allows them, and the finding and the counters are how
   an app sees what `STRICT` would reject before it switches. It costs the signature checks in each handshake.
-- 2026-12-28 (team lead, M3; for the maintainer to confirm): **the walk's `VERIFIED`-only memo also holds SCT signatures (B246).** Without it each handshake checked them anew, about 0.7 ms for two on a
+- 2026-12-28 (team lead, M3; confirmed by the maintainer 2026-12-30): **the walk's `VERIFIED`-only memo also holds SCT signatures (B246).** Without it each handshake checked them anew, about 0.7 ms for two on a
   Mac, in `DEFAULT` too, which nearly used up goal 5's 1 ms (warm p95 0.82 to 0.97 ms). With it a warm handshake costs about 0.01 ms more than without CT (p95 0.05 to 0.24 ms), and a first contact still about 0.7 ms. The key covers the whole question. The memo grows from 1,024 to 4,096 entries (about 1 MB when full), since a
   leaf brings two or three SCTs beside about one link of its own. SCTs can push out links, and the reverse, at the price of a first contact.
-- 2026-12-28 (team lead, M3; for the maintainer to confirm): **a source of the CT log list starts the search for a path in date (B247).** Only when the first path is out of date,
+- 2026-12-28 (team lead, M3; confirmed by the maintainer 2026-12-30): **a source of the CT log list starts the search for a path in date (B247).** Only when the first path is out of date,
   and whatever the list's state: a private CA whose server sends its expired and its renewed intermediate must not be rejected by `CT`, `CT_UNVERIFIED` or `CT_LIST_UNUSABLE`. L1/L2 data, a condition
   and the distrust dates start it already. With the list alone a spent budget leaves the first path, where it is `PATH_BUDGET_EXCEEDED` otherwise: no evidence is loaded that expired
   certificates could hide, and `DEFAULT` would reject what it accepts without the list.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **`tlsScts` with an empty array says "asked, and none sent"; every doubt is null (B250).** The design has the three states. A client that did
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **`tlsScts` with an empty array says "asked, and none sent"; every doubt is null (B250).** The design has the three states. A client that did
   not offer the extension, or resumed a session, knows nothing, and an empty array there would turn `CT_UNVERIFIED` into `CT`, a false finding. So the KDoc, trust-managers.md and the guide say when to pass which.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **no binding passes the TLS extension's SCTs, since none can see them (B251).** Read in the JDK's, Ktor's, Conscrypt's and Android's source or byte code
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **no binding passes the TLS extension's SCTs, since none can see them (B251).** Read in the JDK's, Ktor's, Conscrypt's and Android's source or byte code
   (references.md "M3: who sees the TLS extension"). revokt does not read Conscrypt's session by reflection, which only a test does. BouncyCastle's own TLS API shows the list, and `revokt-bc` stays a verifier: a binding to it would be a new dependency.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **`toString` of a request shows the list's size, not its bytes (B252).** As certificates are shown by their hash.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the CT device tests run on the emulator matrix as it is (B253).** The design names API 28, 35, 36 and 37, and the matrix has 28, 31, 34 and 36. New images are a
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **`toString` of a request shows the list's size, not its bytes (B252).** As certificates are shown by their hash.
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the CT device tests run on the emulator matrix as it is (B253).** The design names API 28, 35, 36 and 37, and the matrix has 28, 31, 34 and 36. New images are a
   change to the pinned mirror. revokt uses no CT API of the platform, so the levels should agree; the tests ran by hand on API 31 and 37. On a device a shipped root signs no test certificate, so the judged paths end at
   a CA of a `<domain-config>`, whose origin is unknown and is judged by the same row.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the guide turns CT on with four rules over `DEFAULT`, and does not suggest `STRICT` (B254).** `NO_ISSUER` is among them, as core §8 says. It tells an app that must
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the guide turns CT on with four rules over `DEFAULT`, and does not suggest `STRICT` (B254).** `NO_ISSUER` is among them, as core §8 says. It tells an app that must
   start without Mozilla's server to allow `CT_LIST_UNUSABLE`, and what that costs.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **requiring CT over `DEFAULT` also rejects `PARSE_FAILED` and `ENGINE_ERROR`: six rules, not B254's four (B255).** Without them a leaf revokt cannot read, or an error,
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **requiring CT over `DEFAULT` also rejects `PARSE_FAILED` and `ENGINE_ERROR`: six rules, not B254's four (B255).** Without them a leaf revokt cannot read, or an error,
   passes with no CT answer. Over revokt-corpus v8 `ct-seed`'s 39,094 leaves in date with a known issuer, 10 give `PARSE_FAILED`. None has an SCT, so CT refuses them anyway: 8 are intermediate CA certificates and 2 are test certificates for `.invalid` names. No
   leaf that CT accepts is lost. What stays accepted without an answer is a first list still pending, and a Merkle Tree Certificate.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **the guide's `mayConnect` returns what the policy says, not whether CT was met (B256).** A caller that wants proof asks for `CtStatus.MET` too.
-- 2026-12-28 (agent, M3; for the maintainer to confirm): **`tlsScts` does not copy a list over the bound, and `build()` still throws for it (B257).** The builder remembers that the last list was too long.
-- 2026-12-29 (agent, CEL values; for the maintainer to confirm): **a leaf time that is not a whole second from 1970 on, and a lifetime below zero, are unknown, so every value is tried (B260).** A certificate that ends before it starts has no honest lifetime, and taking it as 0
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **the guide's `mayConnect` returns what the policy says, not whether CT was met (B256).** A caller that wants proof asks for `CtStatus.MET` too.
+- 2026-12-28 (agent, M3; confirmed by the maintainer 2026-12-30): **`tlsScts` does not copy a list over the bound, and `build()` still throws for it (B257).** The builder remembers that the last list was too long.
+- 2026-12-29 (agent, CEL values; confirmed by the maintainer 2026-12-30): **a leaf time that is not a whole second from 1970 on, and a lifetime below zero, are unknown, so every value is tried (B260).** A certificate that ends before it starts has no honest lifetime, and taking it as 0
   would pass every limit. Strict DER leaves have such times never and always whole seconds, so only the second case can be met. `RevoktCel` refuses a `timestamp` before 1970 or after 9999, which no certificate revokt reads could have.
-- 2026-12-29 (agent, CEL values; for the maintainer to confirm): **`conditionFormat` and `facts` stay 1 with the four new facts, since nothing is published (B261).** A number or time lists where its ranges start, without the first, which is always 0. An older parser refuses the unknown names.
-- 2026-12-29 (agent, CEL values; for the maintainer to confirm): **the guide's lifetime example also asks that the certificate starts on 2026-03-15 or later (B262).** The Baseline Requirements (§6.3.2) allow 200 days from that day on, and 398 before it, so the bare
+- 2026-12-29 (agent, CEL values; confirmed by the maintainer 2026-12-30): **`conditionFormat` and `facts` stay 1 with the four new facts, since nothing is published (B261).** A number or time lists where its ranges start, without the first, which is always 0. An older parser refuses the unknown names.
+- 2026-12-29 (agent, CEL values; confirmed by the maintainer 2026-12-30): **the guide's lifetime example also asks that the certificate starts on 2026-03-15 or later (B262).** The Baseline Requirements (§6.3.2) allow 200 days from that day on, and 398 before it, so the bare
   `leaf.lifetimeSeconds >= 17280000` of the design would refuse good certificates issued earlier. They count the validity inclusively, so 200 days are 17,279,999 here. They go by the day of issue, which no
   condition can read: a certificate that starts earlier than it was issued gets through. The example must change when the limit falls to 100 days on 2027-03-15.
-- 2026-12-29 (agent, CEL values; for the maintainer to confirm): **only a fact the expression uses counts towards the 16,384 combinations, and `cert.key` then counts all 11 (B263).** Before, `cert.key` and both bools always counted. `DistrustCondition.compiled`, which only `revokt-cel` may call,
+- 2026-12-29 (agent, CEL values; confirmed by the maintainer 2026-12-30): **only a fact the expression uses counts towards the 16,384 combinations, and `cert.key` then counts all 11 (B263).** Before, `cert.key` and both bools always counted. `DistrustCondition.compiled`, which only `revokt-cel` may call,
   takes the literals by fact and asks by a map of values, in place of a parameter for each fact.
-- 2026-12-29 (agent, CEL host; for the maintainer to confirm): **a table lists a suffix as `*.corp.example`, and an exception inside it in a group of its own (B270).** The design drops a name that answers as the rest does. For
+- 2026-12-29 (agent, CEL host; confirmed by the maintainer 2026-12-30): **a table lists a suffix as `*.corp.example`, and an exception inside it in a group of its own (B270).** The design drops a name that answers as the rest does. For
   `dnsWithin(host.dns, "corp.example") && host.dns != "a.corp.example"` that would lose the exception, so an entry is dropped only if its hosts would be answered the same without it: `[["*.corp.example"],["a.corp.example"]]`. There is still one table for
   each set of answers. `conditionFormat` and `facts` stay 1, since nothing is published.
-- 2026-12-29 (agent, CEL host; for the maintainer to confirm): **an IPv6 address in brackets or with a zone is an address, so it has no name (B271).** The JDK gives a trust manager `[::1]` or `0:0:0:0:0:0:0:1` as the peer's host, by how the socket was made, and
+- 2026-12-29 (agent, CEL host; confirmed by the maintainer 2026-12-30): **an IPv6 address in brackets or with a zone is an address, so it has no name (B271).** The JDK gives a trust manager `[::1]` or `0:0:0:0:0:0:0:1` as the peer's host, by how the socket was made, and
   `getHostAddress` adds a zone. As unknown hosts, a condition on some other host would refuse them.
-- 2026-12-29 (agent, CEL host; for the maintainer to confirm): **a host whose last label is a number is no DNS name, `0x` and hex digits included (B272).** Resolvers read `1.2.3` or `0x7f000001` as an address, as browsers do (WHATWG URL, "ends in a number"). revokt does not guess which: the host is unknown,
+- 2026-12-29 (agent, CEL host; confirmed by the maintainer 2026-12-30): **a host whose last label is a number is no DNS name, `0x` and hex digits included (B272).** Resolvers read `1.2.3` or `0x7f000001` as an address, as browsers do (WHATWG URL, "ends in a number"). revokt does not guess which: the host is unknown,
   and a literal like it is refused.
-- 2026-12-29 (agent, CEL host; for the maintainer to confirm): **a condition and an exemption share host' and the matching of suffixes, and differ in three things (B273).** No host is any host for a condition and never matches an exemption, the strict side of
+- 2026-12-29 (agent, CEL host; confirmed by the maintainer 2026-12-30): **a condition and an exemption share host' and the matching of suffixes, and differ in three things (B273).** No host is any host for a condition and never matches an exemption, the strict side of
   each. For text that is no name and no address a condition tries every host, while `hostIn` and `hostSuffixIn` compare the text as it was listed; they do so for an address too, which a condition cannot name. The helpers are shipped and stay as they are. And a condition's
   literal must already be in the form of host', where the helpers normalise their entries: a compiled condition is text that people compare.
-- 2026-12-29 (team lead, CEL host; for the maintainer to confirm): **the name in `dnsWithin` has at most 250 characters (B274).** No name fits below one of 252, so `dnsWithin` and `==` would be two tables for one meaning, and an unknown host could be refused for a name that cannot
+- 2026-12-29 (team lead, CEL host; confirmed by the maintainer 2026-12-30): **the name in `dnsWithin` has at most 250 characters (B274).** No name fits below one of 252, so `dnsWithin` and `==` would be two tables for one meaning, and an unknown host could be refused for a name that cannot
   exist. At 250 there are 1,482 first labels below it, more than 16 KiB can list; at 251 there are 38, which it could.
-- 2026-12-29 (agent, CEL exemptions; for the maintainer to confirm): **`CompiledExemption.parse` reads exactly what `toJson()` writes (B280).** `DistrustCondition.parse` reads its members in any order and with spaces. An exemption accepts what a
+- 2026-12-29 (agent, CEL exemptions; confirmed by the maintainer 2026-12-30): **`CompiledExemption.parse` reads exactly what `toJson()` writes (B280).** `DistrustCondition.parse` reads its members in any order and with spaces. An exemption accepts what a
   rule refused, so a text that a person edited or cut is refused where that shows. Another table in the right form does not show, since `expression` is not evaluated; the app's test sees it.
-- 2026-12-29 (agent, CEL exemptions; for the maintainer to confirm): **an exemption must refuse a stranger: for a host and a root that are both not listed it lifts nothing, for either value of `path.platformOnly` (B281).** That is the design's check, read as "either value", so
+- 2026-12-29 (agent, CEL exemptions; confirmed by the maintainer 2026-12-30): **an exemption must refuse a stranger: for a host and a root that are both not listed it lifts nothing, for either value of `path.platformOnly` (B281).** That is the design's check, read as "either value", so
   `path.platformOnly || host.dns == "a.example"` is refused too. It is a check of the table. How wide a named suffix or root is, and `||` between two names, stay the author's; the spec and the guide list them. One that lifts nothing is refused as well, which the design does not say.
-- 2026-12-29 (agent, CEL exemptions; for the maintainer to confirm): **`ExemptionContext` carries whether its root is placed, unseen (B282).** It is an internal function, asked only when a compiled exemption needs the root, since it can verify a signature. It is no property and no part of
+- 2026-12-29 (agent, CEL exemptions; confirmed by the maintainer 2026-12-30): **`ExemptionContext` carries whether its root is placed, unseen (B282).** It is an internal function, asked only when a compiled exemption needs the root, since it can verify a signature. It is no property and no part of
   `equals`, and a context that was not told says no. `TestOutputs.exemptionContext` says yes, so that an app can test its exemption.
-- 2026-12-29 (agent, CEL exemptions; for the maintainer to confirm): **a decision after a re-walk keeps whether its reported path's root is placed (B283).** It was lost, and every last certificate then counted as placed. Until now only the paths themselves were asked, before that. A compiled exemption
+- 2026-12-29 (agent, CEL exemptions; confirmed by the maintainer 2026-12-30): **a decision after a re-walk keeps whether its reported path's root is placed (B283).** It was lost, and every last certificate then counted as placed. Until now only the paths themselves were asked, before that. A compiled exemption
   would have taken an intermediate for the root.
-- 2026-12-29 (agent, CEL exemptions; for the maintainer to confirm): **in a compiled exemption a host that is no DNS name matches no name, where the shipped helpers compare its text (B284).** B273 leaves the helpers as they are. An IP address is known to be no name, so `root.certSha256 == "<hash>" &&
+- 2026-12-29 (agent, CEL exemptions; confirmed by the maintainer 2026-12-30): **in a compiled exemption a host that is no DNS name matches no name, where the shipped helpers compare its text (B284).** B273 leaves the helpers as they are. An IP address is known to be no name, so `root.certSha256 == "<hash>" &&
   !dnsWithin(host.dns, "corp.example")` lifts a rule for one. Any other text is an unknown host, which cannot match by itself: a rule is lifted there only if the root alone is enough.
-- 2026-12-29 (agent, CEL exemptions; for the maintainer to confirm): **`anchorSnapshotId` stays 0 for a verified path when only a compiled exemption asked for the root (B285).** The exemption runs after the decision, and one inside `and` or `or` cannot be seen before. It is a debug value.
-- 2026-12-29 (team lead, CEL exemptions; for the maintainer to confirm): **for a compiled exemption the root of a path out of date is unknown, whatever the rule (B286).** B181 let the exemptions of `NO_SCTS`, `NOT_ENROLLED`, `ISSUER_UNKNOWN_TO_MOZILLA`, `NO_DATA`, `STALE` and
+- 2026-12-29 (agent, CEL exemptions; confirmed by the maintainer 2026-12-30): **`anchorSnapshotId` stays 0 for a verified path when only a compiled exemption asked for the root (B285).** The exemption runs after the decision, and one inside `and` or `or` cannot be seen before. It is a debug value.
+- 2026-12-29 (team lead, CEL exemptions; confirmed by the maintainer 2026-12-30): **for a compiled exemption the root of a path out of date is unknown, whatever the rule (B286).** B181 let the exemptions of `NO_SCTS`, `NOT_ENROLLED`, `ISSUER_UNKNOWN_TO_MOZILLA`, `NO_DATA`, `STALE` and
   `MTC_UNCHECKED` see it. An attack review reproduced over TLS what that allows: a public server puts an expired cross-certificate of the exempt root before its real chain, the JDK takes the real one, and the root lifts the rule. `MTC_UNCHECKED` cannot fire
   on such a path, since only the platform or the caller names a Merkle path. The cost: with a wrong clock an exemption by root does not hold, nor where the only path revokt reports is out of date. An honest server that sends its expired intermediate before the renewed one is
   exempt when anything starts the search for a second path (B247), as Mozilla's feed does, and not without; in the other order it always is. `anchorIn` and `exemptAnchors` keep B181 for now (#674).
-- 2026-12-29 (team lead, CEL exemptions; for the maintainer to confirm): **a key under `pkcs-1` (`1.2.840.113549.1.1`) is `RSA` (B287).** JDK 17, 21, 25 and 27 read it as an RSA key, as they do X.509's `rsa`, and of all identifiers the JDK knows it was the only one revokt did not. As `UNKNOWN` a 1024-bit key
+- 2026-12-29 (team lead, CEL exemptions; confirmed by the maintainer 2026-12-30): **a key under `pkcs-1` (`1.2.840.113549.1.1`) is `RSA` (B287).** JDK 17, 21, 25 and 27 read it as an RSA key, as they do X.509's `rsa`, and of all identifiers the JDK knows it was the only one revokt did not. As `UNKNOWN` a 1024-bit key
   passed `cert.key == "RSA" && cert.rsaBits < 2048`. The lists that say what may verify or be looked up stay at `rsaEncryption`: the verifiers' key table, CRLite's profile, the content-signature floor and the key families, where such a key verifies nothing, is outside the
   profile, is refused, or is of no known family, which rules out no issuer. The strict-DER check of a key's inside stays at `rsaEncryption` and PSS: a loose key under the other two has no length, which a condition takes for any.
-- 2026-12-29 (agent, #674; for the maintainer to confirm): **no exemption sees the anchor of a reported path that is not in date, whatever the rule (B288).** So `anchorIn`, `exemptAnchors` and an app's own `Exemption` do what a compiled one does since B286, and
+- 2026-12-29 (agent, #674; confirmed by the maintainer 2026-12-30): **no exemption sees the anchor of a reported path that is not in date, whatever the rule (B288).** So `anchorIn`, `exemptAnchors` and an app's own `Exemption` do what a compiled one does since B286, and
   `ExemptionContext.path` hides it in one place. Supersedes the last sentence of B181 on exemptions ("Exemptions of other rules, `exemptAnchors` among them, are unchanged") and that of B286. Over TLS on the JDK, under `STRICT` without Mozilla's feed, an expired certificate that the exempt
   root once issued for a public CA let that CA's server through for `NO_SCTS`, `NOT_ENROLLED`, `ISSUER_UNKNOWN_TO_MOZILLA`, `NO_DATA` and `STALE`, with either helper. The cost is B286's and no more: a wrong clock, and an expired intermediate first where nothing starts the search. The date check is by revokt's own clock, so a platform on another clock can still take another path.
   `Verdict.path` keeps the anchor. An app's own exemption that takes a missing anchor for a match now matches there for these rules too, as its KDoc says.
-- 2026-12-29 (team lead, shared connections; for the maintainer to confirm): **`.revokt(...)` always replaces OkHttp's default `hostnameVerifier` with one that asks it, so that no two hosts share a connection (B290).** `RealConnection.isEligible`
+- 2026-12-29 (team lead, shared connections; confirmed by the maintainer 2026-12-30): **`.revokt(...)` always replaces OkHttp's default `hostnameVerifier` with one that asks it, so that no two hosts share a connection (B290).** `RealConnection.isEligible`
   shares only where the verifier is `OkHostnameVerifier` itself, in 4.12.1 and 5.5.1. No option, and not only for a policy that names a host: an exemption can be code, `<domain-config>` depends on the host too, and OkHttp reads the verifier once, while a policy can
   change. The cost is a handshake and a connection for each further host with the same address and certificate. An app's own verifier stays; it already stops the sharing. OkHttp's default set after `.revokt(...)` brings it back. The builder does not show its verifier, so revokt
   reads it from a client it builds and drops. Both fetchers take this verifier for the default, since a client whose TLS was replaced after `.revokt(...)` keeps it and was accepted before. Ktor's, which does not depend on revokt-okhttp, knows it by identity through
   `RevoktHostnameVerifiers` in revokt-jsse, as it knows socket factories.
-- 2026-12-29 (builder, private CA guide; for the maintainer to confirm): **the example asks over OCSP alone and refuses when it gets no answer (B310).** The guide's delegate trusts the private root only, sets `NO_FALLBACK`, so a failed lookup never becomes a CRL
+- 2026-12-29 (builder, private CA guide; confirmed by the maintainer 2026-12-30): **the example asks over OCSP alone and refuses when it gets no answer (B310).** The guide's delegate trusts the private root only, sets `NO_FALLBACK`, so a failed lookup never becomes a CRL
   download, and leaves soft fail to the caller: soft fail also accepts a revoked certificate whenever somebody blocks the lookup. The cost: an app that copies the example as it is cannot connect while the responder is down. The page says so beside the option.
-- 2026-12-29 (team lead, #646; for the maintainer to confirm): **what a delegate must return is documented, not checked (B292).** revokt trusts the path that the platform or the caller names, so a trust manager that returns the
+- 2026-12-29 (team lead, #646; confirmed by the maintainer 2026-12-30): **what a delegate must return is documented, not checked (B292).** revokt trusts the path that the platform or the caller names, so a trust manager that returns the
   server's list lets the server choose the root. #646 asked for a check that every link verifies where the last certificate is no anchor of the snapshot. It was built and taken out, for two reasons. It stops only a server that does not
   know of it, since one public root appended to the list passes. And an honest chain under a private root that the snapshot lacks, with a link the verifier does not support, a Merkle Tree Certificate's for one, would get
   `DISTRUST_UNCHECKED` or `POLICY_UNCHECKED`. Checking in full, on paths that end at an anchor too, would cost up to one signature check for each link on every handshake where something asks for the root, for a delegate that breaks
   its contract. The root rule stays: an anchor by name and key, or self-signed. The contract is in trust-managers.md, android.md, §10 residual 20, the guide and the KDoc.
-- 2026-12-29 (agent, #675; for the maintainer to confirm): **a verifier's throw while a named root is worked out is added to the findings when the verdict is made (B293).** The answer is lazy and asked from three places, the last of
+- 2026-12-29 (agent, #675; confirmed by the maintainer 2026-12-30): **a verifier's throw while a named root is worked out is added to the findings when the verdict is made (B293).** The answer is lazy and asked from three places, the last of
   them an exemption, after the other findings are collected. So the decision keeps it, and hands it on when another path is reported. It stands beside any that the walk met, as those stand beside each other. The shadow shares
   the decision, so it shows the finding also when only the enforced policy asked.
-- 2026-12-29 (agent, #646; for the maintainer to confirm): **beside a platform path set aside as not strict DER, only a clean confirmed path spares its dated root (B294).** The spec said so and the code let a confirmed path with a L1, L2 or
+- 2026-12-29 (agent, #646; confirmed by the maintainer 2026-12-30): **beside a platform path set aside as not strict DER, only a clean confirmed path spares its dated root (B294).** The spec said so and the code let a confirmed path with a L1, L2 or
   condition hit do it as well. The text is the strict side. In webpki a path with a revoked or distrusted certificate is a failed candidate like any other (`verify_cert.rs`, `build_chain_inner`: every such error goes on to the next
   one), and in mozilla::pkix too (`pkixbuild.cpp`: `CheckRevocation` and `IsChainValid`, which holds the distrust-after dates, both only record an error), so there a listed path never vouches for another. Neither uses a
   certificate that is not strict DER. upki has no such dates. Where every matcher answered, both readings reject under the presets, and differ only where the hit's rule is allowed or
   exempt. Where L1 or L2 could not be asked about the confirmed path in full, `DEFAULT`, which allows `ENGINE_ERROR`, now rejects such a chain for `NOT_DER`. A path past its date vouches only when it is confirmed, held in full and
   `Verdict.path`: `DISTRUST` also fires for one the platform refused, and that kept the platform's own root from being looked at.
-- 2026-12-29 (agent, #646; for the maintainer to confirm): **`DISTRUST_UNCHECKED` stays when `NOT_DER` or `PATH_BUDGET_EXCEEDED` takes the place of a path that fired it (B295).** §4.2 said that it does not fire with no path, while the
+- 2026-12-29 (agent, #646; confirmed by the maintainer 2026-12-30): **`DISTRUST_UNCHECKED` stays when `NOT_DER` or `PATH_BUDGET_EXCEEDED` takes the place of a path that fired it (B295).** §4.2 said that it does not fire with no path, while the
   code kept it, as onecrl.md §4 says of every rule already fired. The text changes. Dropping it was tried: under `STRICT` with `NOT_DER` allowed, a chain that ends at a preload certificate is rejected as unchecked, and a listed certificate
   that is not strict DER above it then made the chain accepted (`DistrustUncheckedTest`). A chain with no path from the start still does not fire it.
-- 2026-12-29 (agent, #646; for the maintainer to confirm): **the platform's own dated root adds `NOT_DER` and takes no other fired rule away (B296).** `NOT_DER` replaces the status of the path given up, and three things went with it: the rule of a spent
+- 2026-12-29 (agent, #646; confirmed by the maintainer 2026-12-30): **the platform's own dated root adds `NOT_DER` and takes no other fired rule away (B296).** `NOT_DER` replaces the status of the path given up, and three things went with it: the rule of a spent
   budget, the second search of onecrl.md §4 with a budget of its own, and CT, which judges a reported path alone. A policy that allows `NOT_DER`, `DISTRUST` and `DISTRUST_UNCHECKED` accepted what one of them rejected. Now the replaced status's rule
   stays, as `PARSE_FAILED` did, the search runs first, and CT judges the path given up. Keeping `PATH_BUDGET_EXCEEDED` as the status was the other way: it would have allowed the dated root under a policy that allows a spent budget, and changed
   nothing for CT. Both presets reject `NOT_DER`, so none of their verdicts changes.
   The promise is about rules that fire: an exemption still sees the final path, `NOT_DER` with no anchor, so a policy whose own exemption reads the status can accept what it rejected for the path replaced.
-- 2026-12-29 (agent, #679; for the maintainer to confirm): **`Finding` is not sealed, and `DiagnosticCode` holds only what a diagnostic can carry (B300).** Kotlin lets a `when` expression over a sealed class go without `else`, and such a `when` breaks when a
+- 2026-12-29 (agent, #679; confirmed by the maintainer 2026-12-30): **`Finding` is not sealed, and `DiagnosticCode` holds only what a diagnostic can carry (B300).** Kotlin lets a `when` expression over a sealed class go without `else`, and such a `when` breaks when a
   minor adds a subtype. A `when` statement may still name only some subtypes. webpki marks its `Error` `#[non_exhaustive]` for the same reason (`src/error.rs`). revokt's own check that each finding has a test factory was such a `when`, and is a test now. `CHANNEL_UNSET`, `CIO_ON_ANDROID`,
   `PLATFORM_TRUST_MISMATCH` and `STORAGE_UNSET` are names in the messages of `build()`, which throws, so no `PolicyDiagnostic` held one.
-- 2026-12-29 (agent, #679; for the maintainer to confirm): **the seams declare their checked exceptions, and no `DefaultImpls` class is published (B301).** `HttpFetcher.fetch` and `SeedOpener.open` declare `IOException`, as OkHttp's `Interceptor.intercept`
+- 2026-12-29 (agent, #679; confirmed by the maintainer 2026-12-30): **the seams declare their checked exceptions, and no `DefaultImpls` class is published (B301).** `HttpFetcher.fetch` and `SeedOpener.open` declare `IOException`, as OkHttp's `Interceptor.intercept`
   and `Call.execute` do, and not `Exception`: a Java fetcher turns an interrupt into an `InterruptedIOException`, as revokt's own fetchers do. The trust manager's checks and `PlatformTrust.verifiedChain` declare `CertificateException`.
   `sslContext()`, `defaultDelegate()` and `build()` declare nothing: a platform that cannot make a TLS context or a trust manager is no case an app handles, so they throw an `IllegalStateException` with the cause, as OkHttp throws an unchecked error there.
   Kotlin's `NO_COMPATIBILITY` mode leaves out the `DefaultImpls` classes, which serve callers compiled by an older compiler, and there are none.
-- 2026-12-29 (agent, #679; for the maintainer to confirm): **`CheckedHttpFetcher` is a public type whose one member is revokt's (B302).** Kotlin infers it for `if (a) OkHttpFetcher(client) else JdkHttpFetcher()`, and with the marker on the type a local variable
+- 2026-12-29 (agent, #679; confirmed by the maintainer 2026-12-30): **`CheckedHttpFetcher` is a public type whose one member is revokt's (B302).** Kotlin infers it for `if (a) OkHttpFetcher(client) else JdkHttpFetcher()`, and with the marker on the type a local variable
   or a list of the two did not compile in an app. A public class cannot hide its supertype, so the other way was to drop the type and put the check on `HttpFetcher` itself, where every app's fetcher would show it. Java sees the member. Hidden with `@JvmSynthetic`, a Java class that
   implements the type compiles without it and fails in `build()` with an `AbstractMethodError`, so it stays visible, and the KDoc says not to implement the type.
-- 2026-12-29 (agent, #679; for the maintainer to confirm): **the test oracle is testing API as a whole, and Java no longer reaches revokt's own constructors and two members of `AnchorSnapshot` (B303).** `SymVerifier`, `ReferenceWalker`, `RecordedFixture` and their helpers follow revokt's walker and will change with it, and testing.md
+- 2026-12-29 (agent, #679; confirmed by the maintainer 2026-12-30): **the test oracle is testing API as a whole, and Java no longer reaches revokt's own constructors and two members of `AnchorSnapshot` (B303).** `SymVerifier`, `ReferenceWalker`, `RecordedFixture` and their helpers follow revokt's walker and will change with it, and testing.md
   now names them: it spoke of the members it describes, and these are not among them. `AnchorSnapshot.createdMillis` and `preloadGenerationId` are read by revokt alone: the first is `internal`, the second,
   which revokt-jsse reads, is `@JvmSynthetic`. A Kotlin `internal` constructor is public in the class file and missing from the API dump, so the constructors of the builders, `SeedSource`, `RevoktTrustManager` and the fetchers that only revokt calls are private. `id` and `sha256` stay, since a path builder can keep what it parsed
   under them, as `PkixPathBuilderFallback` does. The whole type is internal since B306.
@@ -3183,29 +3183,31 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   and the exemptions guide shows them. `rejectedUnderEnforce` read as "the connection was blocked", which is untrue for an event of `Revokt.evaluate`. The event has its verdict and its enforcement, and the KDoc says what they mean together.
 - 2026-12-30 (maintainer, #679): **the platform trust seam is internal (B306).** The maintainer decided: `PlatformTrust`, `PathBuilderFallback`, `PkixPathBuilderFallback`, `AnchorSnapshot`, `SystemAnchors`, `JvmPlatformTrust`, `AndroidPlatformTrust` and the builder's `platformTrust` are
   `@RevoktInternalApi`, as `revocationEngine` is. An app needs none of them: revokt detects the platform, and an app with other roots passes its own trust manager. `pkixFallback(enabled)` stays public. Making the seam public later breaks nobody.
-- 2026-12-29 (agent, #681; for the maintainer to confirm): **the Android chain cleaner ends the path at a self-signed anchor, whatever its basic constraints say (B322).** B45 adopted OkHttp 5's basic-constraints check as one that only keeps a presented end-entity
+- 2026-12-29 (agent, #681; confirmed by the maintainer 2026-12-30): **the Android chain cleaner ends the path at a self-signed anchor, whatever its basic constraints say (B322).** B45 adopted OkHttp 5's basic-constraints check as one that only keeps a presented end-entity
   certificate from signing the leaf, and took OkHttp 4.12 to agree wherever the signers are CAs. Neither holds. OkHttp 5 also asks it of the trusted root's own signature, so a root of `pathLenConstraint` 0 over a self-issued key rollover certificate or an
   intermediate, or one without basicConstraints, fails it. The cleaner then finds the same root again and appends it until it throws, and the 3-arg call refuses a chain that the delegate accepted and OkHttp 4.12 cleans. The limit does not bind there: revokt's walker, like webpki, does not apply an anchor's basicConstraints either (W7), and the delegate accepted the presented chain. It did not necessarily accept it by the path returned: the cleaner builds its own, by names and signatures and
   without dates, so with two certificates for one name and key it may return the other one. That is so of every path the cleaner makes, and in OkHttp. A second call to the delegate would not settle it, since a plain delegate may again build another path. So revokt returns the path with the root once. This is the one place where the cleaner is looser than OkHttp 5. The check on presented signers stays,
   so an end entity still signs nothing into the path.
-- 2026-12-29 (agent, #681; for the maintainer to confirm): **a name is charged only for the subtrees of its own form, and the comparison bound stays (B321).** One honest chain spent the 250,000 comparisons: 500 dNSNames, each in one of 500 permitted subtrees, are exactly
+- 2026-12-29 (agent, #681; confirmed by the maintainer 2026-12-30): **a name is charged only for the subtrees of its own form, and the comparison bound stays (B321).** One honest chain spent the 250,000 comparisons: 500 dNSNames, each in one of 500 permitted subtrees, are exactly
   250,000, and the leaf's subject, a directoryName, was charged for each subtree although no dNSName subtree can match it. webpki charges those too (`subject_name/mod.rs`: the charge comes before the forms are compared), so it refuses this chain; mozilla::pkix has no bound. The
   names and the subtrees are now held by form, so a pair of two forms is never visited, and there is no uncharged comparison work; the grouping is linear in the names, and a fallback path's names are grouped only when an issuer has constraints. Skipping such a pair uncharged in the old loop would have let a server make the walk skip without limit. The bound itself
   stays: it is what keeps a server's own names and constraints from costing CPU without limit, and past it no path is known, so allowing would let a server choose to go unchecked. Corrected with it: goal 3, §10 residual 4 and the reason B139 gives, which said that only junk
   reaches a budget. 501 dNSNames under 500 dNSName subtrees still do, in an honest chain. Declined: ending the loop at the first permitted match, which neither reference does and which would let a malformed subtree after it pass.
-- 2026-12-29 (agent, #681; for the maintainer to confirm): **with no path, CRLite is asked about the leaf under each presented key, and only `REVOKED` under a key that signed it counts (B320).** `DEFAULT` allows `NO_ISSUER`, and step 7 had no
+- 2026-12-29 (agent, #681; confirmed by the maintainer 2026-12-30): **with no path, CRLite is asked about the leaf under each presented key, and only `REVOKED` under a key that signed it counts (B320).** `DEFAULT` allows `NO_ISSUER`, and step 7 had no
   key to ask about there, so the leaf's revocation was not looked up although its issuer was presented. B180 already tests the presented certificates by L1 and L2 on that status, for the same reason. webpki (and upki behind it) and Firefox have no such case: a chain with no path fails
   there, so nothing is left to look up. The signature decides which key is the issuer's, since a filter's answer for a key and a serial that do not belong together says nothing. The filter is asked first because it is cheap and a revocation is rare: a leaf that is not
   revoked costs no verification, and the bound is 7 of each. Accepted: a server that presents its issuer under an encoding of the key that Mozilla did not index can get a false `REVOKED`, since the signature verifies under both. That takes no path, that
   encoding and an arbitrary answer at once, and a found path has the same residual (§10 residual 14). Other answers are not findings, so `STRICT` and a policy that rejects `NOT_ENROLLED` or `NO_SCTS` say what they said. `STRICT` with an exemption for `NO_ISSUER` now rejects a revoked leaf as well, since `REVOKED` is not
   exemptable. Not covered, and stated in §10 residual 15: an issuer that is not presented or that the parser rejects, and a signature the verifier refuses. Declined: trying the snapshot's anchors too, a query for each of about 150 keys for a leaf an anchor issued directly.
-- 2026-12-30 (agent, #155; for the maintainer to confirm): **the 18 composite ML-DSA OIDs are a key family of their own (B330).** RFC 10073 (November 2026) and IANA's registry fix them as `1.3.6.1.5.5.7.6.37` to `.54`, one OID for the key and the signature. §3 already gave composites the rule "key OID equals signature OID",
+- 2026-12-30 (agent, #155; confirmed by the maintainer 2026-12-30): **the 18 composite ML-DSA OIDs are a key family of their own (B330).** RFC 10073 (November 2026) and IANA's registry fix them as `1.3.6.1.5.5.7.6.37` to `.54`, one OID for the key and the signature. §3 already gave composites the rule "key OID equals signature OID",
   but `KeyFamily` had them as unknown, which fits everything. All 18 are mapped, those with a brainpool curve or Ed448 too, since the family says what a key can have made and not what the provider verifies. The order of candidates changes, and one answer: with no path (B180), an RSA or EC anchor on the OneCRL, the CRLSet or the denylist
   no longer counts as the possible issuer of a certificate under a composite signature that the verifier could not decide. Such a key cannot make that signature, as an EC key cannot make an RSA one. OIDs of earlier drafts stay unknown.
-- 2026-12-30 (agent, #270; for the maintainer to confirm): **the settings audit reads the merge settings through GraphQL, and only the bypass list may go unread (B340).** REST gives the seven merge settings only to a token with contents: write, so the audit's token, which has Administration: read,
+- 2026-12-30 (agent, #270; confirmed by the maintainer 2026-12-30): **the settings audit reads the merge settings through GraphQL, and only the bypass list may go unread (B340).** REST gives the seven merge settings only to a token with contents: write, so the audit's token, which has Administration: read,
   got null for each, and the audit reported a difference every week. A wider token would let a weekly job write to the repository in order to read it. GraphQL gives them to any token that can read the repository. So a merge setting that comes back null is now a difference with or without
   `RULESETS_AUDIT_TOKEN`, also when the committed file holds null too.
-- 2026-12-30 (agent, #162; for the maintainer to confirm): **a §9 row whose tests cover only some of its columns is listed "in part" and not counted (B341).** `specStatus` ticked a row as soon as any test carried its id, so a row with the walk alone read as done. Such a test now says `(<id>, part)` in its name.
+- 2026-12-30 (agent, #162; confirmed by the maintainer 2026-12-30): **a §9 row whose tests cover only some of its columns is listed "in part" and not counted (B341).** `specStatus` ticked a row as soon as any test carried its id, so a row with the walk alone read as done. Such a test now says `(<id>, part)` in its name.
   That is (aq), (ar) and (as) today: their walk is checked, and their status and reason with the fallback disabled, but not their path fields and verdict. The count goes from 88 to 85 once, as a correction; the ratchet holds from there. Reading the columns from the tests themselves would have needed a table of columns for each row, to be kept by hand.
-- 2026-12-30 (agent, #239; for the maintainer to confirm): **the previous Conscrypt of the matrix is 2.9.0, not 2.8.0 (B350).** §9.2 names the current and the previous minor. Its roll rule, "keep the old until its support ends", would add 2.8.0 as a third, which the
+- 2026-12-30 (agent, #239; confirmed by the maintainer 2026-12-30): **the previous Conscrypt of the matrix is 2.9.0, not 2.8.0 (B350).** §9.2 names the current and the previous minor. Its roll rule, "keep the old until its support ends", would add 2.8.0 as a third, which the
   build does not wire, and Conscrypt states no support period. 2.8.0 stays on the classpath of the Android unit tests, where Robolectric 4.18 brings it. The maintainer approved the key `3EC80CAD1A3D50AFBBEFC136C2B98E64C61147AC` for 2.9.0 and 2.10.0, and tag `v9` of revokt-corpus.
+- 2026-12-30 (maintainer): **the 114 entries marked "confirmed by the maintainer 2026-12-30" are confirmed as built.** They carried "for the maintainer to confirm" until then. Eight that an app can notice were put one by one: B182, B200, B211, B255, B288, B290, B292 and B320.
+  Six more stay open, since their marks are worded differently and were left out of the count the maintainer was given: B92, B193, B194, B195, B196 and B198.
