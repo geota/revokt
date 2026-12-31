@@ -1145,7 +1145,8 @@ release wrote keeps its answers in later ones (`ExemptionGoldenTest`). The forma
 The name-constraint comparisons of one walk, and of one fallback path, are bounded at 250,000, webpki's
 `name_constraint_comparisons`: one per name and subtree of its form, and one more per AVA pair a directoryName comparison
 compares (fixture (as), "the comparison budget shared by two candidates"; `DecideFallbackTest`). A name is never compared with a subtree of
-another form, a pair that has zero comparison charges (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
+another form, a pair that has zero comparison charges (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). A comparison reads no more of the longer of a name and a subtree than of the shorter, or the
+253 octets of a DNS name (`PkixNamesTest`), and a walk checks one candidate against one certificate once, charging each path that meets it as if it were checked again (`ReconstructTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
 budget, as webpki counts it: spending it ends the walk `Budget(EXPLORATION_BUDGET)`, as `MAX_EXPLORED` does.
 
 **Flow**
@@ -1871,8 +1872,14 @@ Resident sizes per channel, the `start()` load times measured on ART, and what b
 [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage); `StoreLoadTimeTest` measures the same
 shapes on HotSpot.
 
-Baseline Profile covering the decoder, seed verification, the TBS parser, the walker and `evaluate`,
-with `androidx.profileinstaller` as `api`. `INITIAL_DATA_WAIT_<CHANNEL>` from a physical ARM device at API
+**Baseline Profile** (`revokt-android`, `src/main/baseline-prof.txt`): what `start()` and a process's first handshakes
+run, as rules for whole packages: the decoder, seed and store loading, signature verification, the TBS parser, the
+walker, `evaluate` and the trust manager. The packages `engine.fetch`, `engine.crlset`, `jsse.fetch` and `android.fetch`
+are left out, and so are the OkHttp and Ktor bindings; a class about fetching or CRLSets in a profiled package is in it. The
+app's build puts the profile in the APK, and `androidx.profileinstaller`, which is `api`, hands it to ART where the installer
+of the app did not. Every package is in the profile or left out by name (`BaselineProfileTest`).
+
+`INITIAL_DATA_WAIT_<CHANNEL>` from a physical ARM device at API
 28 without a profile, including the `start()` anchor build, with a ceiling; on the JVM both constants
 are a fixed 2 s.
 
