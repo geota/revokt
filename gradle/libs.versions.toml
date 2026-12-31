@@ -47,6 +47,9 @@ androidx-lifecycle = "2.11.0"
 # WorkManager (spec §3 revokt-android-work, B38): the worker's runtime, api there, and work-testing for
 # RevoktSyncWorkerTest's WorkManagerTestInitHelper (test-plan.md). 2.12.0, 2026-09-23, the newest stable.
 androidx-work = "2.12.0"
+# The installer of the Baseline Profile revokt-android ships (spec §3 "Dependency scopes", §6.4), api there. 1.4.0, the
+# version AndroidX itself resolves in this build.
+androidx-profileinstaller = "1.4.0"
 robolectric = "4.18"
 # androidx.test's runner (#385, maintainer-approved 2026-12-03, androidTestImplementation only): AndroidJUnitRunner for
 # the emulator matrix's instrumented tests. 1.7.0 (2025-07-30), the newest stable; its monitor 1.8.0 is Robolectric's.
@@ -97,6 +100,7 @@ ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "kto
 # revokt-ktor-java (#376, spec §3): the engine its adapter wires, api there.
 ktor-client-java = { module = "io.ktor:ktor-client-java", version.ref = "ktor" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "androidx-lifecycle" }
+androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "androidx-profileinstaller" }
 androidx-work-runtime = { module = "androidx.work:work-runtime", version.ref = "androidx-work" }
 androidx-work-testing = { module = "androidx.work:work-testing", version.ref = "androidx-work" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }

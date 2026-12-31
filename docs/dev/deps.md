@@ -330,7 +330,8 @@ trusted for `^androidx\..*` in AndroidX's `gradle/verification-metadata.xml` (`a
 to exact versions: see "Expired and expiring keys"); and
 `A5F483CD733A4EBAEA378B2AE88979FB9B30ACF2` (2023-02-15, expired 2026-02-14) now trusts exactly `androidx.annotation`
 `annotation` and `annotation-jvm` 1.9.1 and `androidx.profileinstaller` `profileinstaller` 1.4.0, the files it signed
-on 2024-10-22 and 2024-09-12. Gradle's verification reads no key expiry or signature time, so an expired key trusted
+on 2024-10-22 and 2024-09-12. #387 adds the `.module` files of `annotation` and `annotation-jvm` 1.8.1, which `profileinstaller` 1.4.0
+names: signed 2024-07-11, checked with `gpg --verify` against Google's published key. Gradle's verification reads no key expiry or signature time, so an expired key trusted
 for a whole group would pass any later file it, or a leaked copy of it, signed: the version pin is the only limit. Checked by `gpg --verify` of the
 `dl.google.com` `.asc` signatures for the 18 jars, AARs and `.module` files of `lifecycle-*` 2.11.0, `annotation` 1.9.1,
 `collection` 1.5.0, `core-viewtree` 1.0.0 and `profileinstaller` 1.4.0, each under the subkey named, whose SHA-256s
@@ -412,7 +413,7 @@ then:
 - **`settings.gradle.kts` is a protected path too**: its `exclusiveContent` filter is what makes `dev.revokt` resolve
   only from `mavenLocal()`, which the trusted-artifact entry for `dev.revokt` relies on.
 
-Recorded 2026-12-03: 637 files in 377 components, 65 trusted keys pinned to 344 components (62 primary keys in the keyring). `gpg --verify` of every
+Recorded 2026-12-03, with `profileinstaller` 1.4.0 and the `annotation-jvm` 1.8.1 it names added 2026-12-31 (#387; the key and the SHA-256s are the root metadata's): 640 files in 379 components, 65 trusted keys pinned to 346 components (62 primary keys in the keyring). `gpg --verify` of every
 signed file's `.asc`, against the key as above, gave a good signature, and each file's SHA-256 matches the recorded one.
 53 of the keys are fingerprints the root metadata already trusts, checked when they were added (the tables above);
 here each trusts only the versions it signs in this build. The 12 new ones are each in AndroidX's
