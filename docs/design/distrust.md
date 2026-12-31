@@ -245,7 +245,7 @@ Needs evaluation.md §9 first.
 
 ## 10. Open decisions
 
-Each recommended answer was taken (B199 to B203, for the maintainer to confirm).
+Each recommended answer was taken (B199 to B203, confirmed by the maintainer 2026-12-30).
 
 1. **Whose dates.** Mozilla's (recommended). Chrome's are signed and arrive fast, but need verified SCTs, assume
    Chrome's own store, and constrain 44 roots, some undated at Mozilla. SCT dates wait for the CT design.
