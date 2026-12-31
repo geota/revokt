@@ -179,9 +179,7 @@ internal class CrlSetSync(
         Attempt(nowMillis.also { fatal = null }).run().also {
             // Only this attempt's own success, written to updater.json, lets the due-time gate skip again (spec §5.1):
             // never a timestamp that merely equals now.
-            val stopReason = it.result.stopReason
-            val succeeded = stopReason == null || stopReason == SyncStopReason.ROLLBACK_REFUSED
-            if (succeeded && it.updater != null) servedNoLive = false
+            if (UpdaterTransitions.succeeded(it.result.stopReason) && it.updater != null) servedNoLive = false
         }
 
     /**

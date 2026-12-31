@@ -853,7 +853,8 @@ tests; **live checks** are informational.
   - `SyncGateTest` (§5.1 "The due-time gate", §6.5 `datasetLastSuccessAtMillis`; a fake clock, a fixed random source and
     `JvmStorage`): `INSTALLED`, `UNCHANGED` and `SKIPPED` with `ROLLBACK_REFUSED` write `datasetLastSuccessAtMillis` at
     the sync's clock read, in the write that sets `datasetLastAttemptAtMillis`, and `SKIPPED` with `BACKOFF` and
-    `FAILED` leave it; with no fetching source, a seed re-check that ends `INSTALLED` or `UNCHANGED` writes it beside
+    `FAILED` leave it; after a fall back to the previous, a `FAILED` sync at the very time of the stored success leaves
+    the next trigger due (another dataset's too, `DatasetStartTest`); with no fetching source, a seed re-check that ends `INSTALLED` or `UNCHANGED` writes it beside
     the attempt in one `updater.json` write, and a worker's or observer's re-check within the interval is skipped, the
     seed archive not opened; with a `seedFormat` 2 seed and no fetching source (`OneCrlSeedRuntimeTest`), a re-check
     whose `ONECRL` part fails beside `CRLITE`'s success → the retry within the interval is due and installs the part,

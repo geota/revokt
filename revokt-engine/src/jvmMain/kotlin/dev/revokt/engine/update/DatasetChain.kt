@@ -305,12 +305,12 @@ internal class DatasetChain(
         countedFailures.clear()
     }
 
-    /** A sync wrote this dataset's `datasetLastSuccessAtMillis` at [nowMillis] in [written]: the gate may skip again. */
-    fun noteSuccess(
-        nowMillis: Long,
-        written: UpdaterRecord,
-    ) {
-        if (written.datasetLastSuccessAtMillis == nowMillis) servedNoLive = false
+    /**
+     * A sync that succeeded wrote this dataset's `datasetLastSuccessAtMillis`: the gate may skip again. The caller
+     * knows it from the outcome, never from a stored time that equals now.
+     */
+    fun noteSuccess() {
+        servedNoLive = false
     }
 
     private companion object {

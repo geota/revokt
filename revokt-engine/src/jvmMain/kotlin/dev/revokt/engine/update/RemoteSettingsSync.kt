@@ -165,7 +165,9 @@ internal class RemoteSettingsSync(
         val result: SyncResult,
         val run: DatasetRun?,
         val threw: Boolean,
-    )
+    ) {
+        val succeeded: Boolean get() = UpdaterTransitions.succeeded(result.stopReason)
+    }
 
     private inner class SyncPass(
         private val now: Long,
@@ -223,7 +225,12 @@ internal class RemoteSettingsSync(
             val records = loaded.values.filterNotNull().map { it.record }
             val backoffs = listOfNotNull(listing?.backoffMillis) + ordered.mapNotNull { it.run?.serverBackoffMillis }
             val written = writeAll(ordered, records, backoffs.maxOrNull())
-            return SyncRun(result(ordered), storeFailures + ordered.sumOf { it.run?.storeFailures ?: 0 }, written)
+            return SyncRun(
+                result(ordered),
+                storeFailures + ordered.sumOf { it.run?.storeFailures ?: 0 },
+                written,
+                succeeded = written != null && ordered.first().succeeded,
+            )
         }
 
         /**
@@ -323,7 +330,7 @@ internal class RemoteSettingsSync(
                 // An install wrote its record at the flip: written again only when the source's fields changed.
                 val kept = if (run.written && next == record) record else write(e.dataset, next)
                 (kept ?: record.takeIf { run.written })?.let {
-                    e.dataset.noteSuccess(now, it)
+                    if (e.succeeded) e.dataset.noteSuccess()
                     // CRLite's seed gate is the runtime's (it reads the first record below); each other dataset's its own.
                     if (e.dataset.dataset != Dataset.CRLITE) e.dataset.openSeedGate(it)
                 }

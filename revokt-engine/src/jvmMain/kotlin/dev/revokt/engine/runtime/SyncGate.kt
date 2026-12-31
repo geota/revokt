@@ -103,13 +103,10 @@ internal class SyncGate(
         }
 
     /**
-     * Clears [servedNoLive] once a sync has written `datasetLastSuccessAtMillis` at [nowMillis]: [written] is the
-     * `updater.json` the sync wrote, a fetching sync's or the seed re-check's (null: none).
+     * Clears [servedNoLive]: a sync that succeeded, a fetching one or the seed re-check, wrote CRLite's
+     * `datasetLastSuccessAtMillis`. The caller knows it from the outcome, never from a stored time that equals now.
      */
-    fun noteSuccess(
-        nowMillis: Long,
-        written: UpdaterRecord?,
-    ) {
-        if (written?.datasetLastSuccessAtMillis == nowMillis) servedNoLive = false
+    fun noteSuccess() {
+        servedNoLive = false
     }
 }

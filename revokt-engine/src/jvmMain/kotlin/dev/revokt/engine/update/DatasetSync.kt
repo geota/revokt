@@ -57,11 +57,13 @@ import okio.ByteString.Companion.toByteString
  * One sync's [result], what it added to `storeFailures` (spec §6.5), for the loader to count, and the `CRLITE`
  * `updater.json` record it wrote ([updater]; null when it wrote none: its read or its write threw), which the schedule
  * reads the source's `backoffUntilMillis` and the seed `STALE` gate from (#147), so it never reads the store again.
+ * [succeeded] when that dataset's own part did not fail and its record was written, whatever the whole [result] says.
  */
 internal class SyncRun(
     val result: SyncResult,
     val storeFailures: Int,
     val updater: UpdaterRecord? = null,
+    val succeeded: Boolean = false,
 ) {
     override fun toString(): String = "SyncRun($result, storeFailures=$storeFailures, updater=$updater)"
 }
@@ -206,11 +208,8 @@ internal abstract class DatasetSync(
      */
     fun openSeedGate(written: UpdaterRecord) = snapshot.openSeedGate(dataset, written)
 
-    /** [DatasetChain.noteSuccess]: a sync wrote `datasetLastSuccessAtMillis` at [nowMillis], so the gate may skip. */
-    fun noteSuccess(
-        nowMillis: Long,
-        written: UpdaterRecord,
-    ) = chain.noteSuccess(nowMillis, written)
+    /** [DatasetChain.noteSuccess]: a sync wrote its own `datasetLastSuccessAtMillis`, so the gate may skip. */
+    fun noteSuccess() = chain.noteSuccess()
 
     /**
      * Load's steps 3 and 4 for [stored], a generation of this dataset that passed steps 1 and 2, and what the snapshot

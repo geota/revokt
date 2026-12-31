@@ -357,7 +357,8 @@ internal class OneCrlSeedStep(
             }
         }
         val load = loader.load(nowMillis, sync = true, read = read)
-        load.written?.let { chain.noteSuccess(nowMillis, it) }
+        // Every record a re-check writes holds its success.
+        if (load.written != null) chain.noteSuccess()
         return Dataset.ONECRL to load
     }
 

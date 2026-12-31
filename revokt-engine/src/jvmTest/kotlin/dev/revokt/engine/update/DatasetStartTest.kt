@@ -411,6 +411,21 @@ internal class DatasetStartTest : MultiDatasetFixture() {
     }
 
     @Test
+    fun `a dataset's failed sync at the very time of its last success keeps every trigger due`() {
+        installTwice()
+        val at = ts + 3 * hour
+        for (s in listOf(store, oneCrlStore, preloadStore)) {
+            s.writeUpdater(record(s).copy(datasetLastSuccessAtMillis = at), at)
+        }
+        val restarted = runtime(failing(), oneCrlPlaces = { it.lastModified != ts + hour })
+        // The start task's own first sync fails.
+        restarted.startTask(loadSeed = false) { at }
+        assertEquals(at, entry(oneCrlStore).lastAttemptAtMillis)
+        assertEquals(1, entry(oneCrlStore).consecutiveFailures)
+        assertNull(restarted.skipUntilMillis(at + hour), "ONECRL serves its previous")
+    }
+
+    @Test
     fun `a re-read counts a failed candidate once until the dataset resolves`() {
         installTwice()
         val layout = StoreLayout(storage, Dataset.INTERMEDIATES, null, places = { it.lastModified != ts + hour })
