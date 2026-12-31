@@ -7,6 +7,7 @@ import dev.revokt.engine.parse.DerException
 import dev.revokt.engine.parse.DerReader
 import dev.revokt.engine.parse.HeaderSite
 import dev.revokt.engine.parse.ParseContext
+import dev.revokt.engine.parse.Span
 
 /**
  * mozilla::pkix's `MatchPresentedDirectoryNameWithConstraint` for a permitted subtree (`pkixnames.cpp` 1405–1492 at
@@ -81,15 +82,30 @@ internal object DirectoryNameConstraint {
         }
     }
 
-    /** One `AttributeTypeAndValue`: its type OID's content, and its value's identifier octet and content. */
+    /**
+     * One `AttributeTypeAndValue` of the Name [b]: its type OID's content, and its value's identifier octet and content.
+     * [matches] copies neither, since a value has no length limit of its own.
+     */
     internal class Ava(
-        val type: ByteArray,
+        private val b: ByteArray,
+        private val typeSpan: Span,
         val tag: Int,
-        val value: ByteArray,
+        private val valueSpan: Span,
     ) {
+        val type: ByteArray get() = typeSpan.bytes(b)
+        val value: ByteArray get() = valueSpan.bytes(b)
+
+        private fun same(
+            span: Span,
+            other: ByteArray,
+            otherSpan: Span,
+        ): Boolean =
+            span.length == otherSpan.length &&
+                (0 until span.length).all { b[span.start + it] == other[otherSpan.start + it] }
+
         fun matches(other: Ava): Boolean =
-            type.contentEquals(other.type) &&
-                value.contentEquals(other.value) &&
+            same(typeSpan, other.b, other.typeSpan) &&
+                same(valueSpan, other.b, other.valueSpan) &&
                 (tag == other.tag || setOf(tag, other.tag) == UTF8_OR_PRINTABLE)
 
         companion object {
@@ -104,7 +120,7 @@ internal object DirectoryNameConstraint {
                 val type = r.read(OBJECT_IDENTIFIER, SITE)
                 val value = r.readAny(SITE)
                 r.requireEnd("AttributeTypeAndValue")
-                return Ava(type.content.bytes(b), value.tag, value.content.bytes(b))
+                return Ava(b, type.content, value.tag, value.content)
             }
         }
     }
@@ -115,40 +131,37 @@ internal object DirectoryNameConstraint {
  * `IsValidRFC822Name` (1519–1572) and `MatchPresentedRFC822NameWithReferenceRFC822Name` (1576–1651).
  */
 internal object Rfc822NameConstraint {
-    private const val AT = '@'.code.toByte()
     private const val ATEXT_SYMBOLS = "!#$%&'*+-/=?^_`{|}~"
 
     /**
      * Whether [presented], a mailbox, is within the subtree [constraint]; null when either is malformed, which fails
-     * closed. A presented mailbox must be [valid]. A constraint with an `@` is one mailbox: it must be valid too, and
+     * closed. A presented mailbox must be valid ([domain]). A constraint with an `@` is one mailbox: it must be valid too, and
      * matches when the two are equal ignoring ASCII case. One without is a host: the presented mailbox's domain must
      * match it as a dNSName constraint would, except that a constraint without a leading dot matches that host only,
      * not its subdomains (`AllowDotlessSubdomainMatches::No`); an empty constraint matches every mailbox.
      */
     fun matches(
-        presented: ByteArray,
-        constraint: ByteArray,
+        presented: PresentedName.Rfc822,
+        constraint: PresentedName.Rfc822,
         excluded: Boolean,
     ): Boolean? {
-        if (!valid(presented)) return null
-        if (AT in constraint) {
-            if (!valid(constraint)) return null
-            return presented.size == constraint.size &&
-                presented.indices.all {
-                    DnsNameConstraint.lower(presented[it]) ==
-                        DnsNameConstraint.lower(constraint[it])
-                }
+        val domain = presented.domain ?: return null
+        val host = constraint.address
+        if (!constraint.hasAt) {
+            return DnsNameConstraint.matches(domain, host, excluded, presentedWildcards = false, dotless = false)
         }
-        val domain = presented.copyOfRange(presented.indexOf(AT) + 1, presented.size)
-        return DnsNameConstraint.matches(domain, constraint, excluded, presentedWildcards = false, dotless = false)
+        if (constraint.domain == null) return null
+        val mailbox = presented.address
+        return mailbox.size == host.size &&
+            mailbox.indices.all { DnsNameConstraint.lower(mailbox[it]) == DnsNameConstraint.lower(host[it]) }
     }
 
     /**
      * `IsValidRFC822Name`: a local part of dot-separated atoms of RFC 2822 `atext` (letters, digits and
      * `` !#$%&'*+-/=?^_`{|}~ ``), no atom empty and no quoted string; then `@`; then a valid presented DNS ID with no
-     * wildcard.
+     * wildcard, which is returned. Null when [address] is not that.
      */
-    fun valid(address: ByteArray): Boolean {
+    fun domain(address: ByteArray): ByteArray? {
         var startOfAtom = true
         for (i in address.indices) {
             val c = address[i].toInt() and 0xff
@@ -158,22 +171,22 @@ internal object Rfc822NameConstraint {
                 }
 
                 c == '.'.code -> {
-                    if (startOfAtom) return false
+                    if (startOfAtom) return null
                     startOfAtom = true
                 }
 
                 c == '@'.code -> {
-                    if (startOfAtom) return false
+                    if (startOfAtom) return null
                     val domain = address.copyOfRange(i + 1, address.size)
-                    return DnsNameConstraint.valid(domain, constraintRole = false, wildcards = false)
+                    return domain.takeIf { DnsNameConstraint.valid(it, constraintRole = false, wildcards = false) }
                 }
 
                 else -> {
-                    return false
+                    return null
                 }
             }
         }
-        return false
+        return null
     }
 
     private fun atext(c: Int): Boolean =

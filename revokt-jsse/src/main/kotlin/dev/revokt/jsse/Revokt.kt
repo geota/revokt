@@ -288,7 +288,8 @@ public class Revokt private constructor(
 
     /**
      * The setters' lock (spec §4): the [enforcement], [policy] and [shadowPolicy] setters take it, so the three
-     * serialise, each validating and publishing its pair under it; [start] takes it to read and validate the pair it
+     * serialise. The first two validate and publish their pair under it; [shadowPolicy]'s publishes under it, and
+     * validates and logs after. [start] takes it to read and validate the pair it
      * starts with, inside the factory lock and never the other way round.
      */
     private val setterLock = Any()
@@ -333,10 +334,10 @@ public class Revokt private constructor(
     public var shadowPolicy: RevoktPolicy?
         get() = shadow
         set(value) {
-            synchronized(setterLock) {
-                warnShadow(value)
-                shadow = value
-            }
+            synchronized(setterLock) { shadow = value }
+            // Not under the lock: the logger is consumer code, and one that takes the factory lock would wait for a
+            // start() that waits for this one.
+            warnShadow(value)
         }
 
     /**

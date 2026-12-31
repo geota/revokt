@@ -28,6 +28,7 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.jupiter.api.Timeout
 import java.security.cert.X509Certificate
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 import kotlin.test.AfterTest
@@ -245,6 +246,26 @@ class ShadowPolicyTest {
         assertTrue(shadowWarnings().isNotEmpty())
     }
 
+    @Test
+    fun `the setter logs without its lock, so a start elsewhere ends while the logger runs`() {
+        val self = AtomicReference<Revokt>()
+        val ended = AtomicReference<Boolean>()
+        val builder = builder()
+        builder.logger =
+            RevoktLogger { _, message, _ ->
+                val revokt = self.get()
+                if (revokt != null && message.startsWith("shadowPolicy: ") && ended.get() == null) {
+                    val starter = thread(isDaemon = true) { revokt.start() }
+                    starter.join(START_WAIT_MILLIS)
+                    ended.set(!starter.isAlive)
+                }
+            }
+        val revokt = builder.open()
+        self.set(revokt)
+        revokt.shadowPolicy = RevoktPolicy.STRICT
+        assertEquals(true, ended.get(), "start() waited for the logger")
+    }
+
     @Suppress("InjectDispatcher") // Injected into the builder: the configuration under test.
     @Test
     fun `a shadow's diagnostics are its own - configuration-only codes are not logged for it`() {
@@ -257,5 +278,10 @@ class ShadowPolicyTest {
         assertTrue(lines.isNotEmpty())
         assertTrue(lines.none { DiagnosticCode.IO_DISPATCHER_UNCONFINED.name in it }, "$lines")
         assertTrue(lines.any { DiagnosticCode.NO_DATA_REJECTS_WITHOUT_LOCAL_DATA.name in it }, "$lines")
+    }
+
+    private companion object {
+        /** Long enough for a start without data on a loaded host. */
+        const val START_WAIT_MILLIS = 10_000L
     }
 }
