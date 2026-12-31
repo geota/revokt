@@ -615,7 +615,8 @@ tests; **live checks** are informational.
   (`PkixNamesTest`), and a fallback path is checked with the same forms; a sub-CA name-constrained to `attacker.example`
   certifying a recovered key → `UNANCHORED`; an anchor's nameConstraints refusing the leaf → `UNANCHORED`; a wildcard
   `*.leaf.example` → `Found` under permitted `leaf.example`, refused under `a.leaf.example`; a leaf subjectAltName that
-  does not read → `ALL_CANDIDATES_INVALID`; 500 names, each in one of 500 subtrees of its own → `Found`, the subject compared with none; 500 names against 501 subtrees → `Budget`; 300 names
+  does not read → `ALL_CANDIDATES_INVALID`; 500 names, each in one of 500 subtrees of its own → `Found`, the subject compared with none;
+  a mailbox, a subject or a subtree of 245,000 octets, met by thousands of the other side → checked within 10 s (`PkixNamesTest`); 500 names against 501 subtrees → `Budget`; 300 names
   against two candidates of 501 subtrees each, neither past 250,000 alone → `Budget`, each
   `PATH_BUDGET_EXCEEDED(EXPLORATION_BUDGET)`.
   (at) (M2, §7.4 "The walk") the leaf presented alone, its issuer I only in the preload, I under snapshot root R →

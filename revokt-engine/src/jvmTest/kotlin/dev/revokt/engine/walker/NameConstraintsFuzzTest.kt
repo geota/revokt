@@ -128,7 +128,7 @@ class NameConstraintsFuzzTest {
             val b = rest.copyOfRange(half, rest.size)
             for (excluded in listOf(false, true)) {
                 DnsNameConstraint.matches(a, b, excluded)
-                Rfc822NameConstraint.matches(a, b, excluded)
+                Rfc822NameConstraint.matches(PresentedName.Rfc822(a), PresentedName.Rfc822(b), excluded)
             }
             val unlimited = ComparisonBudget { true }
             var used = 0
@@ -151,9 +151,11 @@ class NameConstraintsFuzzTest {
             check(
                 DirectoryNameConstraint.permits(a, TestDer.seq(), unlimited) != NameMatch.NO,
             ) { "outside the empty Name" }
-            if (Rfc822NameConstraint.valid(a)) {
+            val mailbox = PresentedName.Rfc822(a)
+            if (mailbox.domain != null) {
                 check(a.count { it == '@'.code.toByte() } == 1) { "a valid mailbox without exactly one @" }
-                check(Rfc822NameConstraint.matches(a, a, excluded = false) == true) { "a mailbox outside itself" }
+                val inside = Rfc822NameConstraint.matches(mailbox, mailbox, excluded = false)
+                check(inside == true) { "a mailbox outside itself" }
             }
             SubjectNames.ipv4(a)?.let { ip ->
                 val printed = ip.joinToString(".") { (it.toInt() and 0xff).toString() }.encodeToByteArray()
