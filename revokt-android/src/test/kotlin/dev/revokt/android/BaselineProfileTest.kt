@@ -24,11 +24,16 @@ class BaselineProfileTest {
             pattern.substringBeforeLast('/') to pattern.endsWith("/**")
         }
 
+    /** Where this module's test classes are: they share the artifacts' packages and must not stand in for them. */
+    private val ownClasses =
+        File(checkNotNull(javaClass.protectionDomain?.codeSource?.location) { "no code source" }.toURI()).absoluteFile
+
     /** The packages of revokt's artifacts on the class path, without the test-only ones. */
     private val packages =
         checkNotNull(System.getProperty("java.class.path"))
             .split(File.pathSeparator)
             .map(::File)
+            .filterNot { it.absoluteFile == ownClasses }
             .flatMap(::classFiles)
             .filter { it.startsWith("dev/revokt/") }
             .map { it.substringBeforeLast('/') }

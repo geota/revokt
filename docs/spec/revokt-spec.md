@@ -1873,9 +1873,10 @@ shapes on HotSpot.
 
 **Baseline Profile** (`revokt-android`, `src/main/baseline-prof.txt`): what `start()` and a process's first handshakes
 run, as rules for whole packages: the decoder, seed and store loading, signature verification, the TBS parser, the
-walker, `evaluate` and the trust manager. Fetching, CRLSets and the OkHttp and Ktor bindings are not in it.
-`androidx.profileinstaller` is `api`, so an install that comes without the compiled profile gets it too. Every package is
-in the profile or left out by name (`BaselineProfileTest`).
+walker, `evaluate` and the trust manager. The packages `engine.fetch`, `engine.crlset`, `jsse.fetch` and `android.fetch`
+are left out, and so are the OkHttp and Ktor bindings; a class about fetching or CRLSets in a profiled package is in it. The
+app's build puts the profile in the APK, and `androidx.profileinstaller`, which is `api`, hands it to ART where the installer
+of the app did not. Every package is in the profile or left out by name (`BaselineProfileTest`).
 
 `INITIAL_DATA_WAIT_<CHANNEL>` from a physical ARM device at API
 28 without a profile, including the `start()` anchor build, with a ceiling; on the JVM both constants
