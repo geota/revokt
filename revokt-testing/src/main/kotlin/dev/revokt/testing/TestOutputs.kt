@@ -13,6 +13,7 @@ import dev.revokt.Dataset
 import dev.revokt.DiagnosticCode
 import dev.revokt.Enforcement
 import dev.revokt.EngineErrorProducer
+import dev.revokt.EvaluationOrigin
 import dev.revokt.ExemptionContext
 import dev.revokt.FallbackReason
 import dev.revokt.FetchRequest
@@ -259,7 +260,7 @@ public object TestOutputs {
         atMillis: Long,
     ): SyncResultBuilder = SyncResultBuilder(outcome, atMillis)
 
-    /** A `RevoktEvent`; set `policyEpoch`, `host`, `leafSerial` and `shadowVerdict`. */
+    /** A `RevoktEvent`; set `policyEpoch`, `host`, `leafSerial`, `shadowVerdict` and `origin`, a trust manager's until set. */
     @JvmStatic
     public fun revoktEvent(
         sequence: Long,
@@ -497,6 +498,8 @@ public object TestOutputs {
 
         public fun shadowVerdict(shadowVerdict: Verdict?): RevoktEventBuilder =
             apply { builder.shadowVerdict(shadowVerdict) }
+
+        public fun origin(origin: EvaluationOrigin): RevoktEventBuilder = apply { builder.origin(origin) }
 
         public fun build(): RevoktEvent = builder.build()
     }

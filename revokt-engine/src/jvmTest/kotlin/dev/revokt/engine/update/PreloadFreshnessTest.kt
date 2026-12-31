@@ -98,6 +98,8 @@ internal class PreloadFreshnessTest : PreloadFixture() {
     @Test
     fun `data-path (j) a replayed older changeset whose x5u leaf has expired is CLOCK_SKEW`() {
         installed()
+        preload.ts = ts - day
+        pres = pres.map { Pre(it.id, it.body, ts - day) }
         val late = millis("2051-01-01T00:00:00Z")
         val run = preloadSync(preloadServer(), now = late)
         run.assert(SyncStopReason.CLOCK_SKEW)

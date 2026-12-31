@@ -98,7 +98,7 @@ public or `@RevoktTestingApi` member of revokt-engine builds an output type (`Te
     @JvmStatic @JvmOverloads fun policyDiagnostic(code: DiagnosticCode, severity: Severity, message: String, rule: Rule? = null, dataset: Dataset? = null): PolicyDiagnostic
     @JvmStatic @JvmOverloads fun revoktWarning(code: WarningCode, message: String, dataset: Dataset? = null): RevoktWarning
     @JvmStatic fun syncResult(outcome: SyncOutcome, atMillis: Long): SyncResultBuilder   // installed, sourceId, failure, httpStatus, cause, warnings
-    @JvmStatic fun revoktEvent(sequence: Long, atMillis: Long, chainSha256: ByteArray, verdict: Verdict, enforcement: Enforcement): RevoktEventBuilder   // policyEpoch, host, leafSerial, shadowVerdict
+    @JvmStatic fun revoktEvent(sequence: Long, atMillis: Long, chainSha256: ByteArray, verdict: Verdict, enforcement: Enforcement): RevoktEventBuilder   // policyEpoch, host, leafSerial, shadowVerdict, origin
     @JvmStatic fun revoktCounters(): RevoktCountersBuilder                          // every property
     @JvmStatic fun trustManagerStatus(): TrustManagerStatusBuilder              // every property
     @JvmStatic fun revoktState(lifecycle: RevoktLifecycle, enforcement: Enforcement): RevoktStateBuilder   // every other property
