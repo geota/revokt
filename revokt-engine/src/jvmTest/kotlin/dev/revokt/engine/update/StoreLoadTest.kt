@@ -176,6 +176,27 @@ internal class StoreLoadTest : InstallFixture() {
     }
 
     @Test
+    fun `a stored generation with a filter in a format the engine does not list is never offered to prepare`() {
+        // Installed by an engine that read both formats, then served by one that lists only the full's.
+        val bodies =
+            mapOf(
+                fullRecord.filename to UpdateFixtures.bodies.getValue(fullRecord.filename),
+                deltaRecord.filename to v4,
+            )
+        bodies.values.forEach(store::putBlob)
+        val json = UpdateFixtures.recordsJson(listOf(fullRecord, deltaRecord), bodies)
+        val name = store.putGeneration(GenerationFileJson.write(UpdateFixtures.file(json, TS)))
+        for (only in FilterFormat.entries) {
+            val one = UpdateFixtures.TestEngine(formats = setOf(only))
+            val served = assertIs<StoredServe.Failed>(serveStored(name, one, store, snapshot, false, now, logger))
+            assertTrue("format" in served.detail, served.detail)
+            assertEquals(emptyList(), one.prepared, "$only: nothing offered to prepare")
+            assertUntouched()
+        }
+        assertIs<StoredServe.Served>(serveStored(name, engine, store, snapshot, false, now, logger))
+    }
+
+    @Test
     fun `step 4 reads each filter's coverage alone, and the prepare that serves it refuses one that does not decode`() {
         // A v4 trailing byte (§6.3 rejects it) behind a coverage that reads: Load builds the index the whole filter's
         // coverage gives, and the serve fails at prepare, leaving the engine and the snapshot as they were.

@@ -1438,7 +1438,8 @@ worker, the §5.2 observer) is skipped when `now − s` is in `[0, POLL_INTERVAL
 seed re-check loads, `ONECRL` among them while the last seed read carried its part ([onecrl.md §2](onecrl.md#2-onecrl);
 `OneCrlSeedRuntimeTest`), so one part's success never holds off the retry of the other's failure. It
 is due when `s` is absent, unreadable, after `now` or before `seedInstalledAtMillis`, while the start task's store read of such a dataset is unresolved (its re-reads are
-never gated), and while the store step served no `live` generation for a dataset. The gate is read before the backoff
+never gated), and while the store step served no `live` generation for a dataset, until that dataset's next successful sync (its outcome
+decides, not a stored success that equals `now`). The gate is read before the backoff
 check. A skip fetches, writes and returns nothing (`lastSync` unchanged); the schedule waits until `s + POLL_INTERVAL`
 plus the jitter, and the start task clears `pending`. The worker and the observer call the internal
 `Revokt.syncIfDue(): CompletableFuture<SyncResult?>` (`@RevoktInternalApi`), with `sync()`'s state checks, joining and
