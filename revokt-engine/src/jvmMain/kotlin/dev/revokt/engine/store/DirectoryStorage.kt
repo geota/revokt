@@ -180,7 +180,7 @@ internal class DirectoryStorage(
      * [holdsLock] for [read], which asks about the same few directories for every blob of a start. [attrs] are [dir]'s, read
      * just before. A `.lock` created in a directory changes its modification time, so one seen without a `.lock` still
      * has none while its file key and that time are the same. The answer is kept only once the time is [SETTLED_MILLIS]
-     * old: within the file system's clock tick a second change could leave the time as it is.
+     * old: within the file system's clock tick a second change could leave the time as it is. Without a file key (Windows) every read asks.
      */
     private fun isOthersRoot(
         dir: Path,
