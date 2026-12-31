@@ -273,8 +273,8 @@ operational: on Android the delegate's `getAcceptedIssuers()` at wiring runs und
 directories only when wired after a trust-store change, a Conscrypt `TrustManagerImpl` over `AndroidCAStore` on every
 wiring. A consumer that wants no main-thread disk read creates its trust managers before `start()`."
 
-**Residual 7, the references.** Firefox skips CRLite without usable SCT timestamps and falls to OCSP, which revokt does
-not do. Firefox rejects the certificate outright where the SCT extension's `extnValue` is not exactly one DER OCTET
+**Residual 7, the references.** Firefox skips CRLite without usable SCT timestamps and accepts, using an OCSP response
+only if it is stapled or cached (spec §8). Firefox rejects the certificate outright where the SCT extension's `extnValue` is not exactly one DER OCTET
 STRING, as with an inner identifier other than `0x04`. The `rustls-upki` verifier rejects a malformed list (test-plan.md
 §9.3 divergence). A list §9.2 accepts in part is one Firefox and webpki fail whole. Firefox rejects a certificate with a
 list in an inner OCTET STRING with a non-minimal length, or followed by bytes in `extnValue`, or with two SCT
