@@ -222,8 +222,8 @@ Project rules, kept with their item numbers in [CONTRIBUTING §10.1](../../CONTR
 
 ```kotlin
 @RevoktInternalApi interface RevocationEngine : AutoCloseable {
-    val formats: Set<FilterFormat>                                   // a generation with any filter (the full or a delta) in another format is never offered to prepare() (§6.5 format check)
-    val name: String get() = this::class.simpleName ?: "anonymous"   // the class's simple name, or "anonymous" when the class has none; Finding.EngineError.engineName on every ENGINE_ERROR whose producer is ENGINE (§4, §5.5), so never null there; the Kotlin engine returns "kotlin", the upki engine "upki"; must not throw, and revokt reads it once per instance; on Android under R8, which renames classes, an engine overrides it with a stable string
+    val formats: Set<FilterFormat>                                   // the same at every read; a generation with any filter (the full or a delta) in another format is never offered to prepare() (§6.5 format check)
+    val name: String get() = this::class.simpleName ?: "anonymous"   // the class's simple name, or "anonymous" when the class has none; Finding.EngineError.engineName on every ENGINE_ERROR whose producer is ENGINE (§4, §5.5), so never null there; the Kotlin engine returns "kotlin", the upki engine "upki"; must not throw, and is the same at every read; on Android under R8, which renames classes, an engine overrides it with a stable string
     fun prepare(generation: GenerationFiles): PreparedGeneration     // serialised: the loader dispatcher, or the start() caller's thread in the sole-seed synchronous path (§4 S), never concurrently; decodes and validates; throws on a corrupt generation and after close(); no generation prepared before is touched, and the engine publishes none: what evaluations query is the generation snapshot's ("Ownership" below)
 }
 @RevoktInternalApi interface PreparedGeneration : AutoCloseable {   // one immutable generation, queryable from prepare() on; RevocationEngine.close() is idempotent; an engine instance may be injected into one Revokt only, ever (R: build() throws on a second; a weak identity registry, so an engine's own equals is not consulted; a build() that throws registers nothing)
@@ -589,7 +589,7 @@ remaining a subsequence.
   (`RevoktValidateTest`).
   V `FORMAT_UNSUPPORTED`: a `remoteSettings` source while `V3 ∉ revocationEngine.formats` → `WARNING` under
   `OBSERVE`, `ERROR` under `ENFORCE` (Mozilla serves v3; the Kotlin and upki engines both list it, so it fires only for
-  another engine injected through the internal seam; `formats` is read once, at `build()`; `PolicyDiagnostic.dataset` = `CRLITE`). V `NO_FETCHING_SOURCE`: a required dataset with a local data source and no fetching source → `WARNING` under both enforcements (a seed changes only through `sync()`'s seed re-check, §4; a denylist changes only with a new instance, onecrl.md §3).
+  another engine injected through the internal seam; every `validate()` uses the `formats` read at `build()`; `PolicyDiagnostic.dataset` = `CRLITE`). V `NO_FETCHING_SOURCE`: a required dataset with a local data source and no fetching source → `WARNING` under both enforcements (a seed changes only through `sync()`'s seed re-check, §4; a denylist changes only with a new instance, onecrl.md §3).
 - **Under `Enforcement.OFF` every V diagnostic is a `WARNING`**, so an `ERROR` can never block the switch
   to the kill switch; this binds every `ERROR`-capable V code, the ones `validate()` adds in `revokt-jsse` included.
 - Each bullet names its code and the call that emits it. A code is a `DiagnosticCode` (on `PolicyDiagnostic`) when it reads the configuration: every V code, and the S codes `SEED_PAST_REJECT_THRESHOLD`, `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and `RULE_FLIPPED_THIS_MINOR`; it is a `WarningCode` (on `RevoktWarning`) when it reports the store's or the seed's state: `SEED_UNREADABLE`, `SEED_CHANNEL_MISMATCH`, `STORE_UNREADABLE`, `STORE_MIGRATED`, `STORE_NEWER_LAYOUT` and `STORE_LOCKED`, and the sync's `CAP_NEAR_LIMIT`. The enums list the codes whose producer is built; a bullet's code joins its enum when its producer is built. **B** = `RevoktPolicy.Builder`
@@ -1145,7 +1145,8 @@ release wrote keeps its answers in later ones (`ExemptionGoldenTest`). The forma
 The name-constraint comparisons of one walk, and of one fallback path, are bounded at 250,000, webpki's
 `name_constraint_comparisons`: one per name and subtree of its form, and one more per AVA pair a directoryName comparison
 compares (fixture (as), "the comparison budget shared by two candidates"; `DecideFallbackTest`). A name is never compared with a subtree of
-another form, a pair that has zero comparison charges (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
+another form, a pair that has zero comparison charges (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). A comparison reads no more of the longer of a name and a subtree than of the shorter, or the
+253 octets of a DNS name (`PkixNamesTest`), and a walk checks one candidate against one certificate once, charging each path that meets it as if it were checked again (`ReconstructTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
 budget, as webpki counts it: spending it ends the walk `Budget(EXPLORATION_BUDGET)`, as `MAX_EXPLORED` does.
 
 **Flow**
@@ -1871,8 +1872,14 @@ Resident sizes per channel, the `start()` load times measured on ART, and what b
 [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage); `StoreLoadTimeTest` measures the same
 shapes on HotSpot.
 
-Baseline Profile covering the decoder, seed verification, the TBS parser, the walker and `evaluate`,
-with `androidx.profileinstaller` as `api`. `INITIAL_DATA_WAIT_<CHANNEL>` from a physical ARM device at API
+**Baseline Profile** (`revokt-android`, `src/main/baseline-prof.txt`): what `start()` and a process's first handshakes
+run, as rules for whole packages: the decoder, seed and store loading, signature verification, the TBS parser, the
+walker, `evaluate` and the trust manager. The packages `engine.fetch`, `engine.crlset`, `jsse.fetch` and `android.fetch`
+are left out, and so are the OkHttp and Ktor bindings; a class about fetching or CRLSets in a profiled package is in it. The
+app's build puts the profile in the APK, and `androidx.profileinstaller`, which is `api`, hands it to ART where the installer
+of the app did not. Every package is in the profile or left out by name (`BaselineProfileTest`).
+
+`INITIAL_DATA_WAIT_<CHANNEL>` from a physical ARM device at API
 28 without a profile, including the `start()` anchor build, with a ceiling; on the JVM both constants
 are a fixed 2 s.
 
