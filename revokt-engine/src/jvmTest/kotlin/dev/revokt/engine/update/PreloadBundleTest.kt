@@ -63,6 +63,16 @@ internal class PreloadBundleTest : PreloadFixture() {
         return zip.apply(configure)
     }
 
+    /** [maxEntries] entries, the last name padded so that the central directory is [bytes] bytes. */
+    private fun directoryOf(bytes: Long): TestZip {
+        val zip = filled(maxEntries)
+        val last = zip.entries.last()
+        zip.entries[zip.entries.size - 1] =
+            TestZip.Entry(last.name + "y".repeat((bytes - directoryBytes(zip)).toInt()), last.data, TestZip.STORED)
+        assertEquals(bytes, directoryBytes(zip))
+        return zip
+    }
+
     private fun directoryBytes(zip: TestZip): Long = zip.entries.sumOf { 46L + it.name.length + it.extra.size }
 
     @Test
@@ -167,6 +177,33 @@ internal class PreloadBundleTest : PreloadFixture() {
         preloadSync(server).assert(SyncOutcome.INSTALLED)
         assertEquals(1, server.bundleFetches())
         assertEquals(pres.map { attachments + it.location }, server.attachmentFetches())
+    }
+
+    /** [bundled]'s bundle served to a fresh store: unreadable, so every record's attachment is fetched on its own. */
+    private fun fetchesEachRecord(
+        case: String,
+        bundled: () -> ByteArray,
+    ) {
+        bundle = bundled()
+        val server = preloadServer()
+        preloadSync(server).assert(SyncOutcome.INSTALLED)
+        assertEquals(1, server.bundleFetches(), case)
+        assertEquals(pres.map { attachments + it.location }, server.attachmentFetches(), case)
+        assertEquals(pres.size, preloadSet().certificates.size, case)
+    }
+
+    @Test
+    fun `data-path (i) each bundle outside the zip rules in a sync has every attachment fetched per record`() {
+        val cases =
+            listOf<Pair<String, PreloadBundleTest.() -> ByteArray>>(
+                "16,386 entries" to { filled(maxEntries + 1, fillerDirectoryBytes = 60).bytes() },
+                "a central directory one byte longer" to { directoryOf(2_097_281L).bytes() },
+                "an end record with a comment" to { bundleOf { endComment = "c".encodeToByteArray() } },
+                "a zip64 record" to { bundleOf { entry("${pres[0].id}.meta.json").size = 0xFFFF_FFFFL } },
+                "two overlapping entries" to { bundleOf { entry("${pres[0].id}.meta.json").offset = { 0L } } },
+            )
+        // A fixture each: the bundle is fetched only with no generation loaded.
+        for ((case, bytes) in cases) PreloadBundleTest().apply { fetchesEachRecord(case) { bytes() } }
     }
 
     @Test

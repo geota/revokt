@@ -11,7 +11,10 @@ import dev.revokt.RevoktLimits
 import dev.revokt.SyncOutcome
 import dev.revokt.SyncStopReason
 import dev.revokt.WarningCode
+import dev.revokt.engine.fetch.client
 import dev.revokt.engine.fetch.response
+import dev.revokt.engine.generation.DatasetGeneration
+import dev.revokt.engine.generation.GenerationSnapshot
 import dev.revokt.engine.parse.TestDer
 import dev.revokt.engine.seed.parse.TestZip
 import okio.ByteString.Companion.toByteString
@@ -210,6 +213,62 @@ internal class PreloadSyncTest : PreloadFixture() {
         val warned = recording.messages.filter { (level, m) -> level == LogLevel.WARN && "left out" in m }
         assertEquals(1, warned.size, "$warned")
         assertTrue("3 of 4 records" in warned.single().second, warned.single().second)
+    }
+
+    @Test
+    fun `data-path (oc1) only onecrl changed, CRLite makes one conditional request and intermediates none`() {
+        snapshot.publish(
+            GenerationSnapshot(
+                0,
+                listOf(Dataset.CRLITE, Dataset.ONECRL, Dataset.INTERMEDIATES).associateWith {
+                    DatasetGeneration(null, null, false, null, null, false, false)
+                },
+            ),
+        )
+        bundle = bundleOf()
+        val oneCrlRecord = """{"id":"o1","last_modified":$ts,"issuerName":"MA==","serialNumber":"AQ=="}"""
+        oneCrl.records = listOf(oneCrlRecord)
+        syncThree(preloadServer(), ts + hour).assert(SyncOutcome.INSTALLED)
+        val next = ts + hour
+        oneCrl.ts = next
+        oneCrl.records =
+            listOf(oneCrlRecord, """{"id":"o2","last_modified":$next,"issuerName":"MA==","serialNumber":"Ag=="}""")
+        val server = preloadServer()
+        val run = syncThree(server, next + hour)
+        assertEquals(listOf(SyncOutcome.INSTALLED, null, null, setOf(Dataset.ONECRL)), run.result.summary())
+        // Every request of the sync, in order: CRLite's 304 is followed by none of its own; the x5u is onecrl's.
+        val requests = server.fetcher.requests
+        assertEquals(
+            listOf(
+                monitor to null,
+                server.sinceUrl(ts) to "\"$ts\"",
+                "${oneCrl.url}&_since=$ts" to null,
+                x5u to null,
+                "${preload.url}&_since=$ts" to null,
+            ),
+            requests.map { it.url to it.headers["If-None-Match"] },
+        )
+        assertEquals("$next", generation(Dataset.ONECRL).generationId)
+        assertEquals("$ts", generation(Dataset.INTERMEDIATES).generationId)
+    }
+
+    /** One sync of the source's three datasets by their own handlers. */
+    private fun syncThree(
+        server: Server,
+        now: Long,
+    ): SyncRun {
+        oneCrl.serve(server)
+        for (r in listOf(full, delta)) server.overrides[attachments + r.location] = { response(200, r.body) }
+        val crlite = client(server.fetcher, sources)
+        return RemoteSettingsSync(
+            listOf(
+                CrliteDatasetSync(crlite, store, UpdateFixtures.TestEngine(), snapshot, logger),
+                OneCrlDatasetSync.of(crlite, storage, snapshot, logger),
+                IntermediatesDatasetSync(crlite.forDataset(Dataset.INTERMEDIATES), intermediates, snapshot, logger),
+            ),
+            verifier,
+            logger,
+        ).syncOnce(now)
     }
 
     @Test
