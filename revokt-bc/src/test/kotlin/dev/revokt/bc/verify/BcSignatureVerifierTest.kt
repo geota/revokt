@@ -21,7 +21,11 @@ import org.bouncycastle.asn1.x9.ECNamedCurveTable
 import org.bouncycastle.asn1.x9.X962Parameters
 import org.bouncycastle.asn1.x9.X9ObjectIdentifiers
 import org.bouncycastle.jcajce.provider.config.ConfigurableProvider
+import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Security
@@ -39,6 +43,7 @@ import kotlin.test.assertTrue
  * provider (BouncyCastle, or the JDK's where the row compares the two); none is constructed to pass.
  */
 @Timeout(60)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class BcSignatureVerifierTest {
     private val verifier = BcSignatureVerifier()
 
@@ -77,9 +82,9 @@ class BcSignatureVerifierTest {
             Case(BcFixtures.ML_DSA_87, "ML-DSA-87", BcFixtures.pair("ML-DSA-87")),
         )
 
-    private fun slhDsa(): List<Case> = BcFixtures.SLH_DSA.map { (oid, name) -> Case(oid, name, BcFixtures.pair(name)) }
+    fun slhDsa(): List<Arguments> = BcFixtures.SLH_DSA.map { (oid, name) -> Arguments.of(oid, name) }
 
-    private fun composite(): List<Case> = COMPOSITE.map { Case(it, it, BcFixtures.composite(it)) }
+    fun composite(): List<String> = COMPOSITE.toList()
 
     private fun Case.verify(
         message: ByteArray = MESSAGE,
@@ -176,31 +181,35 @@ class BcSignatureVerifierTest {
         )
     }
 
-    @Test
-    fun `verifier the 12 SLH-DSA sets verify BouncyCastle's signatures`() {
-        for (case in slhDsa()) {
-            assertEquals(case.oid, oidOf(case.pair.public.encoded), "${case.jcaName}: the SPKI names its OID")
-            val signature = sign(case.jcaName, case.pair.private)
-            assertEquals(VERIFIED, case.verify(signature = signature), case.jcaName)
-            assertEquals(INVALID, case.verify(signature = flip(signature)), case.jcaName)
-            assertEquals(INVALID, case.verify(message = flip(MESSAGE), signature = signature), case.jcaName)
-            // Unsupported under the JDK's providers (spec Appendix A: no JDK registers SLH-DSA).
-            assertEquals(UNSUPPORTED, case.verify(signature = signature, with = JcaSignatureVerifier()), case.jcaName)
-        }
+    // A set a test, and an OID a test below: the time limit is for one key and one signature, which take seconds.
+    @ParameterizedTest(name = "{1}")
+    @MethodSource("slhDsa")
+    fun `verifier the 12 SLH-DSA sets verify BouncyCastle's signatures`(
+        oid: String,
+        name: String,
+    ) {
+        val case = Case(oid, name, BcFixtures.pair(name))
+        assertEquals(case.oid, oidOf(case.pair.public.encoded), "${case.jcaName}: the SPKI names its OID")
+        val signature = sign(case.jcaName, case.pair.private)
+        assertEquals(VERIFIED, case.verify(signature = signature), case.jcaName)
+        assertEquals(INVALID, case.verify(signature = flip(signature)), case.jcaName)
+        assertEquals(INVALID, case.verify(message = flip(MESSAGE), signature = signature), case.jcaName)
+        // Unsupported under the JDK's providers (spec Appendix A: no JDK registers SLH-DSA).
+        assertEquals(UNSUPPORTED, case.verify(signature = signature, with = JcaSignatureVerifier()), case.jcaName)
     }
 
-    @Test
-    fun `verifier the 18 composite ML-DSA OIDs verify BouncyCastle's signatures`() {
-        for (case in composite()) {
-            assertEquals(case.oid, oidOf(case.pair.public.encoded), "${case.oid}: the SPKI names the composite OID")
-            val signature = sign(case.jcaName, case.pair.private)
-            assertEquals(VERIFIED, case.verify(signature = signature), case.oid)
-            // The last byte falls in the traditional component, the first in the ML-DSA one: both must verify.
-            assertEquals(INVALID, case.verify(signature = flip(signature)), "${case.oid}, traditional part")
-            assertEquals(INVALID, case.verify(signature = flip(signature, 0)), "${case.oid}, ML-DSA part")
-            assertEquals(INVALID, case.verify(message = flip(MESSAGE), signature = signature), case.oid)
-            assertEquals(UNSUPPORTED, case.verify(signature = signature, with = JcaSignatureVerifier()), case.oid)
-        }
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("composite")
+    fun `verifier the 18 composite ML-DSA OIDs verify BouncyCastle's signatures`(oid: String) {
+        val case = Case(oid, oid, BcFixtures.composite(oid))
+        assertEquals(case.oid, oidOf(case.pair.public.encoded), "${case.oid}: the SPKI names the composite OID")
+        val signature = sign(case.jcaName, case.pair.private)
+        assertEquals(VERIFIED, case.verify(signature = signature), case.oid)
+        // The last byte falls in the traditional component, the first in the ML-DSA one: both must verify.
+        assertEquals(INVALID, case.verify(signature = flip(signature)), "${case.oid}, traditional part")
+        assertEquals(INVALID, case.verify(signature = flip(signature, 0)), "${case.oid}, ML-DSA part")
+        assertEquals(INVALID, case.verify(message = flip(MESSAGE), signature = signature), case.oid)
+        assertEquals(UNSUPPORTED, case.verify(signature = signature, with = JcaSignatureVerifier()), case.oid)
     }
 
     @Test
