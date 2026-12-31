@@ -1077,7 +1077,7 @@ tests; **live checks** are informational.
     process's `onStart` reaches the provider; off the main thread its registration is posted to the main looper; without
     AndroidX Lifecycle on the classpath nothing is registered and nothing throws (`RevoktLifecycleAbsentTest`, under
     `testDebugUnitTestNoLifecycle`, which drops Lifecycle's jars); a removal posted off the main thread runs behind the
-    registration before it.
+    registration before it; one on the main thread before a posted registration has run leaves no observer.
   - `RevoktStartAsyncMainThreadTest` [Robolectric] (android.md "Starting off the main thread"): `startAsync()` on the
     main thread returns while `start()` is held in its seed step on a `revokt-start-<n>` thread, the instance still
     `CREATED`; once released the future completes, `STARTED`.
@@ -1085,7 +1085,8 @@ tests; **live checks** are informational.
     `UNCHANGED` and `SKIPPED` → success, `FAILED` → retry; the gate's skip: a worker run within `POLL_INTERVAL` − 1 h of
     a successful sync → `syncIfDue()` completes with `null`, `Result.success()`, nothing fetched or written; one unique
     work per `name`; `install` twice keeps one request; a `CLOSED` instance and a missing provider → failure and the
-    work cancelled; a provider that throws → retry, logged at `WARN`; a `start()` throw → retry, except
+    work cancelled; a `CLOSED` instance whose `install` was replaced during the run → retry and the new work kept; a
+    provider that throws → retry, logged at `WARN`; a `start()` throw → retry, except
     `SEED_CHANNEL_MISMATCH` and a `validate()` `ERROR` → failure and the work cancelled; `uninstall` cancels the work
     and removes the provider; the default name's unique work is `dev.revokt.sync.default`, written out in the test, and
     `WorkManager.cancelUniqueWork` by that name alone cancels it; on an instance running on the in-memory fallback the
