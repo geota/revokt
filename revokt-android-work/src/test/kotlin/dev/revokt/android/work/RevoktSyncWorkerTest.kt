@@ -308,6 +308,28 @@ class RevoktSyncWorkerTest {
     }
 
     @Test
+    fun `a run whose instance is closed leaves the work of an install made since, the same provider's included`() {
+        val closed = created().also { it.close() }
+        val fresh = created()
+        var calls = 0
+        val provider =
+            object : Revokt.Provider {
+                override fun revokt(): Revokt {
+                    if (calls++ > 0) return fresh
+                    // The app replaces the closed instance while the run holds it.
+                    install("replaced", this)
+                    return closed
+                }
+            }
+        install("replaced", provider)
+        assertEquals("the next run takes the new install's instance", retry, run("replaced"))
+        assertEquals(WorkInfo.State.ENQUEUED, state("replaced"))
+        assertEquals(0, lines(Log.ERROR).size)
+        assertEquals(1, lines(Log.WARN).size)
+        assertEquals(success, run("replaced"))
+    }
+
+    @Test
     fun `a run with no registered provider fails and cancels its own unique work, logged at ERROR`() {
         // Work a previous process enqueued, whose provider this process never installed. CONNECTED, as install's, keeps
         // WorkManager's test scheduler from running it at once.
