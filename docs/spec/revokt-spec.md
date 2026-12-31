@@ -138,8 +138,8 @@ is never in `unsupportedOids()` and is `INVALID`, as `sha1WithRSAEncryption` is.
 them, so `INVALID` under every provider.
 Key families (they order `CandidateIndex.related()`, §5.1, and rule out an issuer in onecrl.md §4 "With no path"): RSA = {`rsaEncryption`} ↔ {RSA PKCS#1, PSS}; EC ↔
 ECDSA; EdDSA, ML-DSA, SLH-DSA, composite: key OID equals signature OID; unknown compatible with
-everything. Composite signatures are delegated to a provider owning the composite OID (BC; Conscrypt 2.7.0 and
-2.8.0 register 15 of them, Appendix A) or `UNSUPPORTED`.
+everything. Composite signatures are delegated to a provider owning the composite OID (BC; Conscrypt 2.9.0 and
+2.10.0 register 15 of them, Appendix A) or `UNSUPPORTED`.
 
 **`id-RSASSA-PSS`**. The signature `AlgorithmIdentifier` must be, byte for byte, one of three encodings: SHA-256,
 SHA-384 or SHA-512 with NULL hash parameters, MGF1 on the same hash, a salt length equal to the hash length (32, 48 or
@@ -186,7 +186,7 @@ signature under that key and rejects `(r, s) = (1, 1)`. The names are:
 - Ed25519/448, ML-DSA and SLH-DSA: their names, such as `ML-DSA-44` and `SLH-DSA-SHA2-128s`.
 - Each composite: its bare OID string, so only a provider registering that OID verifies one.
 
-What these lookups give under Conscrypt 2.7.0 and 2.8.0, and the 20 OIDs `unsupportedOids()` then lists, is in
+What these lookups give under Conscrypt 2.9.0 and 2.10.0, and the 20 OIDs `unsupportedOids()` then lists, is in
 Appendix A. **Composite encoding, unverified:** the probe checks only that a service exists, so if Conscrypt's
 composite key and signature encodings differ from RFC 10073 (not checked, Appendix A), the probe reports the OID supported and a real RFC 10073 certificate is
 `INVALID` (its key does not decode or its signature does not verify), not `UNSUPPORTED`.

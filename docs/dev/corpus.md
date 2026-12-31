@@ -18,7 +18,7 @@ Two kinds (CONTRIBUTING §3):
 
 | Pin | Value |
 |---|---|
-| `revokt-corpus` tag | `v8` (`gradle/corpus-pin.properties`, with its manifest's SHA-256): `x509-limbo/` at C2SP/x509-limbo@`554528a`; `issuer/`, the issuer corpus's snapshots of 2026-10-25; `ct-seed/`, the CT seed corpus (65 589 log-sample leaves and 71 614 crt.sh leaves, 132 041 of index issuers); `remote-settings/`, the `cert-revocations` changeset of 2026-11-19 and its x5u chain (#113); and `replay/` (their goldens and records, and from `v8` each emulator image's recording of them, `android/<key>/`, #472) |
+| `revokt-corpus` tag | `v9` (`gradle/corpus-pin.properties`, with its manifest's SHA-256): `x509-limbo/` at C2SP/x509-limbo@`554528a`; `issuer/`, the issuer corpus's snapshots of 2026-10-25; `ct-seed/`, the CT seed corpus (65 589 log-sample leaves and 71 614 crt.sh leaves, 132 041 of index issuers); `remote-settings/`, the `cert-revocations` changeset of 2026-11-19 and its x5u chain (#113); and `replay/` (their goldens and records, and from `v8` each emulator image's recording of them, `android/<key>/`, #472; `v9` changes only the Conscrypt versions the records name, #239) |
 
 ### The large corpus in the replay
 
