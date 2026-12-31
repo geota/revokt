@@ -48,7 +48,7 @@ internal class PreloadSchemaTest : PreloadFixture() {
     }
 
     @Test
-    fun `a record with only id, derHash and attachment passes, and so does one with the older members`() {
+    fun `data-path (i, part) records with just id, derHash and attachment or with older members pass`() {
         val minimal = assertIs<PreloadSchema.Check.Passed>(check(record())).records.single()
         assertEquals(
             listOf("r1", hash, "10", "a/b.pem"),
@@ -110,7 +110,7 @@ internal class PreloadSchemaTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) 8,193 records is TOO_MANY_RECORDS before any body is fetched`() {
+    fun `data-path (i) 8,193 records is TOO_MANY_RECORDS before any body is fetched`() {
         pres = (1..RevoktLimits.MAX_PRELOAD_RECORDS + 1).map { pre(it) }
         val server = preloadServer()
         // The changeset of 8,193 placeholder records is above half of MAX_JSON_BYTES.
@@ -120,7 +120,7 @@ internal class PreloadSchemaTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) 8,192 records install, over MAX_CHANGESET_RECORDS`() {
+    fun `data-path (i) 8,192 records install, over MAX_CHANGESET_RECORDS`() {
         pres = (1..RevoktLimits.MAX_PRELOAD_RECORDS).map { pre(it) }
         bundle = bundleOf()
         preloadSync(preloadServer()).assertNearCap()

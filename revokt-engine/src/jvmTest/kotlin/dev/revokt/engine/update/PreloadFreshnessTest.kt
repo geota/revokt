@@ -36,7 +36,7 @@ internal class PreloadFreshnessTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (j) an install at t0, then a _since changeset with no changes at t1, ages from t0 then t1`() {
+    fun `data-path (j) an install at t0, then a _since changeset with no changes at t1, ages from t0 then t1`() {
         val t0 = ts + hour
         val first = installed(t0)
         val live = generation(Dataset.INTERMEDIATES)
@@ -70,7 +70,7 @@ internal class PreloadFreshnessTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (j) a 304 to the unconditional request is CHANGESET_FETCH and sourceTimestampMillis stays`() {
+    fun `data-path (j) a 304 to the unconditional request is CHANGESET_FETCH and sourceTimestampMillis stays`() {
         val t0 = ts + hour
         installed(t0)
         preload.answer = { response(304) }
@@ -82,7 +82,7 @@ internal class PreloadFreshnessTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (j) a changeset whose ts is below the live generation's is ROLLBACK_REFUSED, whatever its age`() {
+    fun `data-path (j) a changeset whose ts is below the live generation's is ROLLBACK_REFUSED, whatever its age`() {
         installed()
         val older = ts - day
         preload.ts = older
@@ -96,7 +96,7 @@ internal class PreloadFreshnessTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (j) a replayed older changeset whose x5u leaf has expired is CLOCK_SKEW`() {
+    fun `data-path (j) a replayed older changeset whose x5u leaf has expired is CLOCK_SKEW`() {
         installed()
         val late = millis("2051-01-01T00:00:00Z")
         val run = preloadSync(preloadServer(), now = late)

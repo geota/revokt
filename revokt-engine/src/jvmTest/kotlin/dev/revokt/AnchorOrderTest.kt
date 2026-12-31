@@ -63,7 +63,7 @@ class AnchorOrderTest {
     private fun hashes(vararg certs: FixtureCert): List<List<Byte>> = certs.map { it.bytesHash.toByteArray().toList() }
 
     @Test
-    fun `the private anchor that is the issuer is tried before every presented certificate, in both orders`() {
+    fun `walker (ao) the private anchor that issued the leaf wins in both presented orders`() {
         // P is the issuer itself as a self-signed anchor; X is its cross-certificate under Rpub.
         val p = w.cert("P", issuerName, issuerName, issuerKey, signer = issuerKey)
         val x = w.cert("X", issuerName, rpub.subject, issuerKey, signer = rpub.key)
@@ -87,7 +87,7 @@ class AnchorOrderTest {
     }
 
     @Test
-    fun `two cross-signed intermediates follow the presented order, as Firefox does`() {
+    fun `walker (ao) two cross-signed intermediates follow the presented order, as Firefox does`() {
         // P is a separate private root; I is cross-signed under both roots, so neither anchor issues the leaf.
         val p = w.root("P", "Private root")
         val underPublic = w.cert("Ipub", issuerName, rpub.subject, issuerKey, signer = rpub.key)
