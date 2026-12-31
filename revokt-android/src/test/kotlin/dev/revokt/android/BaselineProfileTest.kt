@@ -58,15 +58,15 @@ class BaselineProfileTest {
 
     private fun rulesOf(pattern: String) = listOf("L$pattern;", "HSPL$pattern;->**(**)**")
 
-    private fun classFiles(entry: File): List<String> =
-        when {
-            entry.isDirectory -> entry.walk().filter { it.extension == "class" }.map { it.relativeTo(entry).path }.toList()
-            entry.extension == "jar" ->
-                ZipFile(entry).use { zip ->
-                    zip.entries().asSequence().map { it.name }.filter { it.endsWith(".class") }.toList()
-                }
-            else -> emptyList()
-        }
+    private fun classFiles(entry: File): List<String> {
+        val names =
+            when {
+                entry.isDirectory -> entry.walk().map { it.relativeTo(entry).path }.toList()
+                entry.extension == "jar" -> ZipFile(entry).use { zip -> zip.entries().toList().map { it.name } }
+                else -> emptyList()
+            }
+        return names.filter { it.endsWith(".class") }
+    }
 
     private companion object {
         /** What only a sync or an optional source runs. */

@@ -413,7 +413,7 @@ then:
 - **`settings.gradle.kts` is a protected path too**: its `exclusiveContent` filter is what makes `dev.revokt` resolve
   only from `mavenLocal()`, which the trusted-artifact entry for `dev.revokt` relies on.
 
-Recorded 2026-12-03, with `profileinstaller` 1.4.0 added 2026-12-31 (#387; the key and the SHA-256s are the root metadata's): 639 files in 378 components, 65 trusted keys pinned to 345 components (62 primary keys in the keyring). `gpg --verify` of every
+Recorded 2026-12-03, with `profileinstaller` 1.4.0 and the `annotation-jvm` 1.8.1 it names added 2026-12-31 (#387; the key and the SHA-256s are the root metadata's): 640 files in 379 components, 65 trusted keys pinned to 346 components (62 primary keys in the keyring). `gpg --verify` of every
 signed file's `.asc`, against the key as above, gave a good signature, and each file's SHA-256 matches the recorded one.
 53 of the keys are fingerprints the root metadata already trusts, checked when they were added (the tables above);
 here each trusts only the versions it signs in this build. The 12 new ones are each in AndroidX's
