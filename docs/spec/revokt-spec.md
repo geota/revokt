@@ -1871,8 +1871,13 @@ Resident sizes per channel, the `start()` load times measured on ART, and what b
 [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage); `StoreLoadTimeTest` measures the same
 shapes on HotSpot.
 
-Baseline Profile covering the decoder, seed verification, the TBS parser, the walker and `evaluate`,
-with `androidx.profileinstaller` as `api`. `INITIAL_DATA_WAIT_<CHANNEL>` from a physical ARM device at API
+**Baseline Profile** (`revokt-android`, `src/main/baseline-prof.txt`): what `start()` and a process's first handshakes
+run, as rules for whole packages: the decoder, seed and store loading, signature verification, the TBS parser, the
+walker, `evaluate` and the trust manager. Fetching, CRLSets and the OkHttp and Ktor bindings are not in it.
+`androidx.profileinstaller` is `api`, so an install that comes without the compiled profile gets it too. Every package is
+in the profile or left out by name (`BaselineProfileTest`).
+
+`INITIAL_DATA_WAIT_<CHANNEL>` from a physical ARM device at API
 28 without a profile, including the `start()` anchor build, with a ceiling; on the JVM both constants
 are a fixed 2 s.
 

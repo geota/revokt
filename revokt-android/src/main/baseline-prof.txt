@@ -62,10 +62,8 @@ HSPLdev/revokt/engine/update/**;->**(**)**
 Ldev/revokt/engine/zip/**;
 HSPLdev/revokt/engine/zip/**;->**(**)**
 
-# The bindings a handshake enters through.
+# The trust manager a handshake enters through, and the Android trust store.
 Ldev/revokt/jsse/*;
 HSPLdev/revokt/jsse/*;->**(**)**
 Ldev/revokt/android/*;
 HSPLdev/revokt/android/*;->**(**)**
-Ldev/revokt/okhttp/*;
-HSPLdev/revokt/okhttp/*;->**(**)**

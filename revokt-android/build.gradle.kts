@@ -81,6 +81,8 @@ abstract class OkHttp5Jar : CommandLineArgumentProvider {
 tasks.withType<Test>().configureEach {
     jvmArgumentProviders.add(objects.newInstance<OkHttp5Jar>().apply { jar.from(okhttp5Cleaner) })
     systemProperty("revokt.okhttp5Version", libs.versions.okhttp5.get())
+    // BaselineProfileTest reads the shipped rules from the module's directory.
+    inputs.file("src/main/baseline-prof.txt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profile")
     // RevoktLifecycleObserverTest (#382) syncs from data/seed's committed test-signed fixture, and its STARTING racer
     // decodes a seed built from it with the engine's SeedJob, as revokt-jsse's TestSeed does. The trees are inputs;
     // their paths reach the tests without entering the cache key.
