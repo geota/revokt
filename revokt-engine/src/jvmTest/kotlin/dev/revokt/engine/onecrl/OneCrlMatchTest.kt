@@ -134,7 +134,7 @@ class OneCrlMatchTest {
     }
 
     @Test
-    fun `fixture (oc3) a record with both forms is an issuer-and-serial entry only`() {
+    fun `data-path (oc3, part) a record with both forms is an issuer-and-serial entry only`() {
         val leaf = path[0]
         val both =
             """{"id":"both","issuerName":"${b64(intermediateName)}","serialNumber":"${b64(byteArrayOf(0x7f))}",""" +

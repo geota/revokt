@@ -30,7 +30,7 @@ import kotlin.test.assertTrue
  */
 internal class PreloadSyncTest : PreloadFixture() {
     @Test
-    fun `fixture (i) with no generation loaded the bundle is fetched once and no attachment per record`() {
+    fun `data-path (i) with no generation loaded the bundle is fetched once and no attachment per record`() {
         val spaced = setOf(7, 900, 1_800)
         pres =
             (1..1_903).map { n ->
@@ -57,7 +57,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) an entry changed by one byte and a missing entry are each fetched per record, and it installs`() {
+    fun `data-path (i) a changed byte and a missing entry each trigger a fetch before install`() {
         val changed = pres[0].body.copyOf().also { it[it.size - 3] = 'A'.code.toByte() }
         bundle =
             bundleOf {
@@ -72,7 +72,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) a bundle answering 404 has every attachment fetched per record`() {
+    fun `data-path (i) a bundle answering 404 has every attachment fetched per record`() {
         bundle = null
         val server = preloadServer()
         preloadSync(server).assert(SyncOutcome.INSTALLED)
@@ -81,7 +81,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) a bundle over MAX_FILTER_BYTES has every attachment fetched per record`() {
+    fun `data-path (i) a bundle over MAX_FILTER_BYTES has every attachment fetched per record`() {
         bundle = ByteArray((RevoktLimits.MAX_FILTER_BYTES + 1).toInt())
         val server = preloadServer()
         preloadSync(server).assert(SyncOutcome.INSTALLED)
@@ -89,7 +89,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) a bundle that is not a zip has every attachment fetched per record`() {
+    fun `data-path (i) a bundle that is not a zip has every attachment fetched per record`() {
         bundle = "not a zip".encodeToByteArray()
         val server = preloadServer()
         preloadSync(server).assert(SyncOutcome.INSTALLED)
@@ -98,7 +98,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) the next sync with three new records fetches no bundle, three attachments and reuses the rest`() {
+    fun `data-path (i) the next sync fetches only three new attachments and no bundle`() {
         bundle = bundleOf()
         preloadSync(preloadServer()).assert(SyncOutcome.INSTALLED)
         val next = ts + day
@@ -116,7 +116,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) an attachment 404 fails, the previous stays live, and the next sync fetches only the missing`() {
+    fun `data-path (i) an attachment 404 fails, the previous stays live, and the next sync fetches only the missing`() {
         bundle = bundleOf()
         preloadSync(preloadServer()).assert(SyncOutcome.INSTALLED)
         val first = preloadLive()
@@ -142,7 +142,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) a body that does not match its signed hash is ATTACHMENT_MISMATCH`() {
+    fun `data-path (i) a body that does not match its signed hash is ATTACHMENT_MISMATCH`() {
         val wrong = pres[1].body.copyOf().also { it[it.size - 3] = 'A'.code.toByte() }
         replaced[pres[1].location] = wrong
         val server = preloadServer()
@@ -153,7 +153,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) a record declaring a size over MAX_X5U_BYTES is ATTACHMENT_OVER_CAP before any body is fetched`() {
+    fun `data-path (i) a size over MAX_X5U_BYTES is ATTACHMENT_OVER_CAP before fetching a body`() {
         val big = pres[2]
         pres = pres.dropLast(1) + Pre(big.id, big.body, ts, size = RevoktLimits.MAX_X5U_BYTES + 1)
         bundle = bundleOf()
@@ -177,7 +177,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) a CRLite or OneCRL changeset on the intermediates URL is SCHEMA_REJECTED, advancing nothing`() {
+    fun `data-path (i) a CRLite or OneCRL changeset on the intermediates URL is SCHEMA_REJECTED, advancing nothing`() {
         val oneCrlRecord =
             """{"id":"o1","last_modified":$ts,"issuerName":"MA==","serialNumber":"AQ=="}"""
         for ((i, records) in listOf(listOf(full.json(), delta.json()), listOf(oneCrlRecord)).withIndex()) {
@@ -193,7 +193,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) a body of two certificates, none, or not strict DER is left out with one WARN, and it installs`() {
+    fun `data-path (i) two certificates, none or invalid DER are omitted with one WARN on install`() {
         val notDer = certificate(12, outerAlgorithm = TestDer.seq(TestDer.oid("1.2.840.10045.4.3.3")))
         pres =
             listOf(
@@ -213,7 +213,7 @@ internal class PreloadSyncTest : PreloadFixture() {
     }
 
     @Test
-    fun `a derHash that is no hash of the certificate has no effect`() {
+    fun `data-path (i) a derHash that is no hash of the certificate has no effect`() {
         bundle = bundleOf()
         preloadSync(preloadServer()).assert(SyncOutcome.INSTALLED)
         assertEquals(3, preloadSet().certificates.size)

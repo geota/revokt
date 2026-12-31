@@ -73,7 +73,7 @@ internal class PreloadBundleTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) a bundle of 16,385 entries in a 2,097,280-byte central directory is read`() {
+    fun `data-path (i, part) a bundle of 16,385 entries in a 2,097,280-byte central directory is read`() {
         val zip = filled(maxEntries)
         assertEquals(maxEntries, zip.entries.size)
         // The record entries' names are shorter, so pad the last filler to bring the directory to the cap exactly.
@@ -86,7 +86,7 @@ internal class PreloadBundleTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) one of 16,386 entries, or a central directory one byte longer, is unreadable`() {
+    fun `data-path (i, part) 16,386 entries or a central directory one byte over the limit are unreadable`() {
         unreadable(filled(maxEntries + 1, fillerDirectoryBytes = 60).bytes())
         val zip = filled(maxEntries)
         val over = 128L * maxEntries - directoryBytes(zip) + 1
@@ -98,7 +98,7 @@ internal class PreloadBundleTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) an end record with a comment, a zip64 record and two overlapping entries are unreadable`() {
+    fun `data-path (i, part) a zip comment, zip64 or overlapping entries make the bundle unreadable`() {
         unreadable(bundleOf { endComment = "c".encodeToByteArray() })
         unreadable(bundleOf { entry("${pres[0].id}.meta.json").size = 0xFFFF_FFFFL })
         unreadable(bundleOf { entry("${pres[0].id}.meta.json").offset = { 0L } })
@@ -115,7 +115,7 @@ internal class PreloadBundleTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) an unread meta json entry whose local header names another file is unreadable`() {
+    fun `data-path (i, part) an unread meta json entry with a mismatched local name is unreadable`() {
         unreadable(bundleOf { entry("${pres[2].id}.meta.json").localName = "${pres[2].id}.meta.jsom" })
     }
 
@@ -161,7 +161,7 @@ internal class PreloadBundleTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) an unreadable bundle in a sync has every attachment fetched per record and installs`() {
+    fun `data-path (i) an unreadable bundle in a sync has every attachment fetched per record and installs`() {
         bundle = bundleOf { entry("${pres[2].id}.meta.json").localName = "${pres[2].id}.meta.jsom" }
         val server = preloadServer()
         preloadSync(server).assert(SyncOutcome.INSTALLED)
@@ -170,7 +170,7 @@ internal class PreloadBundleTest : PreloadFixture() {
     }
 
     @Test
-    fun `fixture (i) a bundle of 16,385 entries in a sync fetches no attachment per record`() {
+    fun `data-path (i) a bundle of 16,385 entries in a sync fetches no attachment per record`() {
         val zip = filled(maxEntries)
         val short = 128L * maxEntries - directoryBytes(zip)
         val last = zip.entries.last()

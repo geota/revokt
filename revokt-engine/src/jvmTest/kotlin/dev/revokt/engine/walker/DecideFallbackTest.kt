@@ -545,7 +545,7 @@ class DecideFallbackTest {
      * one; with the fallback failed or disabled no key is.
      */
     @Test
-    fun `a walk Budget behind MAX_EXPLORED same-name store anchors keys only the fallback's path`() {
+    fun `walker (ap) a walk Budget behind MAX_EXPLORED same-name store anchors keys only the fallback's path`() {
         val w = FixtureWorld()
         val root = w.root("R", "Root")
         val name = w.name("Intermediate")

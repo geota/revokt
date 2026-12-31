@@ -137,7 +137,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         recording.messages.filter { it.first == LogLevel.WARN && "give no entry" in it.second }.map { it.second }
 
     @Test
-    fun `fixture (oc1) both collections changed, both installed and the OneCRL generation the file alone under all`() {
+    fun `data-path (oc1) both collections install, with just the OneCRL generation file under all`() {
         val now = ts + hour
         val run = syncBoth(server(), now)
         assertEquals(
@@ -167,7 +167,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (oc1) only onecrl changed, ONECRL installed and CRLite UNCHANGED from its 304 with no body fetched`() {
+    fun `data-path (oc1) only OneCRL changes and CRLite stays UNCHANGED after a 304`() {
         syncBoth(server()).assert(SyncOutcome.INSTALLED)
         oneCrl.ts = ts + hour
         oneCrl.records = oneCrl.records + listed("o2", byteArrayOf(0x02), at = ts + hour)
@@ -181,6 +181,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         assertTrue(requests.none { it.url == "$base/" }, "no server-root request")
         // OneCRL is LAST_VERIFIED_POLL: its _since request carries no If-None-Match.
         val oneCrlRequest = requests.single { it.url.startsWith(oneCrl.url) }
+        assertTrue(requests.takeWhile { it != oneCrlRequest }.none { it.url == x5u }, "no x5u for CRLite's 304")
         assertEquals("${oneCrl.url}&_since=$ts", oneCrlRequest.url)
         assertNull(oneCrlRequest.headers["If-None-Match"])
         assertEquals("${ts + hour}", generation(Dataset.ONECRL).generationId)
@@ -189,7 +190,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (oc2) one valid record beside records that give no entry installs with it, the count logged once`() {
+    fun `data-path (oc2) one valid record beside records that give no entry installs with it, the count logged once`() {
         oneCrl.records =
             listOf(
                 listed("valid", byteArrayOf(0x01)),
@@ -215,7 +216,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (oc2) a cert-revocations changeset served for onecrl installs with no entries`() {
+    fun `data-path (oc2) a cert-revocations changeset served for onecrl installs with no entries`() {
         oneCrl.records = listOf(full.json(), delta.json())
         syncBoth(server()).assert(SyncOutcome.INSTALLED)
         assertEquals(0, evidence().size)
@@ -246,7 +247,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (oc2) a change that is not an object fails ONECRL alone, the CRLite install kept`() {
+    fun `data-path (oc2) a change that is not an object fails ONECRL alone, the CRLite install kept`() {
         failsAlone(
             SyncStopReason.CHANGESET_MALFORMED,
             """{"changes":[1],"timestamp":$ts,"metadata":{"signatures":[]}}""",
@@ -254,7 +255,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (oc2) a record with no string id fails ONECRL alone, the CRLite install kept`() {
+    fun `data-path (oc2) a record with no string id fails ONECRL alone, the CRLite install kept`() {
         failsAlone(
             SyncStopReason.SIGNATURE_INVALID,
             """{"changes":[{"id":1,"last_modified":$ts}],"timestamp":$ts,"metadata":{"signatures":""" +
@@ -263,7 +264,45 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (oc3) 2,000 records install, enabled false is enforced and both forms give issuer and serial only`() {
+    fun `data-path (oc2) malformed changes preserve the live OneCRL state while CRLite advances`() {
+        val server = server()
+        val sync = source(server)
+        sync.syncOnce(ts + hour).assert(SyncOutcome.INSTALLED)
+        val before = oneCrlState()
+        val failures =
+            listOf(
+                SyncStopReason.CHANGESET_MALFORMED to "1",
+                SyncStopReason.SIGNATURE_INVALID to """{"id":1,"last_modified":$ts}""",
+                SyncStopReason.SCHEMA_REJECTED to """{"deleted":true,"last_modified":$ts}""",
+            )
+        for ((index, failure) in failures.withIndex()) {
+            val (reason, change) = failure
+            val next = ts + (index + 1) * hour
+            server.ts = next
+            server.overrides[monitor] = { ok(listed("cert-revocations" to next, "onecrl" to next)) }
+            oneCrl.ts = next
+            oneCrl.serve(server)
+            // §7.1 omits tombstones from the signed collection. Only that case reaches schema validation.
+            val signature = sign(emptyList(), next)
+            oneCrl.answer = {
+                ok(
+                    """{"changes":[$change],"timestamp":$next,"metadata":{"signatures":""" +
+                        """[{"x5u":"$x5u","signature":"$signature","mode":"p384ecdsa"}]}}""",
+                )
+            }
+            val run = sync.syncOnce(next + hour)
+            assertEquals(
+                listOf(SyncOutcome.FAILED, reason, Dataset.ONECRL, setOf(Dataset.CRLITE)),
+                run.result.summary(),
+            )
+            assertEquals(before, oneCrlState(), "$reason")
+            assertEquals(next, record(store).watermarkMillis, "$reason")
+            assertEquals(index + 1, entry(oneCrlLayout).consecutiveFailures, "$reason")
+        }
+    }
+
+    @Test
+    fun `data-path (oc3) 2,000 disabled records apply and issuer and serial take precedence`() {
         val leaf = TestCert.name("leaf.example")
         val both =
             """{"id":"zz-both","issuerName":"${b64(issuer)}","last_modified":$ts,""" +
@@ -289,7 +328,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (oc4) a OneCRL changeset older than its watermark is ROLLBACK_REFUSED for ONECRL alone`() {
+    fun `data-path (oc4) a OneCRL changeset older than its watermark is ROLLBACK_REFUSED for ONECRL alone`() {
         syncBoth(server()).assert(SyncOutcome.INSTALLED)
         oneCrl.ts = ts - hour
         oneCrl.records = listOf(listed("o0", byteArrayOf(0x05), at = ts - hour))
@@ -350,7 +389,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (oc6) Firefox's bundled list re-signed and installed, each record hits the certificate built`() {
+    fun `data-path (oc6) Firefox's bundled list re-signed and installed, each record hits the certificate built`() {
         // Firefox's services/settings/dumps/security-state/onecrl.json at cac25a6 (corpus/onecrl, MPL-2.0, test data).
         val dir = checkNotNull(System.getProperty("revokt.onecrlCorpus")) { "revokt.onecrlCorpus not set" }
         val dump = Json.parse(File(dir, "onecrl-cac25a6.json").readBytes()) as JsonObject
@@ -443,7 +482,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (oc2) a tombstone with no string id in a whole collection is SCHEMA_REJECTED`() {
+    fun `data-path (oc2) a tombstone with no string id in a whole collection is SCHEMA_REJECTED`() {
         // The tombstone is left out of the signed payload (§7.1) but stops the merge, so the whole collection is
         // verified as served and the record reaches the schema: SCHEMA_REJECTED, the live generation kept.
         val server = server()
@@ -465,7 +504,7 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (oc2) signature and x5u failures leave an installed OneCRL generation untouched`() {
+    fun `data-path (oc2) signature and x5u failures leave an installed OneCRL generation untouched`() {
         val server = server()
         val sync = source(server)
         sync.syncOnce(ts + hour).assert(SyncOutcome.INSTALLED)

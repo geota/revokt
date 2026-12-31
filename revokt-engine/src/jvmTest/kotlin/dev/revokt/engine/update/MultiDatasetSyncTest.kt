@@ -83,7 +83,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (j) one sync reads monitor-changes once and syncs CRLITE, ONECRL, INTERMEDIATES in order`() {
+    fun `data-path (j) one sync reads monitor-changes once and syncs CRLITE, ONECRL, INTERMEDIATES in order`() {
         val server = server()
         val run = syncAll(server)
         assertEquals(
@@ -120,7 +120,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (j) CRLite and OneCRL installed and intermediates failed is FAILED with dataset INTERMEDIATES`() {
+    fun `data-path (j) CRLite and OneCRL installed and intermediates failed is FAILED with dataset INTERMEDIATES`() {
         preload.records = listOf("""{"id":"i1","last_modified":$ts,"reject":true}""")
         val run = syncAll(server())
         assertEquals(
@@ -147,7 +147,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (j) OneCRL refused as a rollback and intermediates installed is SKIPPED with dataset ONECRL`() {
+    fun `data-path (j) OneCRL refused as a rollback and intermediates installed is SKIPPED with dataset ONECRL`() {
         syncAll(server()).assert(SyncOutcome.INSTALLED)
         // Two failures since, in one dataset's file: the source's count is 2.
         val failing = SourceRecord(consecutiveFailures = 2, lastAttemptAtMillis = ts)
@@ -172,7 +172,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (j) a sync under the source's backoff is SKIPPED whole with no dataset and no request`() {
+    fun `data-path (j) a sync under the source's backoff is SKIPPED whole with no dataset and no request`() {
         preload.records = listOf("""{"id":"i1","last_modified":$ts,"reject":true}""")
         syncAll(server())
         val server = server()
@@ -258,7 +258,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `fixture (j) a LAST_VERIFIED_POLL dataset sends no If-None-Match and ages from its last verified poll`() {
+    fun `data-path (j) a LAST_VERIFIED_POLL dataset sends no If-None-Match and ages from its last verified poll`() {
         val t0 = ts + hour
         syncAll(server(), now = t0).assert(SyncOutcome.INSTALLED)
         val installed = generation(Dataset.INTERMEDIATES)
@@ -307,7 +307,7 @@ internal class MultiDatasetSyncTest : MultiDatasetFixture() {
     }
 
     @Test
-    fun `only onecrl changed - CRLite is UNCHANGED from its 304 and the intermediates changeset is fetched`() {
+    fun `data-path (oc1) only OneCRL changed, CRLite gets a 304 and intermediates is fetched unconditionally`() {
         syncAll(server()).assert(SyncOutcome.INSTALLED)
         oneCrl.ts = ts + hour
         oneCrl.records = listOf(record("o1", ts), record("o2", ts + hour))

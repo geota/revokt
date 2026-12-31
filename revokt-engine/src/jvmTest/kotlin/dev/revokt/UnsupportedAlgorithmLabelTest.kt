@@ -8,16 +8,19 @@ package dev.revokt
 import dev.revokt.engine.evaluate.snapshot
 import dev.revokt.engine.walker.DecideContext
 import dev.revokt.engine.walker.ExpectedWalk
+import dev.revokt.engine.walker.FakeFallback
 import dev.revokt.engine.walker.WalkerFixture
 import dev.revokt.engine.walker.WalkerHarness
+import dev.revokt.engine.walker.assertPath
 import dev.revokt.engine.walker.decide
 import dev.revokt.engine.walker.fixture
+import dev.revokt.engine.walker.notUsed
+import dev.revokt.engine.walker.unsupported
 import dev.revokt.testing.Honest
 import dev.revokt.testing.SymOids
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 /**
  * A server can turn a walker reason into `UNSUPPORTED_ALGORITHM` (#196 F1, #225, spec §5.1 decision step 6): a related
@@ -89,27 +92,40 @@ class UnsupportedAlgorithmLabelTest {
                 .copy(unsupportedOids = setOf(SymOids.UNSUPPORTED_SIGNATURE), verifications = 1),
         )
 
-    @Test
-    fun `walker a related non-verifying candidate counts its own unsupported OID, as pkix checks it first`() {
-        WalkerHarness.check(withJ)
-        val decision = WalkerHarness.decide(withJ, fallback = null)
-        assertUnsupportedLabel(decision.path)
-        assertEquals(NoIssuerReason.ALL_CANDIDATES_INVALID, decision.detail.walkerReason)
+    // §9 (ak)–(an), §5.1 step 6: failure and a disabled fallback differ only in the FallbackNotUsed reason.
+    private fun assertNoIssuer(
+        f: WalkerFixture,
+        label: PathReason,
+    ) {
+        val fallbacks = listOf(FakeFallback.fails() to FallbackReason.FAILED, null to FallbackReason.DISABLED)
+        val binding = label == PathReason.PLATFORM_ONLY
+        for ((fallback, why) in fallbacks) {
+            val decision = WalkerHarness.decide(f, fallback, platformOnly = binding)
+            val at = "$f $why $label"
+            assertPath(decision, at) {
+                status(PathStatus.NO_ISSUER).reason(label).walkerReason(f.walk.reason)
+            }
+            val oids = if (f.walk.unsupportedOids.isEmpty()) emptyList() else listOf(unsupported(!binding))
+            assertEquals(oids + notUsed(why), decision.findings, at)
+        }
     }
 
     @Test
-    fun `decide the leaf's own unsupported OID counts only once an issuer candidate was found`() {
+    fun `walker (ak) a related non-verifying candidate counts its own unsupported OID, as pkix checks it first`() {
+        WalkerHarness.check(withJ)
+        assertNoIssuer(withJ, PathReason.UNSUPPORTED_ALGORITHM)
+    }
+
+    @Test
+    fun `walker (al) the leaf's own unsupported OID counts only once an issuer candidate was found`() {
         WalkerHarness.check(leaf2Only)
         WalkerHarness.check(leaf2WithIssuer)
-        val decided = WalkerHarness.decide(leaf2Only, fallback = null)
-        assertEquals(PathStatus.NO_ISSUER, decided.path.status)
-        assertEquals(PathReason.NO_CANDIDATE, decided.path.reason)
-        assertEquals(emptyList(), decided.findings.filterIsInstance<Finding.UnsupportedAlgorithm>())
-        assertUnsupportedLabel(WalkerHarness.decide(leaf2WithIssuer, fallback = null).path)
+        assertNoIssuer(leaf2Only, PathReason.NO_CANDIDATE)
+        assertNoIssuer(leaf2WithIssuer, PathReason.UNSUPPORTED_ALGORITHM)
     }
 
     @Test
-    fun `walker a related store anchor's own unsupported OID never counts`() {
+    fun `walker (am) a related store anchor's own unsupported OID never counts`() {
         // A is named like the leaf's issuer and signs itself with an unsupported OID; no link verifies the leaf.
         val anchor =
             h.w.cert(
@@ -127,13 +143,11 @@ class UnsupportedAlgorithmLabelTest {
                 ExpectedWalk.notFound(NoIssuerReason.ALL_CANDIDATES_INVALID).copy(verifications = 1),
             )
         WalkerHarness.check(f)
-        val decision = WalkerHarness.decide(f, fallback = null)
-        assertEquals(PathStatus.NO_ISSUER, decision.path.status)
-        assertEquals(PathReason.ALL_CANDIDATES_INVALID, decision.path.reason)
+        assertNoIssuer(f, PathReason.ALL_CANDIDATES_INVALID)
     }
 
     @Test
-    fun `walker an unrelated certificate is no candidate, so its own unsupported OID is never recorded`() {
+    fun `walker (an) an unrelated certificate is no candidate, so its own unsupported OID is never recorded`() {
         // U is not related to the leaf but verifies it, and signs itself with an unsupported OID.
         val u =
             h.w
@@ -147,32 +161,23 @@ class UnsupportedAlgorithmLabelTest {
                 ExpectedWalk.notFound(NoIssuerReason.NO_CANDIDATE).copy(verifications = 0, candidatesExplored = 0),
             )
         WalkerHarness.check(f)
-        val path = WalkerHarness.decide(f, fallback = null).path
-        assertEquals(PathStatus.NO_ISSUER, path.status)
-        assertEquals(PathReason.NO_CANDIDATE, path.reason)
+        assertNoIssuer(f, PathReason.NO_CANDIDATE)
     }
 
     @Test
-    fun `walker the leaf alone records nothing and D's own unsupported OID is recorded without a candidate for D`() {
+    fun `walker (ak, part) only D's own unsupported OID is recorded, even without a candidate for D`() {
         WalkerHarness.check(leafOnly)
         WalkerHarness.check(withD)
     }
 
     @Test
-    fun `decide the leaf alone is NO_CANDIDATE and the leaf with D is UNSUPPORTED_ALGORITHM`() {
-        val alone = WalkerHarness.decide(leafOnly, fallback = null).path
-        assertEquals(PathStatus.NO_ISSUER, alone.status)
-        assertEquals(PathReason.NO_CANDIDATE, alone.reason)
-        val decision = WalkerHarness.decide(withD, fallback = null)
-        assertUnsupportedLabel(decision.path)
-        assertEquals(NoIssuerReason.UNANCHORED, decision.detail.walkerReason)
-        val unsupported = decision.findings.filterIsInstance<Finding.UnsupportedAlgorithm>().single()
-        assertEquals(SymOids.UNSUPPORTED_SIGNATURE, unsupported.oid)
-        assertEquals(true, unsupported.outcomeDepended)
+    fun `walker (ak) the leaf alone is NO_CANDIDATE and the leaf with D is UNSUPPORTED_ALGORITHM`() {
+        assertNoIssuer(leafOnly, PathReason.NO_CANDIDATE)
+        assertNoIssuer(withD, PathReason.UNSUPPORTED_ALGORITHM)
     }
 
     @Test
-    fun `the verdict is the same for every label under every preset and a NO_ISSUER exemption`() {
+    fun `walker (ak) every label has the same verdict under every preset and a NO_ISSUER exemption`() {
         val corp = Exemption.hostSuffixIn(listOf("example"))
         val policies =
             listOf(
@@ -191,6 +196,7 @@ class UnsupportedAlgorithmLabelTest {
             )
         for ((name, policy) in policies) {
             val alone = verdict(leafOnly, policy)
+            if (policy === RevoktPolicy.STRICT) assertIs<Verdict.Rejected>(alone)
             assertEquals(setOf(Rule.NO_ISSUER), alone.firedRules, name)
             for (relabelled in listOf(verdict(withD, policy), verdict(withJ, policy))) {
                 assertEquals(setOf(Rule.NO_ISSUER), relabelled.firedRules, name)
@@ -207,24 +213,19 @@ class UnsupportedAlgorithmLabelTest {
                 .exempt(Rule.NO_ISSUER, corp)
                 .build()
         assertEquals(listOf(Rule.NO_ISSUER), exemptedRules(verdict(withD, exempted)))
+        assertEquals(listOf(Rule.NO_ISSUER), exemptedRules(verdict(withJ, exempted)))
         assertEquals(listOf(Rule.NO_ISSUER), exemptedRules(verdict(leafOnly, exempted)))
     }
 
     @Test
-    fun `decide under platformOnly a fallback-failed NotFound is NO_ISSUER(PLATFORM_ONLY) whatever the label`() {
+    fun `walker (ak, part) a binding reports NO_ISSUER(PLATFORM_ONLY) for every label`() {
         for (f in listOf(leafOnly, withD, withJ, leaf2Only, leaf2WithIssuer)) {
-            val d = WalkerHarness.decide(f, fallback = null, platformOnly = true)
-            assertEquals(PathStatus.NO_ISSUER, d.path.status, "$f")
-            assertEquals(PathReason.PLATFORM_ONLY, d.path.reason, "$f")
-            assertEquals(f.walk.reason, d.detail.walkerReason, "$f: the walker's reason is kept")
-            val findings = d.findings.filterIsInstance<Finding.UnsupportedAlgorithm>()
-            assertEquals(f.walk.unsupportedOids, findings.map { it.oid }.toSet(), "$f: the OIDs are kept")
-            assertTrue(findings.none { it.outcomeDepended }, "$f: outcomeDepended follows the reason")
+            assertNoIssuer(f, PathReason.PLATFORM_ONLY)
         }
     }
 
     @Test
-    fun `on a trust-manager binding hostSuffixIn and platformOnly exempts every label under STRICT`() {
+    fun `walker (ak, part) hostSuffixIn and platformOnly exempt every label under STRICT`() {
         val corp = Exemption.hostSuffixIn(listOf("example")) and Exemption.platformOnly()
         val policy =
             RevoktPolicy.STRICT
@@ -254,12 +255,6 @@ class UnsupportedAlgorithmLabelTest {
                 decide(chain, index, anchors, context)
             },
         ).presented(f.presented, host = "www.example")
-
-    /** [path] is `NO_ISSUER(UNSUPPORTED_ALGORITHM)`: the one rule, with the label a server can steer. */
-    private fun assertUnsupportedLabel(path: Finding.Path) {
-        assertEquals(PathStatus.NO_ISSUER, path.status)
-        assertEquals(PathReason.UNSUPPORTED_ALGORITHM, path.reason)
-    }
 
     private fun exemptedRules(v: Verdict): List<Rule> = v.findings.filterIsInstance<Finding.Exempted>().map { it.rule }
 }

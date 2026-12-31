@@ -30,7 +30,7 @@ internal class PreloadCorpusTest : PreloadFixture() {
     private val dir = "issuer/mozilla-intermediates"
 
     @Test
-    fun `fixture (i) the corpus changeset and its bundle install 1,903 certificates with no attachment fetched`() {
+    fun `data-path (i) the corpus changeset and its bundle install 1,903 certificates with no attachment fetched`() {
         val corpus =
             ExternalCorpus.dir ?: return println("intermediates: no large corpus on this run (-Prevokt.corpus)")
         val changeset = Json.parse(File(corpus, "$dir/changeset.json").readBytes(), Long.MAX_VALUE) as JsonObject
