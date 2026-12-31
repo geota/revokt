@@ -6,6 +6,7 @@
 package dev.revokt.jsse
 
 import dev.revokt.Enforcement
+import dev.revokt.EvaluationOrigin
 import dev.revokt.PlatformTrust
 import dev.revokt.RevoktCertificateException
 import dev.revokt.RevoktInternalApi
@@ -344,6 +345,7 @@ public class RevoktTrustManager private constructor(
                 owner.shadowNow,
                 refresh,
                 platform,
+                EvaluationOrigin.DIRECT,
             )
         } finally {
             gate.exit(slot)
