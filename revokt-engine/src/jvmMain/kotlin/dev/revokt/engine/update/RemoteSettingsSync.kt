@@ -229,7 +229,7 @@ internal class RemoteSettingsSync(
                 result(ordered),
                 storeFailures + ordered.sumOf { it.run?.storeFailures ?: 0 },
                 written,
-                succeeded = written != null && ordered.first().succeeded,
+                partSucceeded = ordered.first().succeeded,
             )
         }
 

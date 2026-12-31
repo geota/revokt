@@ -57,14 +57,16 @@ import okio.ByteString.Companion.toByteString
  * One sync's [result], what it added to `storeFailures` (spec §6.5), for the loader to count, and the `CRLITE`
  * `updater.json` record it wrote ([updater]; null when it wrote none: its read or its write threw), which the schedule
  * reads the source's `backoffUntilMillis` and the seed `STALE` gate from (#147), so it never reads the store again.
- * [succeeded] when that dataset's own part did not fail and its record was written, whatever the whole [result] says.
+ * [succeeded] when that dataset's own part did not fail (`partSucceeded`) and its record was written, whatever the whole [result] says.
  */
 internal class SyncRun(
     val result: SyncResult,
     val storeFailures: Int,
     val updater: UpdaterRecord? = null,
-    val succeeded: Boolean = false,
+    partSucceeded: Boolean = false,
 ) {
+    val succeeded: Boolean = partSucceeded && updater != null
+
     override fun toString(): String = "SyncRun($result, storeFailures=$storeFailures, updater=$updater)"
 }
 
