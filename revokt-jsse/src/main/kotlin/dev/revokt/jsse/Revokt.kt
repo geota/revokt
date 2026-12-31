@@ -333,10 +333,10 @@ public class Revokt private constructor(
     public var shadowPolicy: RevoktPolicy?
         get() = shadow
         set(value) {
-            synchronized(setterLock) {
-                warnShadow(value)
-                shadow = value
-            }
+            synchronized(setterLock) { shadow = value }
+            // Not under the lock: the logger is consumer code, and one that takes the factory lock would wait for a
+            // start() that waits for this one.
+            warnShadow(value)
         }
 
     /**
