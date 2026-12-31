@@ -61,8 +61,9 @@ internal class AsyncStart(
     }
 
     /** Starts [fresh]'s thread; returns why none started, null when one did. */
-    private fun startThread(fresh: CompletableFuture<Void>): Throwable? =
-        try {
+    private fun startThread(fresh: CompletableFuture<Void>): Throwable? {
+        if (owner.lifecycleState == RevoktLifecycle.CLOSED) return closed()
+        return try {
             val starter = Thread({ run(fresh) }, "revokt-start-${owner.config.sequence}")
             starter.isDaemon = true
             synchronized(threads) {
@@ -83,6 +84,7 @@ internal class AsyncStart(
         ) {
             t
         }
+    }
 
     /** A caller's future of [failure], with no attempt. */
     private fun failed(failure: Throwable): CompletableFuture<Void> =

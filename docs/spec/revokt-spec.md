@@ -222,8 +222,8 @@ Project rules, kept with their item numbers in [CONTRIBUTING §10.1](../../CONTR
 
 ```kotlin
 @RevoktInternalApi interface RevocationEngine : AutoCloseable {
-    val formats: Set<FilterFormat>                                   // a generation with any filter (the full or a delta) in another format is never offered to prepare() (§6.5 format check)
-    val name: String get() = this::class.simpleName ?: "anonymous"   // the class's simple name, or "anonymous" when the class has none; Finding.EngineError.engineName on every ENGINE_ERROR whose producer is ENGINE (§4, §5.5), so never null there; the Kotlin engine returns "kotlin", the upki engine "upki"; must not throw, and revokt reads it once per instance; on Android under R8, which renames classes, an engine overrides it with a stable string
+    val formats: Set<FilterFormat>                                   // the same at every read; a generation with any filter (the full or a delta) in another format is never offered to prepare() (§6.5 format check)
+    val name: String get() = this::class.simpleName ?: "anonymous"   // the class's simple name, or "anonymous" when the class has none; Finding.EngineError.engineName on every ENGINE_ERROR whose producer is ENGINE (§4, §5.5), so never null there; the Kotlin engine returns "kotlin", the upki engine "upki"; must not throw, and is the same at every read; on Android under R8, which renames classes, an engine overrides it with a stable string
     fun prepare(generation: GenerationFiles): PreparedGeneration     // serialised: the loader dispatcher, or the start() caller's thread in the sole-seed synchronous path (§4 S), never concurrently; decodes and validates; throws on a corrupt generation and after close(); no generation prepared before is touched, and the engine publishes none: what evaluations query is the generation snapshot's ("Ownership" below)
 }
 @RevoktInternalApi interface PreparedGeneration : AutoCloseable {   // one immutable generation, queryable from prepare() on; RevocationEngine.close() is idempotent; an engine instance may be injected into one Revokt only, ever (R: build() throws on a second; a weak identity registry, so an engine's own equals is not consulted; a build() that throws registers nothing)
@@ -589,7 +589,7 @@ remaining a subsequence.
   (`RevoktValidateTest`).
   V `FORMAT_UNSUPPORTED`: a `remoteSettings` source while `V3 ∉ revocationEngine.formats` → `WARNING` under
   `OBSERVE`, `ERROR` under `ENFORCE` (Mozilla serves v3; the Kotlin and upki engines both list it, so it fires only for
-  another engine injected through the internal seam; `formats` is read once, at `build()`; `PolicyDiagnostic.dataset` = `CRLITE`). V `NO_FETCHING_SOURCE`: a required dataset with a local data source and no fetching source → `WARNING` under both enforcements (a seed changes only through `sync()`'s seed re-check, §4; a denylist changes only with a new instance, onecrl.md §3).
+  another engine injected through the internal seam; every `validate()` uses the `formats` read at `build()`; `PolicyDiagnostic.dataset` = `CRLITE`). V `NO_FETCHING_SOURCE`: a required dataset with a local data source and no fetching source → `WARNING` under both enforcements (a seed changes only through `sync()`'s seed re-check, §4; a denylist changes only with a new instance, onecrl.md §3).
 - **Under `Enforcement.OFF` every V diagnostic is a `WARNING`**, so an `ERROR` can never block the switch
   to the kill switch; this binds every `ERROR`-capable V code, the ones `validate()` adds in `revokt-jsse` included.
 - Each bullet names its code and the call that emits it. A code is a `DiagnosticCode` (on `PolicyDiagnostic`) when it reads the configuration: every V code, and the S codes `SEED_PAST_REJECT_THRESHOLD`, `UNVERIFIED_REJECTS_WITH_CLASSICAL_GAP` and `RULE_FLIPPED_THIS_MINOR`; it is a `WarningCode` (on `RevoktWarning`) when it reports the store's or the seed's state: `SEED_UNREADABLE`, `SEED_CHANNEL_MISMATCH`, `STORE_UNREADABLE`, `STORE_MIGRATED`, `STORE_NEWER_LAYOUT` and `STORE_LOCKED`, and the sync's `CAP_NEAR_LIMIT`. The enums list the codes whose producer is built; a bullet's code joins its enum when its producer is built. **B** = `RevoktPolicy.Builder`
@@ -1145,7 +1145,8 @@ release wrote keeps its answers in later ones (`ExemptionGoldenTest`). The forma
 The name-constraint comparisons of one walk, and of one fallback path, are bounded at 250,000, webpki's
 `name_constraint_comparisons`: one per name and subtree of its form, and one more per AVA pair a directoryName comparison
 compares (fixture (as), "the comparison budget shared by two candidates"; `DecideFallbackTest`). A name is never compared with a subtree of
-another form, a pair that has zero comparison charges (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
+another form, a pair that has zero comparison charges (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). A comparison reads no more of the longer of a name and a subtree than of the shorter, or the
+253 octets of a DNS name (`PkixNamesTest`), and a walk checks one candidate against one certificate once, charging each path that meets it as if it were checked again (`ReconstructTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
 budget, as webpki counts it: spending it ends the walk `Budget(EXPLORATION_BUDGET)`, as `MAX_EXPLORED` does.
 
 **Flow**
@@ -1437,7 +1438,8 @@ worker, the §5.2 observer) is skipped when `now − s` is in `[0, POLL_INTERVAL
 seed re-check loads, `ONECRL` among them while the last seed read carried its part ([onecrl.md §2](onecrl.md#2-onecrl);
 `OneCrlSeedRuntimeTest`), so one part's success never holds off the retry of the other's failure. It
 is due when `s` is absent, unreadable, after `now` or before `seedInstalledAtMillis`, while the start task's store read of such a dataset is unresolved (its re-reads are
-never gated), and while the store step served no `live` generation for a dataset. The gate is read before the backoff
+never gated), and while the store step served no `live` generation for a dataset, until that dataset's next successful sync (its outcome
+decides, not a stored success that equals `now`). The gate is read before the backoff
 check. A skip fetches, writes and returns nothing (`lastSync` unchanged); the schedule waits until `s + POLL_INTERVAL`
 plus the jitter, and the start task clears `pending`. The worker and the observer call the internal
 `Revokt.syncIfDue(): CompletableFuture<SyncResult?>` (`@RevoktInternalApi`), with `sync()`'s state checks, joining and
@@ -1871,8 +1873,14 @@ Resident sizes per channel, the `start()` load times measured on ART, and what b
 [core-rationale.md §6.4](../design/core-rationale.md#64-filter-storage); `StoreLoadTimeTest` measures the same
 shapes on HotSpot.
 
-Baseline Profile covering the decoder, seed verification, the TBS parser, the walker and `evaluate`,
-with `androidx.profileinstaller` as `api`. `INITIAL_DATA_WAIT_<CHANNEL>` from a physical ARM device at API
+**Baseline Profile** (`revokt-android`, `src/main/baseline-prof.txt`): what `start()` and a process's first handshakes
+run, as rules for whole packages: the decoder, seed and store loading, signature verification, the TBS parser, the
+walker, `evaluate` and the trust manager. The packages `engine.fetch`, `engine.crlset`, `jsse.fetch` and `android.fetch`
+are left out, and so are the OkHttp and Ktor bindings; a class about fetching or CRLSets in a profiled package is in it. The
+app's build puts the profile in the APK, and `androidx.profileinstaller`, which is `api`, hands it to ART where the installer
+of the app did not. Every package is in the profile or left out by name (`BaselineProfileTest`).
+
+`INITIAL_DATA_WAIT_<CHANNEL>` from a physical ARM device at API
 28 without a profile, including the `start()` anchor build, with a ceiling; on the JVM both constants
 are a fixed 2 s.
 
@@ -2034,19 +2042,19 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 |---|---|---|---|---|---|---|---|
 | `REVOKED` | evidence | reject | reject | reject | reject | reject | CRLite, any evaluated key |
 | `PATH_BUDGET_EXCEEDED` | unevaluable; one of goal 3's two stated exceptions | **reject** | reject | reject: exhaustion is `ERROR_UNKNOWN_ISSUER` | n/a | reject: webpki's budget error is fatal | decision steps 3, 5, 6, and [M2] 8 (a re-walk that spends its budget with no path in date) |
-| `NO_DATA` | unevaluable | **reject** (exemptable) | reject (exemptable) | → OCSP: no filter is `Success` | n/a | reject: `missing_data = Error` | decision step 7, per required dataset |
+| `NO_DATA` | unevaluable | **reject** (exemptable) | reject (exemptable) | allow (no OCSP request, below): no filter is `Success` | n/a | reject: `missing_data = Error` | decision step 7, per required dataset |
 | `ENGINE_ERROR` | unevaluable | allow | reject | reject: `FATAL_ERROR_LIBRARY_FAILURE` | n/a | reject: a hard error, and rustls-upki fails closed | boundary, engine result, exemption throw |
 | `PARSE_FAILED` | unevaluable (goal 3) | allow | reject | n/a (no keyability notion; mozilla::pkix defers an end-entity error while OneCRL tests every issuer candidate) | n/a | n/a | decision step 3; [M2] a `PRODUCER_UNKEYABLE` leaf is still walked, so an L1/L2 hit on its paths fires the evidence rule ahead of it (§5.1 step 3, B139), and with no path so does one on any presented certificate (onecrl.md §4) |
 | `NOT_DER` | unevaluable | reject | reject | n/a | n/a | n/a | decision steps 3, 6, 8 |
 | `NO_ISSUER` | unevaluable (goal 3) | allow | reject (exemptable; **empty path**: `anchorCertIn` never matches; reason on `Finding.Path`, including `UNSUPPORTED_ALGORITHM` and `PLATFORM_ONLY`) | n/a | n/a | n/a | decision step 6; a leaf CRLite answers `REVOKED` for under a presented key that signed it fires `REVOKED` ahead of it (§5.1 step 7); [M2] an L1/L2 hit on any presented certificate fires the evidence rule ahead of it (onecrl.md §4) |
-| `NOT_ENROLLED` | non-answer | allow | reject (exemptable) | → OCSP | n/a | collapsed into `NOT_COVERED` (allow) | CRLite; with an `INTERMEDIATES` generation, only for a key among the preload keys (§7.4) |
-| `NO_SCTS` | non-answer | allow | reject (exemptable) | → OCSP | n/a | allow | CRLite |
-| `NOT_COVERED` | non-answer | allow | allow | → OCSP | n/a | allow | CRLite (the coverage gap: a certificate issued after the live filter's coverage `high` is unchecked by every preset; §10) |
-| `STALE` | data quality | allow; never fires (`fireStaleAfter` null; loud via `DataState.stale` and `RevoktCounters.stale`) | reject at 30 d, after a sync attempt has completed since the seed was installed (persisted gate, bullet below; exemptable) | → OCSP | keeps an expired CRLSet's blocks; expiry ends only its leaf `GOOD` answer | keeps old data | `DataState`, per dataset |
+| `NOT_ENROLLED` | non-answer | allow | reject (exemptable) | allow (no OCSP request, below) | n/a | collapsed into `NOT_COVERED` (allow) | CRLite; with an `INTERMEDIATES` generation, only for a key among the preload keys (§7.4) |
+| `NO_SCTS` | non-answer | allow | reject (exemptable) | allow (no OCSP request, below) | n/a | allow | CRLite |
+| `NOT_COVERED` | non-answer | allow | allow | allow (no OCSP request, below) | n/a | allow | CRLite (the coverage gap: a certificate issued after the live filter's coverage `high` is unchecked by every preset; §10) |
+| `STALE` | data quality | allow; never fires (`fireStaleAfter` null; loud via `DataState.stale` and `RevoktCounters.stale`) | reject at 30 d, after a sync attempt has completed since the seed was installed (persisted gate, bullet below; exemptable) | allow (no OCSP request, below) | keeps an expired CRLSet's blocks; expiry ends only its leaf `GOOD` answer | keeps old data | `DataState`, per dataset |
 | [M2] `DENYLIST`, `ONECRL`, `CRLSET` | evidence (`ONECRL` exemptable by any predicate passed to an explicit `exempt()`; `anchorCertIn` on `ExemptionContext.path.anchorCertSha256` is the enterprise-CA example, not a limit; `CRLSET`, `DENYLIST` not exemptable) | reject | reject | reject (OneCRL, every certificate, the anchor included; no exemption) | reject (CRLSet, with its built-in SPKI blocklist, the denylist's first input) | no OneCRL; the webpki 0.103.17 that rustls-upki builds paths with rejects 8 distrusted SPKIs | L1 (denylist), L2 (OneCRL, CRLSet), [onecrl.md](onecrl.md) §4; `REJECT` from 0.4, the 0.4 → 1.0 transition, not subject to the one-minor rule (onecrl.md §5) |
 | `DISTRUST_CONDITION` | evidence | reject (exemptable) | reject (same) | n/a: its distrust decisions are compiled in | n/a (same) | n/a: webpki's caller passes the signature algorithms it accepts | the policy's distrust condition, on the reported path (§4.1); fires only with a condition; `REJECT` from 0.4 (onecrl.md §5) |
 | `DISTRUST_CONDITION_UNCHECKED` | unevaluable; opted into with a condition (goal 3) | reject | reject | n/a | n/a | n/a | a condition is set and the reported path was not tested in full, or there is none (§4.1); not exemptable; `REJECT` from 0.4 (onecrl.md §5) |
-| [M2] `ISSUER_UNKNOWN_TO_MOZILLA` | non-answer | allow | reject (exemptable) | → OCSP (no split: `NOT_ENROLLED`) | n/a | collapsed into `NOT_COVERED` (allow) | CRLite's `NOT_ENROLLED` for a key outside the preload keys (§7.4); `REJECT` in `STRICT` from 0.4, the 0.4 → 1.0 transition (onecrl.md §5) |
+| [M2] `ISSUER_UNKNOWN_TO_MOZILLA` | non-answer | allow | reject (exemptable) | allow (no OCSP request, below; no split: `NOT_ENROLLED`) | n/a | collapsed into `NOT_COVERED` (allow) | CRLite's `NOT_ENROLLED` for a key outside the preload keys (§7.4); `REJECT` in `STRICT` from 0.4, the 0.4 → 1.0 transition (onecrl.md §5) |
 | [M5] `MTC_UNCHECKED` | non-answer | allow | reject (exemptable) | n/a (accepts no MTC) | n/a (a revoked-range list in its root store, not published for others) | n/a (accepts no MTC) | an MTC path, whose certificate no source revokt has can answer for (§5.1 "MTC path"); `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
 | [M3] `CT_NOT_MET` | evidence | allow | reject (exemptable) | reject | reject | n/a | L4: the SCTs, those of the TLS extension included, do not meet the policy, and would not if every unjudged one were good (§5.7); `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
 | [M3] `CT_UNVERIFIED` | non-answer | allow | reject (exemptable) | n/a | n/a | n/a | L4: the SCTs seen do not meet the policy, and some could not be judged or those of the TLS extension were not observed, as revokt's trust managers never do (§5.7); this is why it allows in `DEFAULT`; `REJECT` in `STRICT` from 0.4 (onecrl.md §5) |
@@ -2054,6 +2062,9 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | [M4] `DISTRUST_AFTER` | evidence | reject (exemptable) | reject (same) | reject: the leaf's `notBefore` against the date compiled in; a root the user added is exempt | reject: its own dates, against verified SCTs; same exemption | n/a | L5: the reported path ends at a root past its date (§4.2); fires only with a `DISTRUST_AFTER` generation; `REJECT` from 0.4 (onecrl.md §5) |
 | [M4] `DISTRUST_AFTER_UNCHECKED` | unevaluable (goal 3) | allow | reject (exemptable) | n/a: it builds the path it accepts | n/a (same) | n/a | a `DISTRUST_AFTER` generation, and a reported path, or one that `NOT_DER` or `PATH_BUDGET_EXCEEDED` replaced, that was not held against it in full (§4.2) |
 
+- **Firefox without a CRLite answer.** With `security.pki.crlite_mode` 2, its default, Firefox sends no OCSP request for a chain to one of Mozilla's
+  roots, unless `security.OCSP.require` is set, and accepts; a stapled or cached OCSP response still counts. For a chain to an added root it may
+  ask, except on Android, where it requests OCSP for EV only (`security.OCSP.enabled` 2).
 - **Data rules are per dataset.** `NO_DATA` fires for a dataset in `requiredDatasets` with no
   generation and `DataState.pending == false` (the start task has installed a generation or ended; `pending` is false at the end of the start task whether or not a fetching source is configured, with `generationEpoch++` when it clears without a generation, so a seed-only configuration can never sit in `pending`); presets' `requiredDatasets` is `{CRLITE}`. `STALE` fires for a dataset present in the staleness map
   (presets: `CRLITE` only) iff `fireStaleAfter != null && ageMillis > fireStaleAfter`;
@@ -2200,7 +2211,7 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
      which bounds its presented input. `pkixFallback(false)` removes it where the policy allows (item 1).
      [M2] With no path, L1 and L2 verify at most another `MAX_EXPLORED` signatures (onecrl.md §4 "With no path").
   10. **Coverage gap, every preset**: a certificate issued after the live filter's coverage `high`
-     is `NOT_COVERED` and allowed; Firefox goes to OCSP there, revokt does not; with no ceiling in
+     is `NOT_COVERED` and allowed, as in Firefox, which uses an OCSP response there only if it is stapled or cached; with no ceiling in
      `DEFAULT` an update blackout leaves every newer certificate unchecked. The only closures are
      `rule(NOT_COVERED, REJECT)` (rejects every certificate newer than the data) and a `fireStaleAfter`.
   11. **Shared connections** (§5.1): where an app turns OkHttp's sharing back on, wires `sslContext()` by hand, or uses CIO's pipelining through an HTTP proxy, a second host inherits the first one's verdict.

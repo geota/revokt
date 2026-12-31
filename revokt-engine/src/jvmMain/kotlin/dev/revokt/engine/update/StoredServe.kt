@@ -85,6 +85,11 @@ internal fun serveStored(
     if (file.dataset in PATH_LAYER_RULES) {
         return StoredServe.Failed("${file.dataset} is an L1/L2 dataset: serving $name needs its path evidence")
     }
+    // §3.2, §6.5: an engine that no longer lists a stored filter's format is never offered it, as at the install.
+    val unlisted = loaded.formats - engine.formats
+    if (unlisted.isNotEmpty()) {
+        return StoredServe.Failed("$name holds a filter in a format the engine does not list: $unlisted")
+    }
     val fromSeed = file.freshness == Freshness.SEED_SIGNED_TIME
     val record = (store.updater(nowMillis) as? StoreRead.Found)?.value?.record
     val gateOpen = !fromSeed || !fetchingSource || attemptedSinceSeed(record)

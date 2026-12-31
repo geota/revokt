@@ -359,7 +359,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | ✅ | Durable store: crash-safe, locked between processes, content-addressed | 0.3 |
 | ✅ | OkHttp and Ktor bindings, Android support, WorkManager sync, `state` and `counters()` | 0.3 |
 | ✅ | Benchmarks, the cross-engine suite against upki | 0.3 |
-| ⏳ | Baseline Profile | 0.3 |
+| ✅ | Baseline Profile, for a faster start on Android | 0.3 |
 | ✅ | Intermediate preloading, OneCRL, the bundled denylist, Chrome CRLSets (opt-in) | M2 (0.4 → 1.0) |
 | ✅ | Certificate Transparency policy | M3 |
 | ✅ | Distrusting a kind of key, such as P-256, or one CA by the hash of its key, with a CEL condition; the app needs no CEL library | CEL |
@@ -444,6 +444,7 @@ reads committed results. [`docs/dev/local.md`](docs/dev/local.md) covers the loc
 - [Distrusting a kind of key, or one CA](docs/guide/distrusting-keys.md): a guide for app developers, with examples to paste.
 - [Letting your company's servers through](docs/guide/exemptions.md): exemptions from a strict policy, written as text.
 - [Asking a private CA whether a certificate is revoked](docs/guide/private-ca.md): OCSP with the JDK's own checker, in front of revokt.
+- [Using revokt with your HTTP client](docs/guide/http-clients.md): the JDK's clients, Retrofit, Spring, Apache, Netty and others, and which cannot work.
 - [Requiring Certificate Transparency](docs/guide/certificate-transparency.md): what is checked, and how to turn it on step by step.
 - [`ROADMAP.md`](ROADMAP.md): the milestones in plain language, with progress.
 - [`docs/adr/`](docs/adr): the architecture decisions behind the spec and the process.

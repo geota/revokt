@@ -111,9 +111,9 @@ internal class SystemFsync(
  * - [isEmpty] lists the root itself: no entry there but `.lock` and temp files.
  *
  * Reads run concurrently; [write], [delete] and [lock]'s sweep run alone. [onNewerLayout] is what a higher
- * `store.version` gets (spec §6.5). [platform], [fsync], [owner] and the lock timings are test seams.
+ * `store.version` gets (spec §6.5). [platform], [fsync], [owner], the lock timings and [lockless] are test seams.
  */
-@Suppress("TooManyFunctions") // The StorageBackend members, then one function per step of a write and of lock().
+@Suppress("TooManyFunctions", "LongParameterList") // The backend, a function per step; test seams last.
 internal class DirectoryStorage(
     dir: Path,
     val ownership: OwnershipCheck = OwnershipCheck.STRICT,
@@ -124,6 +124,7 @@ internal class DirectoryStorage(
     private val lockWaitMillis: Long = LOCK_WAIT_MILLIS,
     private val lockPollMillis: Long = LOCK_POLL_MILLIS,
     private val moveRetryMillis: Long = platform.moveRetryMillis,
+    private val lockless: LocklessDirectories = LocklessDirectories(),
 ) : StorageBackend {
     private val root: Path = dir.toAbsolutePath().normalize()
     private val guard = ReadWriteGuard()
@@ -158,7 +159,7 @@ internal class DirectoryStorage(
         StoreKeys.requireKey(name)
         return guard.read {
             val base = existingBase()
-            if (base == null || kindOf(base, name) != Kind.FILE) {
+            if (base == null || kindOf(base, name, ::isOthersRoot) != Kind.FILE) {
                 null
             } else {
                 try {
@@ -169,6 +170,12 @@ internal class DirectoryStorage(
             }
         }
     }
+
+    /** [holdsLock] for [read], which asks as often as [LocklessDirectories] says. [attrs] are [dir]'s, read just before. */
+    private fun isOthersRoot(
+        dir: Path,
+        attrs: BasicFileAttributes,
+    ): Boolean = lockless.holdsLock(dir, attrs.fileKey(), attrs.lastModifiedTime()) { holdsLock(dir) }
 
     override fun write(
         name: String,
@@ -209,6 +216,7 @@ internal class DirectoryStorage(
             while (dir != base) {
                 try {
                     Files.delete(dir)
+                    lockless.forget(dir)
                 } catch (_: IOException) {
                     // Not empty (or already gone): the directories above it are not empty either.
                     break
@@ -491,11 +499,13 @@ internal class DirectoryStorage(
          * What [name] names under [base], each segment's attributes read without following a link. A symbolic link, or
          * anything but a directory or a regular file, anywhere on the path makes [name] not a key, and so does a
          * directory on it that holds a `.lock`, another store's root: this throws, so a read fails rather than reading as
-         * absent, and a write or a delete fails (spec §3, §6.5, the store trusted at the OS level).
+         * absent, and a write or a delete fails (spec §3, §6.5, the store trusted at the OS level). [othersRoot] says
+         * whether a directory, with its attributes, is such a root.
          */
         private fun kindOf(
             base: Path,
             name: String,
+            othersRoot: (Path, BasicFileAttributes) -> Boolean = { dir, _ -> holdsLock(dir) },
         ): Kind {
             val segments = name.split('/')
             var path = base
@@ -504,7 +514,7 @@ internal class DirectoryStorage(
                 val attrs = attributes(path) ?: return Kind.ABSENT
                 if (attrs.isRegularFile) return Kind.UNDER_FILE
                 // Another store's root is treated as a link: no key of this store reaches into it.
-                if (!attrs.isDirectory || holdsLock(path)) throw notAKey(name, path)
+                if (!attrs.isDirectory || othersRoot(path, attrs)) throw notAKey(name, path)
             }
             path = path.resolve(segments.last())
             val attrs = attributes(path) ?: return Kind.ABSENT
