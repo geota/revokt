@@ -27,9 +27,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
 import java.security.SecureRandom
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Why `lock()` could not open the store (spec §3); never an [IOException], which `lock()` maps to the second kind. */
@@ -113,7 +111,7 @@ internal class SystemFsync(
  * - [isEmpty] lists the root itself: no entry there but `.lock` and temp files.
  *
  * Reads run concurrently; [write], [delete] and [lock]'s sweep run alone. [onNewerLayout] is what a higher
- * `store.version` gets (spec §6.5). [platform], [fsync], [owner], the lock timings and [wallMillis] are test seams.
+ * `store.version` gets (spec §6.5). [platform], [fsync], [owner], the lock timings and [lockless] are test seams.
  */
 @Suppress("TooManyFunctions", "LongParameterList") // The backend, a function per step; test seams last.
 internal class DirectoryStorage(
@@ -126,16 +124,13 @@ internal class DirectoryStorage(
     private val lockWaitMillis: Long = LOCK_WAIT_MILLIS,
     private val lockPollMillis: Long = LOCK_POLL_MILLIS,
     private val moveRetryMillis: Long = platform.moveRetryMillis,
-    private val wallMillis: () -> Long = System::currentTimeMillis,
+    private val lockless: LocklessDirectories = LocklessDirectories(),
 ) : StorageBackend {
     private val root: Path = dir.toAbsolutePath().normalize()
     private val guard = ReadWriteGuard()
 
     /** The root's real path, resolved once it exists and again by every [lock]; below it, no link is followed. */
     @Volatile private var real: Path? = null
-
-    /** The directories [read] found without a `.lock`, each with the file key and the modification time it had. */
-    private val lockless = ConcurrentHashMap<Path, Pair<Any, FileTime>>()
 
     override fun identity(): Any =
         try {
@@ -176,22 +171,11 @@ internal class DirectoryStorage(
         }
     }
 
-    /**
-     * [holdsLock] for [read], which asks about the same few directories for every blob of a start. [attrs] are [dir]'s, read
-     * just before. A `.lock` created in a directory changes its modification time, so one seen without a `.lock` still
-     * has none while its file key and that time are the same. The answer is kept only once the time is [SETTLED_MILLIS]
-     * old: within the file system's clock tick a second change could leave the time as it is. Without a file key (Windows) every read asks.
-     */
+    /** [holdsLock] for [read], which asks a directory again only once it changed. [attrs] are [dir]'s, read just before. */
     private fun isOthersRoot(
         dir: Path,
         attrs: BasicFileAttributes,
-    ): Boolean {
-        val seen = attrs.fileKey()?.let { it to attrs.lastModifiedTime() }
-        if (seen != null && lockless[dir] == seen) return false
-        if (holdsLock(dir)) return true
-        if (seen != null && wallMillis() - seen.second.toMillis() > SETTLED_MILLIS) lockless[dir] = seen
-        return false
-    }
+    ): Boolean = lockless.holdsLock(dir, attrs.fileKey(), attrs.lastModifiedTime()) { holdsLock(dir) }
 
     override fun write(
         name: String,
@@ -232,7 +216,7 @@ internal class DirectoryStorage(
             while (dir != base) {
                 try {
                     Files.delete(dir)
-                    lockless.remove(dir)
+                    lockless.forget(dir)
                 } catch (_: IOException) {
                     // Not empty (or already gone): the directories above it are not empty either.
                     break
@@ -580,9 +564,6 @@ internal class DirectoryStorage(
         const val LOCK_POLL_MILLIS: Long = 100
         const val MOVE_RETRY_MILLIS: Long = 1_000
         const val MOVE_POLL_MILLIS: Long = 10
-
-        /** Far longer than any file system's clock tick (2 s on FAT). */
-        const val SETTLED_MILLIS: Long = 10_000
         private const val NANOS_PER_MILLI = 1_000_000L
         private const val TEMP_HEX = 32
 
