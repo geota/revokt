@@ -1145,7 +1145,8 @@ release wrote keeps its answers in later ones (`ExemptionGoldenTest`). The forma
 The name-constraint comparisons of one walk, and of one fallback path, are bounded at 250,000, webpki's
 `name_constraint_comparisons`: one per name and subtree of its form, and one more per AVA pair a directoryName comparison
 compares (fixture (as), "the comparison budget shared by two candidates"; `DecideFallbackTest`). A name is never compared with a subtree of
-another form, a pair that has zero comparison charges (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
+another form, a pair that has zero comparison charges (fixture (as), "500 names, each in a subtree of its own"; `NameConstraintsTest`). A comparison reads no more of a long name than of the subtree, and of a long subtree than of the name,
+so its cost has a bound too (`PkixNamesTest`). The bound is internal, not a `RevoktLimits` constant, and a separate unit in the walk's one
 budget, as webpki counts it: spending it ends the walk `Budget(EXPLORATION_BUDGET)`, as `MAX_EXPLORED` does.
 
 **Flow**

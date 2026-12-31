@@ -28,6 +28,7 @@ import dev.revokt.testing.FixtureWorld.Companion.PRINTABLE_STRING
 import dev.revokt.testing.FixtureWorld.Companion.TELETEX_STRING
 import dev.revokt.testing.FixtureWorld.Companion.UTF8_STRING
 import dev.revokt.testing.Honest
+import org.junit.jupiter.api.Timeout
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -161,7 +162,12 @@ class PkixNamesTest {
         presented: String,
         constraint: String,
         excluded: Boolean = false,
-    ): Boolean? = Rfc822NameConstraint.matches(presented.encodeToByteArray(), constraint.encodeToByteArray(), excluded)
+    ): Boolean? =
+        Rfc822NameConstraint.matches(
+            PresentedName.Rfc822(presented.encodeToByteArray()),
+            PresentedName.Rfc822(constraint.encodeToByteArray()),
+            excluded,
+        )
 
     @Test
     fun `walker a mailbox constraint matches the whole address, ignoring ASCII case`() {
@@ -213,10 +219,46 @@ class PkixNamesTest {
             "usér@example.com",
         )) {
             assertNull(mail(bad, "example.com"), bad)
-            assertEquals(false, Rfc822NameConstraint.valid(bad.encodeToByteArray()), bad)
+            assertNull(Rfc822NameConstraint.domain(bad.encodeToByteArray()), bad)
         }
-        assertEquals(true, Rfc822NameConstraint.valid("a.b!#\$%&'*+-/=?^_`{|}~9Z@x_y.example".encodeToByteArray()))
+        assertContentEquals(
+            TestDer.ascii("x_y.example"),
+            Rfc822NameConstraint.domain("a.b!#\$%&'*+-/=?^_`{|}~9Z@x_y.example".encodeToByteArray()),
+        )
         assertEquals(true, mail("user@example.com", "user@example.com", excluded = true))
+    }
+
+    /** [n] subtrees with [base] as one list of a nameConstraints extension, permitted unless [excluded]. */
+    private fun repeated(
+        base: ByteArray,
+        n: Int,
+        excluded: Boolean = false,
+    ): NameConstraints {
+        val subtree = TestDer.seq(base)
+        val list = ByteArray(n * subtree.size) { subtree[it % subtree.size] }
+        val value = TestDer.seq(TestDer.tlv(if (excluded) 0xa1 else 0xa0, list))
+        return assertNotNull(NameConstraints.read(value, Span(0, value.size)))
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `walker a comparison reads no more of a long name than of the subtree, whichever side is long`() {
+        // What one certificate of 262,144 octets can hold. Reading the long address at every comparison took 19 seconds
+        // for the first case; all four now take milliseconds, so the limit only has to tell the two apart.
+        val long = "a".repeat(245_000)
+        val n = 35_000
+        val short = PresentedName.Rfc822(TestDer.ascii("a@x.example"))
+        val host = repeated(TestDer.tlv(0x81, TestDer.ascii("a.b")), n, excluded = true)
+        val mailbox = PresentedName.Rfc822(TestDer.ascii("$long@x.example"))
+        assertEquals(NameConstraints.Result.CONFORMS, host.check(listOf(mailbox), unlimited), "a long mailbox")
+        val one = repeated(TestDer.tlv(0x81, TestDer.ascii("$long@y.example")), 1, excluded = true)
+        assertEquals(NameConstraints.Result.CONFORMS, one.check(List(n) { short }, unlimited), "a long subtree")
+        val names = repeated(dirName(rdn(CN, "b")), 13_000)
+        val subject = PresentedName.Directory(name(rdn(CN, long)))
+        assertEquals(NameConstraints.Result.VIOLATION, names.check(listOf(subject), unlimited), "a long subject")
+        val base = repeated(dirName(rdn(CN, long)), 1)
+        val subjects = List(n) { PresentedName.Directory(name(rdn(CN, "b"))) }
+        assertEquals(NameConstraints.Result.VIOLATION, base.check(subjects, unlimited), "a long directory subtree")
     }
 
     @Test
