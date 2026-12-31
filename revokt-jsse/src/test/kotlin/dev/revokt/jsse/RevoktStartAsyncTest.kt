@@ -708,6 +708,11 @@ class RevoktStartAsyncTest {
         assertTrue(e is IllegalStateException && "closed" in e.message.orEmpty(), "$e")
         assertTrue(loaderThreads(revokt).isEmpty())
         assertTrue(startThreads(revokt).isEmpty(), "CLOSED: no revokt-start thread")
+        // It does not try to make one either, so a caller whose threads cannot be made gets the same answer.
+        refusingThreads(IllegalStateException("childValue")) {
+            val refused = revokt.startAsync().failure()
+            assertTrue(refused is IllegalStateException && "closed" in refused.message.orEmpty(), "$refused")
+        }
     }
 
     @Test

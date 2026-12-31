@@ -19,6 +19,9 @@ android {
 dependencies {
     // Spec §3 "Dependency scopes": revokt-jsse is api in every binding (its types cross the builder signatures).
     api(project(":revokt-jsse"))
+    // Spec §3 "Dependency scopes", §6.4: hands the profile the app's build made from src/main/baseline-prof.txt
+    // to ART on installs that did not, such as one from outside Google Play. ART compiles by it later.
+    api(libs.androidx.profileinstaller)
     // Spec §3 "Dependency scopes": AndroidX Lifecycle is compileOnly with a Class.forName guard, for the §5.2 lifecycle
     // observer (#382); an app without it registers nothing. The unit tests run with it, and testDebugUnitTestNoLifecycle
     // without it.
@@ -78,6 +81,8 @@ abstract class OkHttp5Jar : CommandLineArgumentProvider {
 tasks.withType<Test>().configureEach {
     jvmArgumentProviders.add(objects.newInstance<OkHttp5Jar>().apply { jar.from(okhttp5Cleaner) })
     systemProperty("revokt.okhttp5Version", libs.versions.okhttp5.get())
+    // BaselineProfileTest reads the shipped rules from the module's directory.
+    inputs.file("src/main/baseline-prof.txt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profile")
     // RevoktLifecycleObserverTest (#382) syncs from data/seed's committed test-signed fixture, and its STARTING racer
     // decodes a seed built from it with the engine's SeedJob, as revokt-jsse's TestSeed does. The trees are inputs;
     // their paths reach the tests without entering the cache key.

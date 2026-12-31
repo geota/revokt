@@ -692,7 +692,7 @@ class RevoktBuilderTest {
     }
 
     @Test
-    fun `the engine's formats are read once, at build`() {
+    fun `validate uses the engine's formats as read at build`() {
         val engine = StubEngine(advertised = setOf(FilterFormat.V4))
         val revokt = bare().revocationEngine(engine).build()
         val reads = engine.formatReads

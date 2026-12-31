@@ -75,11 +75,15 @@ internal class StoredGeneration(
     override fun toString(): String = "StoredGeneration($generationId in $name)"
 }
 
-/** A stored generation through Load's step 4: the [files] handed to `prepare`, and the full filter's [format]. */
+/**
+ * A stored generation through Load's step 4: the [files] handed to `prepare`, the full filter's [format], and every
+ * placed filter's, the full's included ([formats]).
+ */
 internal class LoadedGeneration(
     val generation: StoredGeneration,
     val files: GenerationFiles,
     val format: FilterFormat,
+    val formats: Set<FilterFormat>,
 )
 
 /** How a full load of a stored generation ended (spec §6.5 Load): [Loaded], or [Failed] at the step [detail] names. */
@@ -196,12 +200,13 @@ internal fun StoreLayout.loadFiles(
                 is IndexBuild.Refused -> return null
             }
     val full = generation.placed.first { it.full }
-    val encoding =
-        format ?: try {
-            ClubcardFilters.encodingOf(bodies.getValue(full.record.id).bytes).toFilterFormat()
+    val encodings =
+        try {
+            bodies.mapValues { ClubcardFilters.encodingOf(it.value.bytes).toFilterFormat() }
         } catch (ignored: ClubcardFormatException) {
             return null
         }
+    val encoding = format ?: encodings.getValue(full.record.id)
     val filters = LinkedHashMap<String, GenerationFiles.Checked>()
     for (p in generation.placed) filters[p.name] = bodies.getValue(p.record.id)
     val image =
@@ -217,7 +222,7 @@ internal fun StoreLayout.loadFiles(
         } catch (ignored: IllegalArgumentException) {
             return null
         }
-    return LoadedGeneration(generation, image, encoding)
+    return LoadedGeneration(generation, image, encoding, encodings.values.toSet())
 }
 
 /**

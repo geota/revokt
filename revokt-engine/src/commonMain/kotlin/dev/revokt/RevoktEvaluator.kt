@@ -62,7 +62,7 @@ internal class RevoktEvaluator(
     private val logger: RevoktLogger = RevoktLogger { _, _, _ -> },
     private val deciders: Deciders = Deciders(),
 ) : Evaluator {
-    /** Read once per instance (spec §3.2): the `engineName` of every `ENGINE_ERROR` whose producer is the engine. */
+    /** The `engineName` of every `ENGINE_ERROR` whose producer is the engine. */
     private val engineName: String = engine.name
 
     override fun evaluate(request: EvaluationRequest): Verdict {

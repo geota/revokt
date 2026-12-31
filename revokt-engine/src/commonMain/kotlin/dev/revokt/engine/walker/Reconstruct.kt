@@ -134,7 +134,38 @@ private class WalkBudget {
         ComparisonBudget {
             if (compared >= NameConstraints.MAX_COMPARISONS) false else true.also { compared++ }
         }
+
+    /** The checks made, each with the comparisons it charged. */
+    private val made = HashMap<NamesChecked, Pair<NameConstraints.Result, Int>>()
+
+    /**
+     * The answer of [check], made once for one [what] and charged each time as if it were made again. Every path that
+     * reaches a candidate asks about the same certificates below it, and a server can build a hundred such paths.
+     */
+    fun checked(
+        what: NamesChecked,
+        check: () -> NameConstraints.Result,
+    ): NameConstraints.Result {
+        val (result, cost) =
+            made[what] ?: run {
+                val before = compared
+                val first = check()
+                // A spent budget ends the walk, so its answer is never asked for again.
+                made[what] = first to compared - before
+                return first
+            }
+        if (compared + cost > NameConstraints.MAX_COMPARISONS) return NameConstraints.Result.EXHAUSTED
+        compared += cost
+        return result
+    }
 }
+
+/** One check of [candidate]'s nameConstraints, by bytes hash, on the names of [below], with its CN-ID when [commonName]. */
+private data class NamesChecked(
+    val candidate: ByteString,
+    val below: ByteString,
+    val commonName: Boolean,
+)
 
 /** A node's search result: [Path] is the first sound path through it, or the path the re-walk's visitor stopped at. */
 private sealed interface Step {
@@ -318,13 +349,12 @@ private class Reconstruction(
     ): NameConstraints.Result {
         val nc = candidate.nameConstraints ?: return NameConstraints.Result.CONFORMS
         for ((i, below) in path.withIndex()) {
-            val names =
-                if (i == 0 && requiredEku == RequiredEku.SERVER_AUTH) {
-                    below.presentedNamesAsServerLeaf
-                } else {
-                    below.presentedNames
+            val commonName = i == 0 && requiredEku == RequiredEku.SERVER_AUTH
+            val r =
+                budget.checked(NamesChecked(candidate.bytesHash, below.bytesHash, commonName)) {
+                    val names = if (commonName) below.presentedNamesAsServerLeaf else below.presentedNames
+                    nc.check(names, budget.comparisons)
                 }
-            val r = nc.check(names, budget.comparisons)
             if (r != NameConstraints.Result.CONFORMS) return r
         }
         return NameConstraints.Result.CONFORMS

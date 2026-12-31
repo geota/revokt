@@ -432,6 +432,18 @@ class RevoktLifecycleObserverTest {
     }
 
     @Test
+    fun `unregisterObserver on the main thread before a posted registration has run leaves no observer`() {
+        val before = onMain { registry.observerCount }
+        onMain {
+            // Registered off the main thread, so posted behind this block.
+            val observer = AtomicReference<Any?>()
+            thread { observer.set(RevoktAndroid.registerObserver { error("unused") }) }.join()
+            RevoktAndroid.unregisterObserver(checkNotNull(observer.get()))
+        }
+        assertEquals(before, onMain { registry.observerCount })
+    }
+
+    @Test
     fun `unregisterObserver off the main thread posts its removal behind the registration`() {
         val before = onMain { registry.observerCount }
         val gate = CountDownLatch(1)

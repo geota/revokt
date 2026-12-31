@@ -40,6 +40,10 @@ internal class RevoktLifecycleObserver(
     @Volatile
     private var failing: WeakReference<Revokt>? = null
 
+    /** Set by [LifecycleHook.unregister], so a registration still posted then adds nothing. */
+    @Volatile
+    internal var unregistered: Boolean = false
+
     override fun onStart(owner: LifecycleOwner) {
         executor.execute { syncOnForeground() }
     }
@@ -89,13 +93,17 @@ internal object LifecycleHook {
      */
     fun register(provider: Revokt.Provider): RevoktLifecycleObserver {
         val observer = RevoktLifecycleObserver(provider)
-        onMain { ProcessLifecycleOwner.get().lifecycle.addObserver(observer) }
+        onMain { if (!observer.unregistered) ProcessLifecycleOwner.get().lifecycle.addObserver(observer) }
         return observer
     }
 
-    /** Removes [observer], a [register] result, on the main thread as [register] adds it, so the two keep their order. */
+    /**
+     * Removes [observer], a [register] result, on the main thread as [register] adds it. On the main thread this can run
+     * before a registration posted from another thread, which then adds nothing.
+     */
     fun unregister(observer: Any) {
         val registered = observer as RevoktLifecycleObserver
+        registered.unregistered = true
         onMain { ProcessLifecycleOwner.get().lifecycle.removeObserver(registered) }
     }
 

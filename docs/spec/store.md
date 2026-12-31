@@ -124,7 +124,9 @@ generation `H`:
    `start()` `buildIndex` reads each placed filter's coverage alone, the first field after the 2-byte prefix in v3
    and v4 (§6.3), under §6.3's rules for it, which gives the index the whole decode gives for every filter that decodes
    (`BuildIndexTest`, `ClubcardCoverageFuzzTest`); `prepare` is then the one decode of each filter, and a filter whose
-   coverage reads but whose rest does not decode fails the `prepare` (`StoreLoadTest`). The adopt scan decodes every
+   coverage reads but whose rest does not decode fails the `prepare` (`StoreLoadTest`). A
+   stored generation with a filter in a format the engine does not list fails its load before `prepare` (§3.2,
+   `StoreLoadTest`), as it fails an install. The adopt scan decodes every
    filter whole (rule (b), below), and an install keeps the index it built from its own whole decodes.
 
 **Read caps.** Every store read has a cap, applied while reading: a generation file its size cap, a blob its record's

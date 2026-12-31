@@ -29,7 +29,8 @@ import java.util.concurrent.ExecutionException
  * and runs the gated sync (spec §5.1 "The due-time gate"): `INSTALLED`, `UNCHANGED`, `SKIPPED` and a sync the gate
  * skipped are a success, `FAILED` a retry. A provider or `start()` that throws is a retry, logged at `WARN`, except a
  * `start()` that cannot succeed at a later run (`SEED_CHANNEL_MISMATCH`, a `validate()` `ERROR`), which, like a closed
- * instance or a name with no provider, fails and cancels the unique work, logged at `ERROR`. Lines go to
+ * instance or a name with no provider, fails and cancels the unique work, logged at `ERROR`. A run whose install was
+ * replaced while it ran cancels nothing and is a retry. Lines go to
  * `RevoktAndroid.logger()`. When WorkManager stops the run, the worker returns at once from its wait on the sync, and the
  * sync completes on the instance's loader.
  */
@@ -50,7 +51,7 @@ public class RevoktSyncWorker(
                 return failed("the input data names no instance", null)
             }
         // The check and the cancel run under install's lock: an install racing this run enqueues after the cancel.
-        val provider =
+        val installed =
             RevoktWork.cancelIfUninstalled(applicationContext, name) ?: return failed(
                 "no Revokt.Provider is installed under name=$name: call RevoktWork.install in Application.onCreate, " +
                     "or RevoktWork.uninstall once to stop this work",
@@ -58,26 +59,27 @@ public class RevoktSyncWorker(
             )
         val revokt =
             try {
-                provider.revokt()
+                installed.provider.revokt()
             } catch (e: Exception) {
                 logger.log(LogLevel.WARN, "sync worker: Revokt.Provider threw for name=$name; retrying", e)
                 return Result.retry()
             }
-        if (revokt.isClosed) return closed(name)
+        if (revokt.isClosed) return closed(name, installed)
         if (revokt.state.value.lifecycle == RevoktLifecycle.CREATED) {
             // Idempotent and under the factory lock: a start() racing the app's own waits for it (spec §5.1).
             try {
                 revokt.start()
             } catch (e: Exception) {
-                return startFailed(name, revokt, e)
+                return startFailed(name, installed, revokt, e)
             }
         }
-        return sync(name, revokt)
+        return sync(name, installed, revokt)
     }
 
     /** The gated sync and its outcome mapping (spec §3); it returns as soon as [onStopped] is called. */
     private fun sync(
         name: String,
+        installed: RevoktWork.Installed,
         revokt: Revokt,
     ): Result {
         val future =
@@ -85,7 +87,7 @@ public class RevoktSyncWorker(
                 revokt.syncIfDue()
             } catch (e: IllegalStateException) {
                 // Only CLOSED can be met here, a close() since the checks above.
-                if (revokt.isClosed) return closed(name)
+                if (revokt.isClosed) return closed(name, installed)
                 logger.log(LogLevel.WARN, "sync worker: the sync threw for name=$name; retrying", e)
                 return Result.retry()
             }
@@ -100,7 +102,7 @@ public class RevoktSyncWorker(
                 return Result.retry()
             } catch (e: ExecutionException) {
                 val cause = e.cause ?: e
-                if (revokt.isClosed) return closed(name)
+                if (revokt.isClosed) return closed(name, installed)
                 logger.log(LogLevel.WARN, "sync worker: the sync failed for name=$name; retrying", cause)
                 return Result.retry()
             }
@@ -118,28 +120,42 @@ public class RevoktSyncWorker(
      */
     private fun startFailed(
         name: String,
+        installed: RevoktWork.Installed,
         revokt: Revokt,
         e: Exception,
     ): Result {
-        if (revokt.isClosed) return closed(name)
+        if (revokt.isClosed) return closed(name, installed)
         if (e.channelMismatch() || revokt.invalid()) {
-            return cancel(name, "start() cannot succeed for name=$name at a later run", e)
+            return cancel(name, installed, "start() cannot succeed for name=$name at a later run", e)
         }
         logger.log(LogLevel.WARN, "sync worker: start() threw for name=$name; retrying", e)
         return Result.retry()
     }
 
-    private fun closed(name: String): Result =
-        cancel(name, "the instance for name=$name is closed and can never start: supply a fresh one at install", null)
+    private fun closed(
+        name: String,
+        installed: RevoktWork.Installed,
+    ): Result =
+        cancel(
+            name,
+            installed,
+            "the instance for name=$name is closed and can never start: supply a fresh one at install",
+            null,
+        )
 
-    /** Cancels the unique work for [name] and fails the run, logging [message] at `ERROR`. */
+    /**
+     * Cancels the unique work for [name] and fails the run, logging [message] at `ERROR`; a retry, logged at `WARN`,
+     * when an install has replaced [installed] since, whose work this is now.
+     */
     private fun cancel(
         name: String,
+        installed: RevoktWork.Installed,
         message: String,
         cause: Throwable?,
     ): Result {
-        WorkManager.getInstance(applicationContext).cancelUniqueWork(RevoktWork.uniqueWorkName(name))
-        return failed(message, cause)
+        if (RevoktWork.cancelUnlessReplaced(applicationContext, name, installed)) return failed(message, cause)
+        logger.log(LogLevel.WARN, "sync worker: $message; installed again since, retrying", cause)
+        return Result.retry()
     }
 
     /** Fails a run whose work was cancelled, logging [message] at `ERROR`. */
