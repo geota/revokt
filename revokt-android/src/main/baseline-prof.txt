@@ -1,0 +1,71 @@
+# SPDX-FileCopyrightText: 2026 revokt contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# revokt's Baseline Profile (spec §6.4): what start() and a process's first handshakes run, by package. The app's build
+# matches the rules against its own classes and drops the ones that match nothing. BaselineProfileTest checks them.
+
+# The CRLite filter decoder.
+Ldev/revokt/clubcard/**;
+HSPLdev/revokt/clubcard/**;->**(**)**
+
+# The public types a verdict is made of, the engine and the policy.
+Ldev/revokt/*;
+HSPLdev/revokt/*;->**(**)**
+
+# The certificate parser.
+Ldev/revokt/engine/parse/**;
+HSPLdev/revokt/engine/parse/**;->**(**)**
+
+# The path walker and the anchor snapshots.
+Ldev/revokt/engine/walker/**;
+HSPLdev/revokt/engine/walker/**;->**(**)**
+
+# Signature verification, of certificates, seeds and stored data.
+Ldev/revokt/engine/verify/**;
+HSPLdev/revokt/engine/verify/**;->**(**)**
+Ldev/revokt/verify/**;
+HSPLdev/revokt/verify/**;->**(**)**
+
+# The evaluation: the rules, and what each source says about a certificate.
+Ldev/revokt/engine/evaluate/**;
+HSPLdev/revokt/engine/evaluate/**;->**(**)**
+Ldev/revokt/engine/policy/**;
+HSPLdev/revokt/engine/policy/**;->**(**)**
+Ldev/revokt/engine/crlite/**;
+HSPLdev/revokt/engine/crlite/**;->**(**)**
+Ldev/revokt/engine/ct/**;
+HSPLdev/revokt/engine/ct/**;->**(**)**
+Ldev/revokt/engine/denylist/**;
+HSPLdev/revokt/engine/denylist/**;->**(**)**
+Ldev/revokt/engine/distrust/**;
+HSPLdev/revokt/engine/distrust/**;->**(**)**
+Ldev/revokt/engine/onecrl/**;
+HSPLdev/revokt/engine/onecrl/**;->**(**)**
+Ldev/revokt/engine/preload/**;
+HSPLdev/revokt/engine/preload/**;->**(**)**
+
+# start(): the seed and the stored generation.
+Ldev/revokt/engine/c2sp/**;
+HSPLdev/revokt/engine/c2sp/**;->**(**)**
+Ldev/revokt/engine/generation/**;
+HSPLdev/revokt/engine/generation/**;->**(**)**
+Ldev/revokt/engine/json/**;
+HSPLdev/revokt/engine/json/**;->**(**)**
+Ldev/revokt/engine/runtime/**;
+HSPLdev/revokt/engine/runtime/**;->**(**)**
+Ldev/revokt/engine/seed/**;
+HSPLdev/revokt/engine/seed/**;->**(**)**
+Ldev/revokt/engine/store/**;
+HSPLdev/revokt/engine/store/**;->**(**)**
+Ldev/revokt/engine/update/**;
+HSPLdev/revokt/engine/update/**;->**(**)**
+Ldev/revokt/engine/zip/**;
+HSPLdev/revokt/engine/zip/**;->**(**)**
+
+# The bindings a handshake enters through.
+Ldev/revokt/jsse/*;
+HSPLdev/revokt/jsse/*;->**(**)**
+Ldev/revokt/android/*;
+HSPLdev/revokt/android/*;->**(**)**
+Ldev/revokt/okhttp/*;
+HSPLdev/revokt/okhttp/*;->**(**)**

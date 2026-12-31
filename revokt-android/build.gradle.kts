@@ -19,6 +19,9 @@ android {
 dependencies {
     // Spec §3 "Dependency scopes": revokt-jsse is api in every binding (its types cross the builder signatures).
     api(project(":revokt-jsse"))
+    // Spec §3 "Dependency scopes", §6.4: compiles the shipped Baseline Profile (src/main/baseline-prof.txt) on installs
+    // that do not come with it compiled, such as one from outside Google Play.
+    api(libs.androidx.profileinstaller)
     // Spec §3 "Dependency scopes": AndroidX Lifecycle is compileOnly with a Class.forName guard, for the §5.2 lifecycle
     // observer (#382); an app without it registers nothing. The unit tests run with it, and testDebugUnitTestNoLifecycle
     // without it.
