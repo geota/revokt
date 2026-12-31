@@ -443,7 +443,7 @@ fun RevoktPolicy.connectingUnchecked(): RevoktPolicy =
 ```
 
 **This weakens the condition for every server, not only for yours.** revokt still refuses a bad key that it sees. But a server with a bad
-key gets through if it finds a chain that the platform accepts and revokt cannot check. So use it when the condition is there to find old servers, and
+key can get through if it finds a chain that the platform accepts, in which revokt does not see that key, and that no other rule refuses. So use it when the condition is there to find old servers, and
 not when it must stop an attacker, as in the [emergency runbook](#emergency-runbook). `isEnforcing` there returns false with this setting.
 
 ### Not covered

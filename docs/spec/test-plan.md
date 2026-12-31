@@ -1340,7 +1340,7 @@ tests; **live checks** are informational.
     a root blocked for new certificates, a short RSA key (under `pkcs-1` too), a leaf valid for over 200 days, another root for one host and a private root outside its domain → refused as the page says, and their neighbours accepted;
     the page's hash of an RSA key as usual, without its NULL parameters and under `2.5.8.1.1` → each blocks its own encoding alone; a file that is not one
     certificate → the page's Kotlin throws; each server of the page's table → as its row says; the condition in the
-    shadow → nothing refused, one report; a first condition set late → a private CA accepted; an exempt private CA → accepted; a chain without its CA → refused, and accepted once
+    shadow → nothing refused, one report; a first condition set late → a private CA accepted; an exempt private CA → accepted; a chain without its CA, over a trust manager that accepts any → refused, and accepted once
     `DISTRUST_CONDITION_UNCHECKED` is `ALLOW`; each Kotlin block equals the source the test runs.
     `GuideConditionsTest`, in `revokt-cel`: the CEL of each block compiles to the JSON beside it.
   - **Compiled exemptions** (§4.3). `CompiledExemptionTest`: each expression equals its helper, for generated hosts and roots; the rows of the host table and a root that is

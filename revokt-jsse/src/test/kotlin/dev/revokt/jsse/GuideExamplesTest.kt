@@ -346,7 +346,7 @@ class GuideExamplesTest : GuideFixtures() {
         }
     }
 
-    /** [platform], but it finds the CA that a server leaves out, and does not name it. */
+    /** Accepts any chain, as a platform would that finds the CA a server leaves out. It trusts [platform]'s roots. */
     private class FindsIssuers(
         private val platform: X509TrustManager,
     ) : X509ExtendedTrustManager() {

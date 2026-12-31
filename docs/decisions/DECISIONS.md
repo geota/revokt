@@ -3213,6 +3213,6 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
   Six more stay open, since their marks are worded differently and were left out of the count the maintainer was given: B92, B193, B194, B195, B196 and B198.
 - 2026-12-30 (maintainer, #703): **every anchor snapshot build reads the platform's shipped roots, whatever the policy and the sources (B351, replaces B198 and widens B242).** An app with Mozilla's feed did already, for CT. One without
   it could set its first condition late, and then no root was known to be added for the rest of the instance's life. Now the answer does not depend on what the app configured, and the lazy read is gone. The cost, for an app with neither: about
-  1 ms on the JDK and 35 ms on an API 37 emulator (B198's figures), on the thread that builds the snapshot. A read that fails still leaves every other root unknown.
+  1 ms on the JDK and 35 ms on an API 37 emulator (B198's figures), on the thread that builds the snapshot. After a read that fails, the snapshots built from then on still know no root to be added.
   Left, as with the feed before: a root the platform dropped between the making of the delegate and the first read looks added. Reads now take turns, since two builds at once could miss each other's.
 - 2026-12-30 (maintainer, #703): **the last six pending entries are settled.** B92, B193, B194, B195 and B196 are confirmed, and B198 is replaced. For B194 the guide now names the setting that connects when a condition could not be checked, and its risk; both presets still reject.

@@ -782,8 +782,8 @@ Only an exemption of the CA's anchor from `DISTRUST_CONDITION` helps.
 | Origin | `root.isSystem` | When |
 |---|---|---|
 | `SYSTEM` | true | the root is one the platform ships |
-| `ADDED` | false | it is not and never was in this instance, it is an anchor of the snapshot, and the platform read every root it ships, at every build of this instance |
-| `UNKNOWN` | both are tried | anything else: the path's last certificate is not known to be its root (§4.2 "A full test"), the certificate is neither, the platform shipped it before, `systemAnchors()` was once null, threw or named no root, `complete` was once false or one of its roots could not be read, or the path's last certificate cannot be read or is a preload certificate |
+| `ADDED` | false | it is not and never was in this instance, it is an anchor of the snapshot, and the platform read every root it ships, at every build of this instance up to the snapshot's |
+| `UNKNOWN` | both are tried | anything else: the path's last certificate is not known to be its root (§4.2 "A full test"), the certificate is neither, the platform shipped it before, at the snapshot's build or an earlier one `systemAnchors()` was null, threw or named no root, `complete` was false or one of its roots could not be read, or the path's last certificate cannot be read or is a preload certificate |
 
 A root is matched by its canonical subject (`PlatformTrust.canonicalSubject`, else the subject's bytes) and its exact public
 key, not by its bytes as a whole: Android can report the server's copy of a root it ships. A last certificate in neither place can
