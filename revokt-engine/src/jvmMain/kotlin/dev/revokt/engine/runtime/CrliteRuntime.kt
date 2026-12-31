@@ -683,7 +683,7 @@ public class CrliteRuntime internal constructor(
             val run = sync.syncOnce(nowMillis, beforeCtLogs) { read.value }
             result = run.result
             run.updater?.let { updaterRecord = it }
-            gate.noteSuccess(nowMillis, run.updater)
+            if (run.succeeded) gate.noteSuccess()
             report(run, logger, counters)
             snapshot.openSeedGate(run.updater)
             SyncStep(run.result, PollSchedule.nextAtMillis(run, checkNotNull(sourceId), nowMillis, random), null)
@@ -727,7 +727,8 @@ public class CrliteRuntime internal constructor(
                 if (storeReadUnresolved && reRead(nowMillis, read) != null) {
                     SeedLoad.Failed(SyncStopReason.STORE_FAILED, "the store read is unresolved", null, false, 0)
                 } else {
-                    loader.load(nowMillis, sync = true, read = read).also { gate.noteSuccess(nowMillis, it.written) }
+                    // Every record a re-check writes holds its success.
+                    loader.load(nowMillis, sync = true, read = read).also { if (it.written != null) gate.noteSuccess() }
                 }
             // Fatal first: once the read has seen a fatal error, the other part's store step does not run.
             val oneCrl =

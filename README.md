@@ -444,6 +444,7 @@ reads committed results. [`docs/dev/local.md`](docs/dev/local.md) covers the loc
 - [Distrusting a kind of key, or one CA](docs/guide/distrusting-keys.md): a guide for app developers, with examples to paste.
 - [Letting your company's servers through](docs/guide/exemptions.md): exemptions from a strict policy, written as text.
 - [Asking a private CA whether a certificate is revoked](docs/guide/private-ca.md): OCSP with the JDK's own checker, in front of revokt.
+- [Using revokt with your HTTP client](docs/guide/http-clients.md): the JDK's clients, Retrofit, Spring, Apache, Netty and others, and which cannot work.
 - [Requiring Certificate Transparency](docs/guide/certificate-transparency.md): what is checked, and how to turn it on step by step.
 - [`ROADMAP.md`](ROADMAP.md): the milestones in plain language, with progress.
 - [`docs/adr/`](docs/adr): the architecture decisions behind the spec and the process.
