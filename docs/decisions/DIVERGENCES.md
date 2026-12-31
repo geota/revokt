@@ -280,7 +280,7 @@ audit. Rows with a follow-up issue change when that issue lands.
 
 | # | revokt | upki / webpki | Firefox | Dir | Why | Decided by | Status |
 |---|---|---|---|---|---|---|---|
-| R1 | `NO_DATA` rejects in `DEFAULT` (exemptable) | `missing_data = Error` (`rustls-upki/src/lib.rs:265-273`) | No filter is `Success`, and it accepts with no OCSP request, as for `NOT_COVERED` (NSSTD:712-715, 1010-1013; #709) | stricter than Firefox | Matches upki | spec §8 | kept; the §8 table now cites both (#217) |
+| R1 | `NO_DATA` rejects in `DEFAULT` (exemptable) | `missing_data = Error` (`rustls-upki/src/lib.rs:265-273`) | No filter is `Success`, and it accepts with no OCSP request, as for `NOT_COVERED` (NSSTD:711-714, 1010-1013; #709) | stricter than Firefox | Matches upki | spec §8 | kept; the §8 table now cites both (#217) |
 | R2 | `ENGINE_ERROR` allows in `DEFAULT` | Hard fail (`rustls-upki/src/lib.rs:137-141`) | `FATAL_ERROR_LIBRARY_FAILURE` (NSSTD:716-720) | looser than both | ADR-0001; see Q21 | ADR-0001, spec §8 | kept |
 | R3 | A Merkle Tree Certificate the platform verified fires `MTC_UNCHECKED`, allowed in `DEFAULT`, rejected in `STRICT` and exemptable | No MTC code (rustls-webpki `65b61256cecb`, upki `0e5a125e7105`, src) | No revocation source for one (`mozilla/crlite` `eb3b48887546`, src; Firefox's own code not read). Chromium tests the CRLSet and its root store's revoked ranges (`cert_verify_proc_builtin.cc:746-762` at `7e7b34a1c788`, src) | looser than Chromium in `DEFAULT` | Chromium's ranges are not published for others; the certificate's status is unknown, and the rule says so | DECISIONS B188 | open until a source exists (M5) |
 
@@ -364,6 +364,7 @@ certificate-transparency-go v1.3.2 ("ct-go"). Firefox and Chromium cells are src
 | T12 | N is 3 when a date cannot be read or the two are the wrong way round | refused earlier | refused earlier | different | revokt reads certificates the references refuse | B240 | open |
 
 ## Log
+- 2026-12-31 (#709): R1, TM1 and I6 said that Firefox falls back to OCSP. It sends no request there and accepts.
 - 2026-12-30 (#240), upki v1.0.5 (95900f2) against v1.0.1: the pin rolled, and every `open` or `kept` row that cites
   upki or webpki re-read. The other rows stay as they were:
   - **X14:** webpki 0.103.17 rejects unique IDs, which 0.104.0-alpha.7 skipped, so that difference is back.

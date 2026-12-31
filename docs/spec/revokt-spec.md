@@ -2063,7 +2063,8 @@ reference's handling of the same condition, Firefox at `cac25a6fa321b0051932359b
 | [M4] `DISTRUST_AFTER_UNCHECKED` | unevaluable (goal 3) | allow | reject (exemptable) | n/a: it builds the path it accepts | n/a (same) | n/a | a `DISTRUST_AFTER` generation, and a reported path, or one that `NOT_DER` or `PATH_BUDGET_EXCEEDED` replaced, that was not held against it in full (§4.2) |
 
 - **Firefox without a CRLite answer.** With `security.pki.crlite_mode` 2, its default, Firefox sends no OCSP request for a chain to one of Mozilla's
-  roots, unless `security.OCSP.require` is set, and accepts; a stapled or cached OCSP response still counts. For a chain to an added root it may ask.
+  roots, unless `security.OCSP.require` is set, and accepts; a stapled or cached OCSP response still counts. For a chain to an added root it may
+  ask, except on Android, where it requests OCSP for EV only (`security.OCSP.enabled` 2).
 - **Data rules are per dataset.** `NO_DATA` fires for a dataset in `requiredDatasets` with no
   generation and `DataState.pending == false` (the start task has installed a generation or ended; `pending` is false at the end of the start task whether or not a fetching source is configured, with `generationEpoch++` when it clears without a generation, so a seed-only configuration can never sit in `pending`); presets' `requiredDatasets` is `{CRLITE}`. `STALE` fires for a dataset present in the staleness map
   (presets: `CRLITE` only) iff `fireStaleAfter != null && ageMillis > fireStaleAfter`;
