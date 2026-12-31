@@ -167,7 +167,8 @@ internal fun interface ComparisonBudget {
  *
  * Every comparison of a name with a subtree of its form consumes one unit of the [ComparisonBudget], and a directoryName
  * comparison one more per AVA pair it compares; when it is spent the answer is [Result.EXHAUSTED]. One unit must stay
- * cheap whatever a server presents, so a comparison reads no more of a long name than of the subtree it meets (B354). Names and subtrees are
+ * cheap whatever a server presents, so a comparison reads no more of a long name than of the subtree it
+ * meets, or the 253 octets of a DNS name (B354). Names and subtrees are
  * held by form, so a pair of two forms is not even visited: it needs no charge to stay bounded (B321).
  */
 internal class NameConstraints private constructor(

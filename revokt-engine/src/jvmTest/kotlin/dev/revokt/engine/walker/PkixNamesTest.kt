@@ -244,7 +244,8 @@ class PkixNamesTest {
     @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     fun `walker a comparison reads no more of a long name than of the subtree, whichever side is long`() {
         // What one certificate of 262,144 octets can hold. Reading the long address at every comparison took 19 seconds
-        // for the first case; all four now take milliseconds, so the limit only has to tell the two apart.
+        // for the first case; all four now take milliseconds. The directoryName cases only copied the value, 0.1 s, so
+        // the limit does not tell that apart.
         val long = "a".repeat(245_000)
         val n = 35_000
         val short = PresentedName.Rfc822(TestDer.ascii("a@x.example"))
@@ -256,9 +257,10 @@ class PkixNamesTest {
         val names = repeated(dirName(rdn(CN, "b")), 13_000)
         val subject = PresentedName.Directory(name(rdn(CN, long)))
         assertEquals(NameConstraints.Result.VIOLATION, names.check(listOf(subject), unlimited), "a long subject")
-        val base = repeated(dirName(rdn(CN, long)), 1)
+        val bases = listOf(dirName(rdn(CN, long)), dirName(rdn(CN, "b")))
+        val base = assertNotNull(read(nameConstraints(bases)))
         val subjects = List(n) { PresentedName.Directory(name(rdn(CN, "b"))) }
-        assertEquals(NameConstraints.Result.VIOLATION, base.check(subjects, unlimited), "a long directory subtree")
+        assertEquals(NameConstraints.Result.CONFORMS, base.check(subjects, unlimited), "a long directory subtree")
     }
 
     @Test
