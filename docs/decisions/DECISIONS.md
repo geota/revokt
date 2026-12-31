@@ -3222,3 +3222,5 @@ Numbers are INDEX.md's "Ask-first items" (1–11) and CRITIQUE.md's missed items
 - 2026-12-31 (agent, #714): **an email address is read once, not capped (B354).** A cap on its length would also bound a comparison, and RFC 5321 has one (64 octets before the `@`), but mozilla::pkix has none, so revokt would refuse a chain Firefox
   accepts. An address is read when its certificate's names are first needed. Where names and subtrees are both long, one check is bounded by the bytes presented and the comparisons it charges, and a walk makes it once however many paths meet it. The
   comparisons are still charged for each path, so the number a walk may spend stays as webpki's and no verdict changes.
+- 2026-12-31 (agent, #706): **an engine's `formats` and `name` never change (B353).** The spec said that revokt reads each once per instance. It read `name` twice, and `formats` again at a seed load and a sync, as a review found. Passing the first values through the loader and the
+  evaluator would guard against an engine that changes its mind, and the seam is internal: both engines return constants. So the interface now asks for the same answer at every read.

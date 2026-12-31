@@ -14,13 +14,16 @@ package dev.revokt
  */
 @RevoktInternalApi
 public interface RevocationEngine : AutoCloseable {
-    /** The formats this engine reads; a generation in any other format is never offered to [prepare]. */
+    /**
+     * The formats this engine reads, the same at every read; a generation in any other format is never offered to
+     * [prepare].
+     */
     public val formats: Set<FilterFormat>
 
     /**
      * The engine's name, `Finding.EngineError.engineName` on every `ENGINE_ERROR` whose producer is the engine (spec
      * §3.2, §4, §5.5), so never null there: by default the class's simple name, or `"anonymous"` when the class has
-     * none. It must not throw, and revokt reads it once per instance. On Android under R8, which renames classes, an
+     * none. It must not throw and is the same at every read. On Android under R8, which renames classes, an
      * engine overrides it with a stable string.
      */
     public val name: String get() = this::class.simpleName ?: "anonymous"
