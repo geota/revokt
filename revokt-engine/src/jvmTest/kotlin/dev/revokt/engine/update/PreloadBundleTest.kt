@@ -84,27 +84,15 @@ internal class PreloadBundleTest : PreloadFixture() {
 
     @Test
     fun `data-path (i, part) a bundle of 16,385 entries in a 2,097,280-byte central directory is read`() {
-        val zip = filled(maxEntries)
+        val zip = directoryOf(2_097_280L)
         assertEquals(maxEntries, zip.entries.size)
-        // The record entries' names are shorter, so pad the last filler to bring the directory to the cap exactly.
-        val short = 128L * maxEntries - directoryBytes(zip)
-        val last = zip.entries.last()
-        zip.entries[zip.entries.size - 1] =
-            TestZip.Entry(last.name + "y".repeat(short.toInt()), last.data, TestZip.STORED)
-        assertEquals(2_097_280L, directoryBytes(zip))
         assertEquals(pres.size, read(zip.bytes()).size)
     }
 
     @Test
     fun `data-path (i, part) 16,386 entries or a central directory one byte over the limit are unreadable`() {
         unreadable(filled(maxEntries + 1, fillerDirectoryBytes = 60).bytes())
-        val zip = filled(maxEntries)
-        val over = 128L * maxEntries - directoryBytes(zip) + 1
-        val last = zip.entries.last()
-        zip.entries[zip.entries.size - 1] =
-            TestZip.Entry(last.name + "y".repeat(over.toInt()), last.data, TestZip.STORED)
-        assertEquals(2_097_281L, directoryBytes(zip))
-        unreadable(zip.bytes())
+        unreadable(directoryOf(2_097_281L).bytes())
     }
 
     @Test
@@ -208,12 +196,7 @@ internal class PreloadBundleTest : PreloadFixture() {
 
     @Test
     fun `data-path (i) a bundle of 16,385 entries in a sync fetches no attachment per record`() {
-        val zip = filled(maxEntries)
-        val short = 128L * maxEntries - directoryBytes(zip)
-        val last = zip.entries.last()
-        zip.entries[zip.entries.size - 1] =
-            TestZip.Entry(last.name + "y".repeat(short.toInt()), last.data, TestZip.STORED)
-        bundle = zip.bytes()
+        bundle = directoryOf(2_097_280L).bytes()
         val server = preloadServer()
         preloadSync(server).assert(SyncOutcome.INSTALLED)
         assertEquals(emptyList(), server.attachmentFetches())

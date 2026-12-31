@@ -256,15 +256,6 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
         )
     }
 
-    @Test
-    fun `data-path (oc2) a record with no string id fails ONECRL alone, the CRLite install kept`() {
-        failsAlone(
-            SyncStopReason.SIGNATURE_INVALID,
-            """{"changes":[{"id":1,"last_modified":$ts}],"timestamp":$ts,"metadata":{"signatures":""" +
-                """[{"x5u":"$x5u","signature":"${"A".repeat(128)}","mode":"p384ecdsa"}]}}""",
-        )
-    }
-
     /** Autograph's signature over [records] as they stand, whatever `ContentSignature` makes of them. */
     private fun signedAsServed(
         records: List<String>,
@@ -307,9 +298,9 @@ internal class OneCrlSyncTest : MultiDatasetFixture() {
                 Triple("a change that is not an object", SyncStopReason.CHANGESET_MALFORMED) { at ->
                     oneCrl.answer = { ok(body(valid + "1", at)) }
                 },
-                // Signed over the records as served, so only the missing canonical payload refuses it.
+                // Signed as served, and first, where an id read as "" or "1" would sort: only its missing id refuses it.
                 Triple("a record with no string id", SyncStopReason.SIGNATURE_INVALID) { at ->
-                    oneCrl.answer = { ok(body(valid + """{"id":1,"last_modified":$at}""", at)) }
+                    oneCrl.answer = { ok(body(listOf("""{"id":1,"last_modified":$at}""") + valid, at)) }
                 },
                 Triple("a tombstone with no string id", SyncStopReason.SCHEMA_REJECTED) { at ->
                     oneCrl.answer = null
