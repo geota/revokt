@@ -227,6 +227,13 @@ about 11 and 18 ms. Building `GenerationFiles` from the bytes step 3 hashed, wit
 about 6 to 7 ms off Load on `compat` and 14 to 15 ms on `default` in every column, measured interleaved against the
 previous Load on a loaded host (load average 10 to 13), emulator lower bounds.
 
+**What the Baseline Profile gives.** The whole `start()` of a minified release app on `default`, with a real synced
+store, in a new process, on an API 31 arm64 emulator on an Apple M3 Max host (2026-12-31, median of 6 each): 819 ms without a compiled
+profile, 711 ms with it, 642 ms with the whole app compiled. A trace of the compiled app shows why it is no more: much of the rest
+is the platform's, such as reading the CA certificates and the file checks of the store. The rules name packages and not
+recorded methods, so they need no device run to stay right when the code changes; the cost is some compiled code
+that a start may not need.
+
 ## 6.5 Store, persistence and seeds
 
 - **The `previous` candidates, served first:** so a flip that failed after the publish, which left a

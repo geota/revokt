@@ -1180,6 +1180,8 @@ tests; **live checks** are informational.
     each in the debug APK, and none of CEL's), links them through R8 in the minified release build, and passes lint with
     `NewApi` fatal; its unit test `DistrustConditionJsonTest` compiles a condition and an exemption with the published `revokt-cel` and
     compares them with the JSON the app's sources hold (§4.1, §4.3).
+  - `BaselineProfileTest` [JVM] (§6.4): each package of the shipped Baseline Profile has a class rule and a method rule and exists,
+    and each of revokt's packages is in the profile or on the test's list of those left out.
   - `InitialDataWaitBenchmark` [a physical ARM device at API 28, no profile] (§5.1 limits, §6.4): `INITIAL_DATA_WAIT_<CHANNEL>`
     measured including the `start()` anchor build.
 - **M2: intermediate preloading** ([intermediates.md](intermediates.md); 0.4 gates, beside walker fixtures (at) to
