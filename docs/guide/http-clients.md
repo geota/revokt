@@ -74,8 +74,8 @@ hold already, you can ask `revokt.evaluate(...)`, but that does not protect thei
 
 ## What to know for every client
 
-- **The host check is the client's.** revokt does not check that the certificate is for the host you asked for. The clients in the tables do that by
-  default. Do not turn it off.
+- **The host check is the client's.** revokt does not check that the certificate is for the host you asked for. The clients on this page do that by
+  default, except Netty (above). Do not turn it off.
 - **Resumed sessions.** `revokt.sslContext()` ends its old sessions when the data, the policy or the enforcement changes. A context you build around
   `revokt.trustManager` does not. Always take revokt's.
 - **Open connections stay open** when their certificate is revoked. Only a new connection is checked. If that matters, limit how long your client
