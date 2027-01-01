@@ -34,8 +34,6 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.IOException
-import java.lang.ref.Reference
-import java.lang.ref.WeakReference
 import java.security.cert.X509Certificate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -335,24 +333,13 @@ class RevoktKtorJavaTest {
     }
 
     @Test
-    fun `the client holds its SSLContext, so sslContext(delegate) returns that context while the client lives`() {
+    fun `clients wired over one delegate share no TLS session`() {
         val revokt = builder().started()
         val delegate = TestPki.recordingTrustManager()
-        val client = track(HttpClient(Java) { revokt(revokt, delegate) })
-        // Before any request: the engine's java.net.http client is not built yet, so the adapter itself holds it.
-        val context = WeakReference(revokt.sslContext(delegate))
-        collectGarbage { false }
-        assertNotNull(context.get(), "the memo's weak entry outlived a collection: the client holds its context")
-        assertSame(context.get(), revokt.sslContext(delegate))
-        // After one, the engine's java.net.http client holds it too.
-        assertEquals(OK_TEXT, client.fetch(server().url("/ok")))
-        collectGarbage { false }
-        assertNotNull(context.get(), "the context outlived a collection after the first request")
-        assertSame(context.get(), revokt.sslContext(delegate))
-        Reference.reachabilityFence(client)
-        // The control: once no client holds it, the context goes.
-        val dropped = droppedClientContext(revokt, TestPki.recordingTrustManager())
-        assertTrue(collectGarbage { dropped.get() == null }, "a context no client holds is collected")
+        val url = server().url("/ok")
+        repeat(2) { assertEquals(OK_TEXT, track(HttpClient(Java) { revokt(revokt, delegate) }).fetch(url)) }
+        assertEquals(2L, revokt.counters().evaluations, "the second client handshook anew")
+        assertEquals(1, revokt.counters().trustManagerCount, "over the same trust manager")
     }
 
     private fun request(url: String): FetchRequest =
@@ -362,27 +349,6 @@ class RevoktKtorJavaTest {
             .maxBodyBytes(1 shl 20)
             .timeoutMillis(10_000)
             .build()
-
-    /** The context a client wired over [delegate] held, the client then dropped. */
-    private fun droppedClientContext(
-        revokt: Revokt,
-        delegate: X509TrustManager,
-    ): WeakReference<*> {
-        val client = HttpClient(Java) { revokt(revokt, delegate) }
-        val context = WeakReference(revokt.sslContext(delegate))
-        client.close()
-        return context
-    }
-
-    /** Runs collections until [done] (at most about 5 s), and says whether it got there. */
-    private fun collectGarbage(done: () -> Boolean): Boolean {
-        repeat(50) {
-            if (done()) return true
-            System.gc()
-            Thread.sleep(100)
-        }
-        return done()
-    }
 
     /**
      * [block] with the JVM's default trust store set to one holding the test CA alone, the properties restored after.

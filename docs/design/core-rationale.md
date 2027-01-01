@@ -127,8 +127,7 @@ arbitrary. Each build also reads the shipped roots from `AndroidCAStore`, whatev
 one lock because that path runs once per client build. The `ReferenceQueue` is registered on the trust-manager
 reference because the trust manager holds its delegate strongly, so a delegate reference could never clear first. The
 cap evicts cleared referents without waiting for the `ReferenceQueue`, whose delivery the collector may postpone, so a
-rebuilt client's dropped instance never counts against it. The `sslContext` memo holds its contexts weakly because an
-`SSLContext` holds its trust managers strongly, and a strong memo would pin every instance.
+rebuilt client's dropped instance never counts against it.
 
 **Fresh evaluation.** Only verified signatures are memoised across walks. Each `Cert`, presented or in the store, computes its
 canonical subject once, at construction, and its canonical issuer at most once, on first use, so the relation test

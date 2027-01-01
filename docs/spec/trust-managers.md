@@ -23,7 +23,7 @@ In `STARTED` an instance gets its anchor snapshot (§5.1 "Anchor snapshot") insi
 against the cap and the `ReferenceQueue`: the one `start()` built over the same delegate when there is one (§4
 `revokt.trustManager`), else one built then. A concurrent `trustManager(d)` for the same delegate waits on the lock and
 then returns the built instance or, after a failed build, builds again itself: a failure is not memoised. A failed
-build registers nothing, takes no cap slot and leaves no `sslContext` memo entry (fixture (h); the trust-manager
+build registers nothing and takes no cap slot (fixture (h); the trust-manager
 invariants). The delegate's `getAcceptedIssuers()` runs under the lock and must not call back into `Revokt`: a
 `trustManager(d)` from inside it that would create an instance throws
 `IllegalStateException("re-entrant trustManager() from a delegate")` (`TrustManagerRegistryTest`).
@@ -39,19 +39,13 @@ runs with the lock released (`TrustManagerRegistryTest`). A consumer that wires 
 its trust managers before `start()`, or wires after `start()` returned. `RevoktState` publishes, listener dispatch and
 the JVM's join of the loader task run after the lock is released (`TrustManagerRegistryTest`).
 
-`sslContext(delegate, keyManagers)` is memoised by bucket on identity hashes and matched by
-`delegate === e.delegate && km.size == e.km.size && km.indices.all { km[i] === e.km[i] }`; `null` and an empty array
-are distinct keys. The memo holds each `SSLContext` through a `WeakReference`, so the client's own reference is what
-keeps a context, and the trust managers it holds, live; a client wired by `.revokt(...)` holds its context, not only
-its socket factory (`RevoktOkHttpTest`). The memo's `ReferenceQueue` is drained on every factory call that takes the lock and on
-every loader and refresh task, there under a `tryLock` that skips when the lock is contended, so the loader never
-blocks on the factory lock. `close()` drops every context (`TrustManagerRegistryTest`).
-
-**A session another client accepted.** A resumed handshake runs no check, the host check of the trust manager included. OkHttp checks the host after the
-handshake, a resumed one too, so a server it refused can leave its session in the context. SunJSSE does not resume such a session for an engine with an endpoint
-identification algorithm. Conscrypt does (2.10.0, TLS 1.2), and a client that checks the host only in the handshake would then send its request to that server. So
-`revokt-netty` takes a context of its own, outside the memo (`RevoktNettyTest` "a session another client left after refusing its host is not resumed, with Conscrypt
-the default provider").
+**A session another client accepted.** `sslContext(delegate, keyManagers)` makes a new context at each call, over the delegate's one trust manager, and revokt keeps
+none (`TrustManagerRegistryTest`). So each client has TLS sessions of its own. A resumed handshake runs no check, the host check included. OkHttp checks the host after
+the handshake, a resumed one too, so a server it refused can leave its session in the context. SunJSSE does not resume such a session for an engine with an endpoint
+identification algorithm. Conscrypt does (2.10.0, TLS 1.2), and a client that checks the host only in the handshake, as `java.net.http` and Netty do, would then send
+its request to that server (`SharedSessionTest`, `RevoktNettyTest`). An app that gives one context to both kinds of client, or makes it the process's default, has
+that exposure; revokt does not know which client takes a context, so it cannot prevent it. The clients one Ktor OkHttp engine builds for its timeouts share one
+context: they are one client, and check alike (`RevoktKtorOkHttpTest`).
 
 **What a delegate returns.** On Android a delegate can name its path: its 3-argument `checkServerTrusted` returns a list, which decision step 4 reads.
 That list must be the path the delegate verified: the leaf first, each certificate followed by its issuer, and the root it trusts last. It must never be the list the
@@ -96,9 +90,9 @@ chain holds a `RevoktTrustManager`, cannot be told from the platform's: a consum
 over `revokt.trustManager`, and a factory that another copy of revokt-jsse, in another class loader, recorded.
 
 **No second `init`.** `init` on the context `sslContext()` returns throws `KeyManagementException`, the checked exception
-`SSLContext.init` declares, and changes nothing: the context is initialised, and the memo hands the same one to every
-client over that delegate and those key managers, so another trust manager would replace revokt's for all of them
-(`CurrentContextTest` "init on the context sslContext returns throws, and reaches no provider context").
+`SSLContext.init` declares, and changes nothing: the context is initialised, and another
+trust manager would replace revokt's for everything that holds it (`CurrentContextTest` "init on the context sslContext returns
+throws, and reaches no provider context").
 
 **Resumed sessions.** (§8 "Resumed sessions".) The façade replaces the provider's context behind it, and with it the
 client session cache, when what revokt decides with has changed. Before each new socket or engine it compares three

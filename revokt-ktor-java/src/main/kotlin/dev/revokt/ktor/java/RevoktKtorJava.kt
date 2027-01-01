@@ -31,9 +31,8 @@ import javax.net.ssl.X509TrustManager
  *   earlier block set, and a later block's `sslContext(...)` replaces revokt's.
  * - **No wait for data.** The engine handshakes on an `SSLEngine`, whose `checkServerTrusted` overload never waits for
  *   the first data (spec §5.1 overload table): until it is installed, a handshake allows what `NO_DATA` would reject.
- * - **The `SSLContext`.** The client holds the context for as long as it lives, so `revokt.sslContext(delegate)`
- *   returns that same context, and its TLS session cache, to every client wired over the delegate meanwhile (spec
- *   trust-managers.md: the memo holds each context weakly).
+ * - **The `SSLContext`.** The client has one of its own, so it shares TLS sessions with no other client (spec
+ *   trust-managers.md "A session another client accepted").
  * - **Not a fetcher's client.** The engine configuration is marked, so `KtorHttpFetcher` over this client, or over any
  *   client on its engine, fails `Revokt.Builder.build()` (spec §4's self-lockout R), even after a later block replaces
  *   the TLS.
@@ -42,8 +41,7 @@ public fun HttpClientConfig<JavaHttpConfig>.revokt(
     revokt: Revokt,
     delegate: X509TrustManager? = null,
 ) {
-    // Before the engine block: a delegate the registry refuses throws here, with the config unchanged. The block holds
-    // the context, and the engine's client holds it once built, so the memo keeps it for the client's lifetime.
+    // Before the engine block: a delegate the registry refuses throws here, with the config unchanged.
     val context = revokt.sslContext(delegate)
     engine {
         RevoktKtorWiring.markWired(this)

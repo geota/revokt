@@ -9,7 +9,6 @@ package dev.revokt.netty
 
 import dev.revokt.RevoktInternalApi
 import dev.revokt.jsse.Revokt
-import dev.revokt.jsse.separateSslContext
 import io.netty.handler.ssl.ApplicationProtocolConfig
 import io.netty.handler.ssl.ApplicationProtocolConfig.Protocol
 import io.netty.handler.ssl.ApplicationProtocolConfig.SelectedListenerFailureBehavior
@@ -82,7 +81,7 @@ public fun Revokt.nettySslContext(
         }
     val context =
         JdkSslContext(
-            separateSslContext(delegate, keyManagers),
+            sslContext(delegate, keyManagers),
             true, // isClient
             null, // ciphers: Netty's default list
             IdentityCipherSuiteFilter.INSTANCE,

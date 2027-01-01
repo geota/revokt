@@ -27,11 +27,10 @@ fun HttpClientConfig<AndroidEngineConfig>.revokt(revokt: Revokt, delegate: X509T
   classes).
 - Each resolves its trust manager before it adds the block, so a delegate that `trustManager(delegate)` refuses
   throws there and leaves the config unchanged (the same four test classes). The OkHttp, Java and Android adapters take
-  `revokt.sslContext(delegate)`, and the block holds that context until the engine's client holds it: the client keeps
-  its `SSLContext` for as long as it lives, as §4's OkHttp form does (trust-managers.md; `RevoktKtorOkHttpTest`,
-  `RevoktKtorJavaTest`, `RevoktKtorAndroidTest`). CIO's TLS is ktor-network-tls, with no `SSLContext`: its adapter
-  takes `trustManager(delegate)`. The OkHttp adapter's block calls §4's `OkHttpClient.Builder.revokt(revokt, delegate)`
-  in the engine's `config { }`, so `revokt-ktor-okhttp` also depends on `revokt-okhttp` (`implementation`, without its
+  one `revokt.sslContext(delegate)` for the client, whose TLS sessions no other client shares (trust-managers.md;
+  `RevoktKtorOkHttpTest`, `RevoktKtorJavaTest`, `RevoktKtorAndroidTest`). CIO's TLS is ktor-network-tls, with no `SSLContext`: its adapter
+  takes `trustManager(delegate)`. The OkHttp adapter's block wires as §4's `OkHttpClient.Builder.revokt(revokt, delegate)` does
+  in the engine's `config { }`, over that one context for every client the engine builds, so `revokt-ktor-okhttp` also depends on `revokt-okhttp` (`implementation`, without its
   OkHttp, since the engine brings its own; §3's row names it) and the engine's client is a
   `.revokt(...)` client, whose pins clean over revokt's trust manager (`RevoktKtorOkHttpTest`). Its published POM and
   module metadata carry the engine's OkHttp only (`verifyPublishedOkHttp`), and its tests run on that OkHttp

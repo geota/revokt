@@ -130,7 +130,7 @@ internal class LoaderRebuilds(
      * current snapshot, is logged at `WARN` and counted on the instance's status. A build that ends once [Revokt.close] has
      * flipped the lifecycle publishes nothing; one that read `STARTED` just before the flip may still publish, which
      * nothing reads: handshakes in `CLOSED` stop at flow step 1, and [Revokt.close] clears [Revokt.indexed] only after the loader
-     * stopped. The [Revokt.sslContext] memo's queue is drained first, as on every loader task.
+     * stopped.
      */
     @Suppress("ForbiddenVoid") // CompletableFuture<Void>: spec §4 `refreshAnchors(): CompletableFuture<Void>`.
     private fun refreshTask(
@@ -148,7 +148,6 @@ internal class LoaderRebuilds(
                 outcome = IllegalStateException("the trust manager was collected")
                 return
             }
-            purgeContextsFromLoader()
             val built =
                 try {
                     if (lifecycle != RevoktLifecycle.STARTED) {
@@ -249,8 +248,7 @@ internal class LoaderRebuilds(
     }
 
     /**
-     * [publishTestGeneration]'s task on the loader: the memo's queue drained, as on every loader task, then the engine's
-     * data replaced and its generation published at one clock reading, then [Revokt.state]; [future] completes either way, a
+     * [publishTestGeneration]'s task on the loader: the engine's data replaced and its generation published at one clock reading, then [Revokt.state]; [future] completes either way, a
      * fatal error rethrown after it.
      */
     @Suppress("ForbiddenVoid", "TooGenericExceptionCaught") // Any throwable goes to the caller through [future].
@@ -259,7 +257,6 @@ internal class LoaderRebuilds(
         future: CompletableFuture<Void>,
     ) {
         try {
-            purgeContextsFromLoader()
             runtime.publishTestGeneration(config.engineFormats, nowMillis(), install)
             publish()
             future.complete(null)
@@ -280,8 +277,6 @@ internal class LoaderRebuilds(
     private fun nowMillis(): Long = owner.nowMillis()
 
     private fun publish() = owner.publish()
-
-    private fun purgeContextsFromLoader() = owner.factory.purgeContextsFromLoader()
 
     private fun <T> dependent(inner: CompletableFuture<T>): CompletableFuture<T> = owner.io.dependent(inner)
 }

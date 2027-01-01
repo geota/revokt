@@ -9,11 +9,10 @@ package dev.revokt.ktor.okhttp
 import dev.revokt.RevoktInternalApi
 import dev.revokt.jsse.Revokt
 import dev.revokt.ktor.RevoktKtorWiring
+import dev.revokt.okhttp.okHttpWiring
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.okhttp.OkHttpConfig
-import java.lang.ref.Reference
 import javax.net.ssl.X509TrustManager
-import dev.revokt.okhttp.revokt as wireRevokt
 
 /**
  * Wires revokt into this Ktor client's OkHttp engine (spec §5.4 in ktor.md): every `OkHttpClient` the engine builds is
@@ -40,9 +39,8 @@ import dev.revokt.okhttp.revokt as wireRevokt
  *   connection, as OkHttp's default `hostnameVerifier` would let it (spec §5.1 "Shared connections"). A later block that
  *   sets that default again turns this off, as revokt-okhttp's `revokt(...)` says; so does an application interceptor
  *   that sets it with OkHttp 5's `Chain.withHostnameVerifier`, for its calls.
- * - **The `SSLContext`.** The client holds the context for as long as it lives, so `revokt.sslContext(delegate)`
- *   returns that same context, and its TLS session cache, to every client wired over the delegate meanwhile (spec
- *   trust-managers.md: the memo holds each context weakly).
+ * - **The `SSLContext`.** The client has one of its own, so it shares TLS sessions with no other client (spec
+ *   trust-managers.md "A session another client accepted").
  * - **Not a fetcher's client.** The engine configuration is marked, so `KtorHttpFetcher` over this client, or over any
  *   client on its engine, fails `Revokt.Builder.build()` (spec §4's self-lockout R), even after a later block replaces
  *   the TLS.
@@ -51,15 +49,13 @@ public fun HttpClientConfig<OkHttpConfig>.revokt(
     revokt: Revokt,
     delegate: X509TrustManager? = null,
 ) {
-    // Before the engine block: a delegate the registry refuses throws here, with the config unchanged. The block holds
-    // the context until the engine builds its clients (on their first request), whose socket factory holds it then, so
-    // the binding's own sslContext(delegate) finds this same context.
-    val context = revokt.sslContext(delegate)
+    // Before the engine block: a delegate the registry refuses throws here, with the config unchanged. The engine builds
+    // an OkHttpClient for each timeout its requests set, and runs the block for each: one wiring gives them one context.
+    val wire = okHttpWiring(revokt, delegate)
     engine {
         RevoktKtorWiring.markWired(this)
         config {
-            wireRevokt(revokt, delegate)
-            Reference.reachabilityFence(context)
+            wire(this)
         }
     }
 }

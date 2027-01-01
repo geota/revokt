@@ -832,13 +832,14 @@ tests; **live checks** are informational.
     queue while its delegate is still strongly reachable, is purged at the next factory call; the same delegate twice → one instance (`===`), counted once; `trustManager(d)` that would create an
     instance, from inside the delegate's `getAcceptedIssuers()` → `IllegalStateException("re-entrant trustManager()
     from a delegate")`; a failed
-    build, then a good one for the same delegate → built again, succeeds; `sslContext(d, km)` with the same delegate
-    and `===` key managers → the same context, and with `null` against an empty array, or another key manager at one
-    index → distinct contexts; a dropped context is collected; after `close()` no context is memoised; a loader or
+    build, then a good one for the same delegate → built again, succeeds; each `sslContext` call → a
+    context of its own over the delegate's one trust manager, collected once dropped; a loader or
     refresh task holds no strong reference to a dropped trust manager, which is collected while the loader runs; under
     the sole-seed `ENFORCE` configuration with the seed's decode held, a `trustManager(d)` racing `start()` returns
     before the decode completes; a `RevoktState` collector and a listener executor that call `trustManager(d)` from
     inside `start()`'s publishes return without waiting for the lock.
+  - `SharedSessionTest` (trust-managers.md "A session another client accepted"): with Conscrypt the default provider, `java.net.http` refuses a wrong host whose
+    session a client without a host check left in another context of the same delegate; through that client's own context, the control, it does not.
   - `FreshEvaluationTest`: each eligible handshake evaluation decides, counts and emits, and query-bearing evaluations query afresh;
     a generation, anchor, policy or shadow policy change applies on the next call; clock-only staleness
     transitions apply immediately; pending allows count per evaluation and NO_DATA fires once pending ends; each
@@ -934,8 +935,8 @@ tests; **live checks** are informational.
     second `.revokt(…)` and with each host's pins, while calls to one host share a connection; each first leg asserted to be HTTP/2, and a derived client asked while its parent's connection is open; OkHttp's default verifier set after `.revokt(…)`, or a client wired by hand with `sslContext(delegate)` → one evaluation for both;
     an app's own verifier set before or after stays, and is asked for each host; other builder settings, before and after, stay; a certificate for another name or
     address fails; a `CertificatePinner` pin matching only an extra presented certificate fails the call,
-    and one on the path cleaned over the client's trust manager passes; the client holds its `SSLContext`, so
-    `sslContext(delegate)` returns that context after a collection while the client lives (trust-managers.md); a new
+    and one on the path cleaned over the client's trust manager passes; two clients wired over one
+    delegate share no TLS session (trust-managers.md); a new
     connection resumes a TLS session until the enforcement changes, then handshakes anew, while a pooled connection is
     used until it closes (§8 "Resumed sessions", "Established connections").
   - `ResumedSessionDeviceTest` [emulator] (§8 "Resumed sessions"): over `sslContext(delegate)`, a second connection
@@ -978,9 +979,8 @@ tests; **live checks** are informational.
     CIO engine does not wait; `KtorHttpFetcher` over the adapter's client → `build()` throws `IllegalArgumentException`
     (§4 self-lockout R), also once a later block replaced the TLS, and a fetch over it, wrapped, throws `IOException`
     before any request; a delegate `trustManager(delegate)` refuses throws and leaves the config unchanged; except for
-    CIO, which has no `SSLContext`, the client holds its `SSLContext`, so `sslContext(delegate)` returns that context
-    after a collection while the client lives, before and after its first request (trust-managers.md);
-    `RevoktKtorOkHttpTest` also: over HTTP/2 a second host gets a handshake of its own, over a `preconfigured` client too, and a
+    CIO, which has no `SSLContext`, two clients wired over one delegate share no TLS session (trust-managers.md);
+    `RevoktKtorOkHttpTest` also: the clients the engine builds for two timeouts resume each other's sessions; over HTTP/2 a second host gets a handshake of its own, over a `preconfigured` client too, and a
     wired client's request after a plain client's, or after one wired to another `Revokt`, to the same host on Ktor's
     shared `ConnectionPool` handshakes anew (a rejecting configuration still fails it); `RevoktKtorCioTest` also: with
     the probe answering Android the adapter throws `IllegalStateException` naming `CIO_ON_ANDROID`, with

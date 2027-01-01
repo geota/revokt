@@ -18,7 +18,7 @@ import javax.net.ssl.X509TrustManager
  * [owner]'s trust-manager factory (spec §5.1 "Trust managers per delegate", "Anchor snapshot", trust-managers.md): the
  * `===` lookup, the cap and the creation over [Revokt.registry], the default delegate's memo, and the strict anchor
  * snapshots that creation and [Revokt.start] build. Every `…Locked` function runs under [owner]'s factory lock, which
- * its caller takes, as on [Revokt]; [purgeContextsFromLoader] only tries it.
+ * its caller takes, as on [Revokt].
  */
 internal class TrustManagerFactory(
     private val owner: Revokt,
@@ -27,7 +27,6 @@ internal class TrustManagerFactory(
     private val config: RevoktConfig get() = owner.config
     private val lifecycle: RevoktLifecycle get() = owner.lifecycleState
     private val registry: TrustManagerRegistry get() = owner.registry
-    private val contexts: SslContextMemo get() = owner.contexts
     private var indexed: IndexedSnapshot?
         get() = owner.indexed
         set(value) {
@@ -54,12 +53,12 @@ internal class TrustManagerFactory(
         }
 
     /**
-     * `trustManager(delegate)` under [Revokt.lock] (spec trust-managers.md): the queues drained and cleared entries purged, then
+     * `trustManager(delegate)` under [Revokt.lock] (spec trust-managers.md): the queue drained and cleared entries purged, then
      * the `===` instance, else a new one, checked, capped, given its snapshot in `STARTED` and only then registered.
      */
     fun trustManagerLocked(delegate: X509TrustManager): RevoktTrustManager {
         checkGuard("TrustManagerFactory.trustManagerLocked") { lock.isHeldByCurrentThread }
-        purgeLocked()
+        registry.purge()
         registry.find(delegate)?.let { return it }
         check(factoryThread !== Thread.currentThread()) { "re-entrant trustManager() from a delegate" }
         require(!config.platformTrust.requiresExtendedDelegate() || delegate is X509ExtendedTrustManager) {
@@ -90,26 +89,6 @@ internal class TrustManagerFactory(
         }
         if (isDefault) defaultTrustManager = manager
         return manager
-    }
-
-    /** Both factory queues drained (spec trust-managers.md: on every factory call), under [Revokt.lock]. */
-    fun purgeLocked() {
-        checkGuard("TrustManagerFactory.purgeLocked") { lock.isHeldByCurrentThread }
-        registry.purge()
-        contexts.purge()
-    }
-
-    /**
-     * The [Revokt.sslContext] memo's queue drained on a loader task (spec trust-managers.md), under a `tryLock` that skips when
-     * the factory lock is contended, so the loader never blocks on it.
-     */
-    fun purgeContextsFromLoader() {
-        if (!lock.tryLock()) return
-        try {
-            contexts.purge()
-        } finally {
-            lock.unlock()
-        }
     }
 
     /**

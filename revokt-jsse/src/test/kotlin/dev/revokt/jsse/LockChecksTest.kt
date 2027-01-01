@@ -99,7 +99,6 @@ class LockChecksTest {
         val resets = StoredDataReset(revokt)
         val takePending = Revokt::class.java.getDeclaredMethod("takePendingLocked").apply { isAccessible = true }
         assertTrue(!revokt.lock.isHeldByCurrentThread)
-        assertGuardFails("TrustManagerFactory.purgeLocked") { factory.purgeLocked() }
         assertGuardFails("TrustManagerFactory.trustManagerLocked") { factory.trustManagerLocked(delegate) }
         assertGuardFails("TrustManagerFactory.snapshotsLocked") { factory.snapshotsLocked(LinkedHashMap(), null) }
         assertGuardFails("SyncSchedule.firstQueuedLocked") { revokt.schedule.firstQueuedLocked(null) }
@@ -107,7 +106,6 @@ class LockChecksTest {
         assertGuardFails("StoredDataReset.takeLocked") { resets.takeLocked() }
         assertGuardFails("Revokt.takePendingLocked") { takePending.invoke(revokt) }
         revokt.lock.withLock {
-            factory.purgeLocked()
             assertSame(revokt.trustManager, factory.trustManagerLocked(delegate))
             factory.snapshotsLocked(LinkedHashMap(), null)
             assertNull(resets.takeLocked())

@@ -7,10 +7,12 @@
 
 package dev.revokt.okhttp
 
+import dev.revokt.RevoktInternalApi
 import dev.revokt.jsse.Revokt
 import dev.revokt.jsse.RevoktTrustManager
 import okhttp3.OkHttpClient
 import okhttp3.internal.tls.OkHostnameVerifier
+import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
 /**
@@ -31,14 +33,12 @@ import javax.net.ssl.X509TrustManager
  *   as it does there.
  * - **Call it last.** A later `sslSocketFactory(...)` on this builder (a debug-proxy or pinning module) silently
  *   replaces revokt, and [revoktTrustManager] then answers null; [withRevokt] is the terminal form.
- * - **The `SSLContext`.** The client holds the context for as long as it lives, so `revokt.sslContext(delegate)`
- *   returns that same context, and its TLS session cache, to every client wired over the delegate meanwhile (spec
- *   trust-managers.md: the memo holds each context weakly).
+ * - **The `SSLContext`.** The client has one of its own, so it shares TLS sessions with no other client (spec
+ *   trust-managers.md "A session another client accepted").
  * - **Key managers.** The context has none: a client certificate set by an earlier `sslSocketFactory(...)` is
  *   replaced too.
  * - **Connection pools.** Each call wires a socket factory of its own, and OkHttp pools connections per socket factory,
- *   so clients wired by separate calls never share a pooled connection (they share TLS sessions through the context).
- *   Wire once, then derive clients with `newBuilder()`.
+ *   so clients wired by separate calls share neither a pooled connection nor a TLS session. Wire once, then derive clients with `newBuilder()`.
  * - **A handshake for every host.** By itself OkHttp can send a request for a second host over the HTTP/2 connection of
  *   a first one, when both have the same address and the certificate names both; revokt would not be asked about the
  *   second. So where the builder has OkHttp's default `hostnameVerifier`, this sets one that makes the same check and
@@ -59,6 +59,27 @@ public fun OkHttpClient.Builder.revokt(
     // returns that same instance.
     val context = revokt.sslContext(delegate)
     val trustManager = if (delegate == null) revokt.trustManager else revokt.trustManager(delegate)
+    return wire(context, trustManager)
+}
+
+/**
+ * [revokt] for an engine that builds several `OkHttpClient`s for one client, as Ktor's does for each timeout: what it returns
+ * wires each of them over one `SSLContext`, so they share its TLS sessions. A delegate [revokt] refuses throws here.
+ */
+@RevoktInternalApi
+public fun okHttpWiring(
+    revokt: Revokt,
+    delegate: X509TrustManager?,
+): (OkHttpClient.Builder) -> Unit {
+    val context = revokt.sslContext(delegate)
+    val trustManager = if (delegate == null) revokt.trustManager else revokt.trustManager(delegate)
+    return { it.wire(context, trustManager) }
+}
+
+private fun OkHttpClient.Builder.wire(
+    context: SSLContext,
+    trustManager: RevoktTrustManager,
+): OkHttpClient.Builder {
     sslSocketFactory(ContextSocketFactory(context, trustManager), trustManager)
     // The builder does not show its verifier; a client made from it does. After sslSocketFactory, so that this one does
     // not load the platform's trust store. It leaves the builder as it was, but for the pool OkHttp 5 puts into a builder
