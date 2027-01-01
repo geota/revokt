@@ -12,6 +12,7 @@ dependencies {
         api("dev.revokt:revokt-engine-jvm:${project.version}")
         api(project(":revokt-jsse"))
         api(project(":revokt-okhttp"))
+        api(project(":revokt-netty"))
         api(project(":revokt-ktor-core"))
         api(project(":revokt-ktor-java"))
         api(project(":revokt-ktor-okhttp"))

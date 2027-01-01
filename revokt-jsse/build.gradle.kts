@@ -49,7 +49,7 @@ tasks.withType<Test>().configureEach {
             rootProject.file("corpus/denylist"),
         ),
     )
-    // GuideExamplesTest, CtGuideExamplesTest, ExemptionGuideTest and PrivateCaGuideTest read the guides' blocks, and compare their Kotlin with the source text it comes from.
+    // GuideExamplesTest, CtGuideExamplesTest, ExemptionGuideTest, PrivateCaGuideTest and HttpClientsGuideTest read the guides' blocks, and compare their Kotlin with the source text it comes from.
     jvmArgumentProviders.add(
         GuideFiles(
             rootDir,
@@ -58,10 +58,12 @@ tasks.withType<Test>().configureEach {
                 rootProject.file("docs/guide/certificate-transparency.md"),
                 rootProject.file("docs/guide/exemptions.md"),
                 rootProject.file("docs/guide/private-ca.md"),
+                rootProject.file("docs/guide/http-clients.md"),
                 file("src/test/kotlin/dev/revokt/jsse/GuideExamples.kt"),
                 file("src/test/kotlin/dev/revokt/jsse/CtGuideExamples.kt"),
                 file("src/test/kotlin/dev/revokt/jsse/ExemptionGuideExamples.kt"),
                 file("src/test/kotlin/dev/revokt/jsse/PrivateCaGuideExamples.kt"),
+                rootProject.file("revokt-netty/src/grpcTest/kotlin/dev/revokt/netty/fetch/NettyGuideExamples.kt"),
                 rootProject.file("revokt-cel/src/test/kotlin/dev/revokt/cel/GuideConditionsTest.kt"),
             ),
         ),

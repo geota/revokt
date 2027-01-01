@@ -173,6 +173,7 @@ abstract class VerifyDependencyScopesTask : DefaultTask() {
         val bindingOnly = mapOf(
             "com.squareup.okhttp3:" to "revokt-okhttp",
             "io.ktor:" to "revokt-ktor",
+            "io.netty:" to "revokt-netty",
             "org.bouncycastle:" to "revokt-bc",
             "dev.cel:" to "revokt-cel",
         )

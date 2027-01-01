@@ -62,8 +62,10 @@ class HttpClientsGuideTest {
 
     @Test
     fun `every block of the guide is tested Kotlin`() {
-        assertEquals(clients.keys, HttpClientsGuide.snippets.keys)
-        assertEquals(clients.size, HttpClientsGuide.blocks.size)
+        // revokt-netty's GrpcNettyTest runs its two.
+        val names = clients.keys + setOf("netty", "grpc")
+        assertEquals(names, HttpClientsGuide.snippets.keys)
+        assertEquals(names.size, HttpClientsGuide.blocks.size)
         for ((name, both) in HttpClientsGuide.snippets) assertEquals(both.second, both.first, name)
     }
 

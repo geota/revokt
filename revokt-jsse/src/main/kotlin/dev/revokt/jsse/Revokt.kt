@@ -562,13 +562,7 @@ public class Revokt private constructor(
             val resolved = delegate ?: config.defaultDelegate
             factory.purgeLocked()
             contexts.find(resolved, keyManagers)?.let { return it }
-            val manager = factory.trustManagerLocked(resolved)
-            val keys = keyManagers?.copyOf()
-            val provided = platformContext(keys, manager)
-            // The façade records its socket factories, so the HttpsURLConnection fetchers refuse them (§10), and drops
-            // the TLS sessions accepted under an older view (§8 "Resumed sessions").
-            val context: SSLContext =
-                RevoktSslContext(CurrentContext(provided, keys, arrayOf(manager)) { sessionView() })
+            val context = newSslContextLocked(resolved, keyManagers)
             if (lifecycle != RevoktLifecycle.CLOSED) contexts.put(resolved, keyManagers, context)
             context
         }
