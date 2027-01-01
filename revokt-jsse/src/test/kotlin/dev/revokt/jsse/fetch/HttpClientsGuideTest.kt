@@ -47,17 +47,28 @@ class HttpClientsGuideTest {
             it.start()
         }
 
-    private fun server(leaf: TestPki.Leaf): URI =
-        LoopbackHttps(leaf, mapOf("/" to respond(200))).also { opened += it }.let { URI(it.url("/")) }
+    private fun server(leaf: TestPki.Leaf): URI {
+        val answer = respond(200, ByteArray(0), "Connection" to "close")
+        val server = LoopbackHttps(leaf, mapOf("/" to answer)).also { opened += it }
+        return URI(server.url("/"))
+    }
 
-    /** One request with each client of the guide: a new client or connection each time, so none is reused. */
-    private val clients: Map<String, (URI, Revokt) -> Int> =
+    /** Each client of the guide, made once, and its request on a connection of its own: the server closes each. */
+    private val clients: Map<String, (Revokt) -> (URI) -> Int> =
         mapOf(
-            "jdk" to { url, revokt ->
-                val request = HttpRequest.newBuilder(url).build()
-                jdkClient(revokt).send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
+            "jdk" to { revokt ->
+                val client = jdkClient(revokt)
+                val get = { url: URI ->
+                    val request = HttpRequest.newBuilder(url).build()
+                    client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
+                }
+                get
             },
-            "url" to { url, revokt -> open(url, revokt).run { responseCode.also { disconnect() } } },
+            "url" to { revokt ->
+                val factory = revokt.sslContext().socketFactory
+                val get = { url: URI -> open(url, factory).run { responseCode.also { disconnect() } } }
+                get
+            },
         )
 
     @Test
@@ -71,13 +82,14 @@ class HttpClientsGuideTest {
 
     @Test
     fun `each client connects, refuses the certificate once it is revoked, and resumes no session across that`() {
-        for ((name, get) in clients) {
+        for ((name, client) in clients) {
             val revokt = revokt()
+            val get = client(revokt)
             val url = server(TestPki.loopback)
-            assertEquals(200, get(url, revokt), name)
+            repeat(2) { assertEquals(200, get(url), name) }
             assertEquals(1, revokt.counters().evaluations, name)
             FakeRevokt.setRevoked(revokt, listOf(RevokedSerial.of(TestPki.loopback.certificate, TestPki.ca)))
-            val refused = assertFailsWith<IOException>(name) { get(url, revokt) }
+            val refused = assertFailsWith<IOException>(name) { get(url) }
             val causes = generateSequence<Throwable>(refused) { it.cause }
             assertTrue(causes.any { it is RevoktCertificateException }, "$name: $refused")
         }
@@ -85,9 +97,9 @@ class HttpClientsGuideTest {
 
     @Test
     fun `each client checks the host itself`() {
-        for ((name, get) in clients) {
-            val revokt = revokt()
-            assertIs<IOException>(runCatching { get(server(TestPki.wrongHost), revokt) }.exceptionOrNull(), name)
+        for ((name, client) in clients) {
+            val get = client(revokt())
+            assertIs<IOException>(runCatching { get(server(TestPki.wrongHost)) }.exceptionOrNull(), name)
         }
     }
 }

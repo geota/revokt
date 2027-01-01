@@ -38,16 +38,16 @@ fun jdkClient(revokt: Revokt): HttpClient = HttpClient.newBuilder().sslContext(r
 ```kotlin
 fun open(
     url: URI,
-    revokt: Revokt,
+    factory: SSLSocketFactory, // revokt.sslContext().socketFactory, made once
 ): HttpsURLConnection {
     val connection = url.toURL().openConnection() as HttpsURLConnection
-    connection.sslSocketFactory = revokt.sslContext().socketFactory // before it connects
+    connection.sslSocketFactory = factory // before it connects
     return connection
 }
 ```
 
-Each `socketFactory` call makes a new factory, and the JDK reuses a connection only for the same factory. If you open many, keep one factory and set
-it on each connection: it follows revokt's changes.
+Keep the factory and set it on each connection: it follows revokt's changes. The JDK reuses a connection only for the same factory, and each
+`sslContext()` call makes a new context, which resumes no session of another.
 
 **Never make revokt the default of the whole process**, with `HttpsURLConnection.setDefaultSSLSocketFactory` or `SSLContext.setDefault`. revokt's
 own downloads would then depend on revokt ([why](../../README.md#what-to-know-before-you-ship)).
@@ -125,6 +125,9 @@ hold already, you can ask `revokt.evaluate(...)`, but that does not protect thei
 - **Start revokt.** Until `revokt.start()` (or `startAsync()`) has run, connections pass on the platform's checks alone, and nothing fails to show it.
 - **The host check is the client's.** revokt does not check that the certificate is for the host you asked for. The clients on this page do that by
   default, and `revokt-netty` asks for it in Netty (above). Do not turn it off.
+- **One context for each client.** Call `revokt.sslContext()` once for a client and keep what it returns. Do not give two kinds of client the same one:
+  with Conscrypt, `java.net.http` could resume the session of a server that OkHttp had refused for its host, and a resumed session is not checked.
+  The same goes for an `HttpsURLConnection` with a `HostnameVerifier` of your own: give those connections a context of their own.
 - **Resumed sessions.** `revokt.sslContext()` ends its old sessions when the data, the policy or the enforcement changes. A context you build around
   `revokt.trustManager` does not. Always take revokt's.
 - **Open connections stay open** when their certificate is revoked. Only a new connection is checked. If that matters, limit how long your client

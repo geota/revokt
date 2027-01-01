@@ -54,7 +54,7 @@ import kotlin.test.fail
  * its synchronous part but releases it around the sole-seed decode, so `revokt.trustManager` waits only for its short
  * holds, and a trust manager created during the decode gets its snapshot from `start()` before the flip; and the
  * registry itself: one instance per delegate (`===`), the cap, the `WeakReference` eviction and the `ReferenceQueue`
- * purge, the failed build that registers nothing, the re-entrance check and the `sslContext` memo. The lock rows build
+ * purge, the failed build that registers nothing, the re-entrance check and `sslContext`. The lock rows build
  * a real seed ([TestSeed]) and hold its decode in the engine's `prepare`; the registry rows run on [PerDelegateTrust].
  */
 @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
@@ -436,7 +436,6 @@ class TrustManagerRegistryTest {
             assertEquals(0, revokt.counters().trustManagerCount, name)
             assertEquals(0, revokt.registry.size(), "$name: nothing registered")
             assertFailsWith<IllegalStateException>(name) { revokt.sslContext(bad) }
-            assertEquals(0, revokt.contexts.size(), "$name: no sslContext memo entry")
             assertEquals(0, revokt.counters().trustManagerCount, name)
             val good = revokt.trustManager(ScriptedDelegate())
             assertNotNull(good.anchors, name)
@@ -572,50 +571,24 @@ class TrustManagerRegistryTest {
     }
 
     @Test
-    fun `sslContext is memoised by delegate and key managers, by identity`() {
+    fun `each sslContext call makes a context of its own over the delegate's one trust manager`() {
         val revokt = registryRevokt()
         val d = ScriptedDelegate()
-        val km = keyManagers()
-        val other = keyManagers()
-        val context = revokt.sslContext(d, km)
-        assertSame(context, revokt.sslContext(d, km))
-        assertSame(context, revokt.sslContext(d, km.copyOf()), "the same key managers in another array")
-        // The memo holds contexts weakly: each is kept in a local until the fence below.
-        val withOther = revokt.sslContext(d, other)
-        assertNotSame(context, withOther, "another key manager at index 0")
-        val withNull = revokt.sslContext(d, null)
-        val withEmpty = revokt.sslContext(d, emptyArray())
-        assertNotSame(withNull, withEmpty, "null and empty are distinct")
-        assertSame(withNull, revokt.sslContext(d))
-        val otherDelegate = revokt.sslContext(ScriptedDelegate(), km)
-        assertNotSame(context, otherDelegate, "another delegate")
+        val contexts = List(2) { revokt.sslContext(d, keyManagers()) } + List(2) { revokt.sslContext(d) }
+        assertEquals(contexts.size, contexts.distinctBy { System.identityHashCode(it) }.size)
+        assertEquals(1, revokt.counters().trustManagerCount)
         // A null delegate is the default delegate's, so revokt.trustManager.
-        val default = revokt.sslContext()
-        assertSame(default, revokt.sslContext(revokt.config.defaultDelegate))
-        assertEquals(3, revokt.counters().trustManagerCount, "d, the other delegate and the default")
-        assertEquals("TLS", context.protocol)
-        Reference.reachabilityFence(listOf(context, withOther, withNull, withEmpty, otherDelegate, default))
+        val default = listOf(revokt.sslContext(), revokt.sslContext(revokt.config.defaultDelegate))
+        assertNotSame(default[0], default[1])
+        assertEquals(2, revokt.counters().trustManagerCount, "d and the default")
+        assertEquals("TLS", default[0].protocol)
+        Reference.reachabilityFence(contexts + default)
     }
 
     @Test
-    fun `a dropped context is collected, and after close no context is memoised`() {
+    fun `revokt holds no context, so a dropped one is collected`() {
         val revokt = registryRevokt()
-        val d = ScriptedDelegate()
-        val ref = WeakReference(revokt.sslContext(d))
-        assertEquals(1, revokt.contexts.size())
-        collect(ref)
-        // The cleared entry is purged by a later factory call, once the queue has delivered it.
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-        while (revokt.contexts.size() != 0) {
-            if (System.nanoTime() > deadline) fail("the collected context's entry was never purged")
-            revokt.trustManager(d)
-        }
-        assertNotNull(revokt.sslContext(d))
-        assertEquals(1, revokt.contexts.size())
-        revokt.close()
-        assertEquals(0, revokt.contexts.size(), "close() drops every context")
-        assertNotSame(revokt.sslContext(d), revokt.sslContext(d), "created after close(): not memoised")
-        assertEquals(0, revokt.contexts.size())
+        collect(WeakReference(revokt.sslContext(ScriptedDelegate())))
     }
 
     @Test

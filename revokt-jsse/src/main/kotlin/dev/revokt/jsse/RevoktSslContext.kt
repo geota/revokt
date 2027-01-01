@@ -30,15 +30,13 @@ import javax.net.ssl.SSLSessionContext
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
-import kotlin.concurrent.withLock
 
 /**
  * The `SSLContext` that [Revokt.sslContext] returns (spec trust-managers.md "The fetcher over a wired client", "Resumed
  * sessions"): a façade that forwards every call but `init` to the provider's context [contexts] holds at that call, and
  * records each socket factory it hands out in [RevoktSocketFactories], so the `HttpsURLConnection` fetchers can recognise
- * a factory a revokt instance made. `init` throws: the context is initialised already, and shared by every client over
- * the same delegate and key managers, so another trust manager would replace revokt's for all of them. The provider and
- * protocol are the provider's context's, so a check on either reads as before. The engines and sockets are the
+ * a factory a revokt instance made. `init` throws: the context is initialised already, and
+ * another trust manager would replace revokt's for everything that holds it. The provider and protocol are the provider's context's, so a check on either reads as before. The engines and sockets are the
  * provider's own; the socket factory is a [CurrentSocketFactory].
  */
 internal class RevoktSslContext(
@@ -53,8 +51,8 @@ internal class RevoktSslContext(
             sr: SecureRandom?,
         ): Unit =
             throw KeyManagementException(
-                "this SSLContext is revokt's: it is already initialised, and every client over its trust manager " +
-                    "shares it; pass key managers to revokt.sslContext(delegate, keyManagers), or make your own with " +
+                "this SSLContext is revokt's: it is already initialised, and another trust manager would replace " +
+                    "revokt's; pass key managers to revokt.sslContext(delegate, keyManagers), or make your own with " +
                     "SSLContext.getInstance",
             )
 
@@ -94,7 +92,7 @@ internal fun platformContext(
     }
 }
 
-/** A new façade over [delegate]'s trust manager, in no memo. Called with the factory lock held. */
+/** A new façade over [delegate]'s trust manager. Called with the factory lock held. */
 internal fun Revokt.newSslContextLocked(
     delegate: X509TrustManager,
     keyManagers: Array<KeyManager>?,
@@ -106,23 +104,6 @@ internal fun Revokt.newSslContextLocked(
     // sessions accepted under an older view (§8 "Resumed sessions").
     return RevoktSslContext(CurrentContext(provided, keys, arrayOf(manager)) { sessionView() })
 }
-
-/**
- * [Revokt.sslContext], but a new context at each call, whose TLS sessions no other client sees (trust-managers.md "A
- * session another client accepted"): for a binding whose client checks the host only in the handshake. A resumed
- * handshake checks nothing, and a client that checks the host afterwards, as OkHttp does, can leave the session of a
- * server it refused in its context. SunJSSE does not resume that one for an engine with an endpoint identification
- * algorithm; Conscrypt does.
- */
-@RevoktInternalApi
-public fun Revokt.separateSslContext(
-    delegate: X509TrustManager?,
-    keyManagers: Array<KeyManager>?,
-): SSLContext =
-    lock.withLock {
-        factory.purgeLocked()
-        newSslContextLocked(delegate ?: config.defaultDelegate, keyManagers)
-    }
 
 /** [sessionView]'s answer: equal while neither the published [settings] object nor the data has changed. */
 internal data class SessionView(

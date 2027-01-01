@@ -5,8 +5,6 @@ package dev.revokt.jsse
 
 import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
-import javax.net.ssl.KeyManager
-import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
 /** Spec §5.1 limits table: `MAX_TRUST_MANAGERS`, the default of `limits { maxTrustManagers }`. */
@@ -98,75 +96,5 @@ internal class TrustManagerRegistry(
 
     private fun publish() {
         published = ArrayList(entries)
-    }
-}
-
-/**
- * The `sslContext(delegate, keyManagers)` memo (spec trust-managers.md): bucketed on the delegate's identity hash and
- * matched by identity, the delegate and each key manager, `null` and an empty key-manager array being distinct keys. Each context is held through a [WeakReference],
- * so the client's own reference keeps a context, and the trust manager it holds, live. Every call is made under the
- * factory lock.
- */
-internal class SslContextMemo {
-    private class Entry(
-        val delegate: X509TrustManager,
-        val keyManagers: Array<KeyManager>?,
-        val context: WeakReference<SSLContext>,
-    )
-
-    private val queue = ReferenceQueue<SSLContext>()
-    private val buckets = HashMap<Int, MutableList<Entry>>()
-
-    /** Drains [queue] and removes the entries whose context it delivered: on every factory call and loader task. */
-    fun purge() {
-        while (true) {
-            val ref = queue.poll() ?: break
-            val iterator = buckets.values.iterator()
-            while (iterator.hasNext()) {
-                val bucket = iterator.next()
-                if (bucket.removeIf { it.context === ref } && bucket.isEmpty()) iterator.remove()
-            }
-        }
-    }
-
-    /** The memoised context for ([delegate], [keyManagers]), matched by identity, or null. */
-    fun find(
-        delegate: X509TrustManager,
-        keyManagers: Array<KeyManager>?,
-    ): SSLContext? =
-        buckets[hash(delegate)]
-            ?.firstOrNull { it.delegate === delegate && sameKeyManagers(keyManagers, it.keyManagers) }
-            ?.context
-            ?.get()
-
-    /** Memoises [context] for ([delegate], [keyManagers]), the caller's array copied. */
-    fun put(
-        delegate: X509TrustManager,
-        keyManagers: Array<KeyManager>?,
-        context: SSLContext,
-    ) {
-        buckets
-            .getOrPut(hash(delegate)) { ArrayList(1) }
-            .add(Entry(delegate, keyManagers?.copyOf(), WeakReference(context, queue)))
-    }
-
-    /** Drops every context (spec trust-managers.md: `close()`). */
-    fun clear() {
-        buckets.values.forEach { bucket -> bucket.forEach { it.context.clear() } }
-        buckets.clear()
-    }
-
-    /** The entries held, cleared ones not yet purged included: what a test reads. */
-    fun size(): Int = buckets.values.sumOf { it.size }
-
-    /** The bucket: the delegate's identity hash. The match, not the bucket, tells key-manager arrays apart. */
-    private fun hash(delegate: X509TrustManager): Int = System.identityHashCode(delegate)
-
-    private fun sameKeyManagers(
-        a: Array<KeyManager>?,
-        b: Array<KeyManager>?,
-    ): Boolean {
-        if (a == null || b == null) return a == null && b == null
-        return a.size == b.size && a.indices.all { a[it] === b[it] }
     }
 }

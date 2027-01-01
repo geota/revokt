@@ -153,7 +153,6 @@ internal class SyncSchedule(
     ) {
         var end: CrliteRuntime.StartTaskEnd? = null
         var fatal: Throwable? = null
-        purgeContextsFromLoader()
         try {
             end = runtime.startTaskWithSync(loadSeed, ::publish, { gateHolds(first) }, ::nowMillis)
             fatal = end.fatal
@@ -238,7 +237,6 @@ internal class SyncSchedule(
         var step: CrliteRuntime.SyncStep? = null
         var failure: Throwable? = null
         var skipUntil: Long? = null
-        purgeContextsFromLoader()
         try {
             val now = nowMillis()
             skipUntil = runtime.skipUntilMillis(now) { gateHolds(future) }
@@ -401,8 +399,6 @@ internal class SyncSchedule(
     private fun nowMillis(): Long = owner.nowMillis()
 
     private fun publish() = owner.publish()
-
-    private fun purgeContextsFromLoader() = owner.factory.purgeContextsFromLoader()
 }
 
 /** [a] + [b] for a non-negative [b], [Long.MAX_VALUE] where it would overflow: a clock far ahead never wraps. */

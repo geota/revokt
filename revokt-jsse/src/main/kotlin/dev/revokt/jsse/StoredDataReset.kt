@@ -74,7 +74,6 @@ internal class StoredDataReset(
     ) {
         var end: ResetEnd? = null
         var fatal: Throwable? = null
-        purgeContextsFromLoader()
         try {
             end = runtime.reset(::nowMillis)
             fatal = end.fatal
@@ -138,8 +137,6 @@ internal class StoredDataReset(
     private fun nowMillis(): Long = owner.nowMillis()
 
     private fun publish() = owner.publish()
-
-    private fun purgeContextsFromLoader() = owner.factory.purgeContextsFromLoader()
 
     private fun queueFirstSync(executor: ScheduledExecutorService) = owner.schedule.queueFirstSync(executor)
 }

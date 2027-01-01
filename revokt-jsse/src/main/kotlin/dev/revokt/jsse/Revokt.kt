@@ -481,9 +481,6 @@ public class Revokt private constructor(
     /** The trust managers per delegate (spec §5.1 "Trust managers per delegate"), under [lock]. */
     internal val registry: TrustManagerRegistry get() = config.trustManagers
 
-    /** The [sslContext] memo (spec trust-managers.md), under [lock]; emptied by [close]. */
-    internal val contexts = SslContextMemo()
-
     /**
      * The single trust manager over the platform's default delegate, captured at `build()` (spec §4
      * `revokt.trustManager`, §5.1): `trustManager(delegate)` for that delegate, created on the first read and the same
@@ -535,14 +532,18 @@ public class Revokt private constructor(
     /**
      * An `SSLContext` (`TLS`, the default provider) whose only trust manager is `trustManager(delegate)` (spec §4
      * `sslContext`), with [keyManagers] for client authentication; a null [delegate] is the default delegate, so
-     * [trustManager]. Memoised: the same delegate and the same key managers (the same array length, and `===` at every
-     * index; `null` and an empty array are distinct) return the same context while a client holds it, since the memo
-     * holds each context weakly. [close] drops every context, and a context created after it is not memoised. A
-     * [trustManager] that cannot be created throws here, as it does there, and memoises nothing. `JdkHttpFetcher`,
-     * `AndroidHttpFetcher` and `OkHttpFetcher` refuse a socket factory this context hands out, and so does
-     * `KtorHttpFetcher` in an OkHttp engine's `preconfigured` client (spec §10 "No self-lockout"). It is initialised, and
-     * its clients share it, so `init` on it throws `KeyManagementException`. Throws [IllegalStateException], with the
-     * cause, when the platform cannot make a TLS context or refuses [keyManagers]; Java need not catch a checked exception.
+     * [trustManager]. A [trustManager] that cannot be created throws here, as it does there.
+     *
+     * Each call makes a new context, with TLS sessions of its own. Make one for each client and keep it: a new one for each
+     * connection resumes no session. Do not give one context to clients that check the host at different times. A resumed
+     * handshake checks nothing, and a client that checks the host afterwards, as OkHttp does, can leave the session of a
+     * server it refused. With Conscrypt, a client that checks the host only in the handshake, as `java.net.http` does, then
+     * resumes it and sends its request to that server (spec trust-managers.md "A session another client accepted").
+     *
+     * `JdkHttpFetcher`, `AndroidHttpFetcher` and `OkHttpFetcher` refuse a socket factory this context hands out, and so
+     * does `KtorHttpFetcher` in an OkHttp engine's `preconfigured` client (spec §10 "No self-lockout"). It is initialised,
+     * so `init` on it throws `KeyManagementException`. Throws [IllegalStateException], with the cause, when the platform
+     * cannot make a TLS context or refuses [keyManagers]; Java need not catch a checked exception.
      *
      * A resumed TLS session skips the trust manager, so this context resumes none across a change of what revokt decides
      * with (spec §8 "Resumed sessions"): after new data, an [enforcement] or [policy] setter call or [start], its next
@@ -559,12 +560,7 @@ public class Revokt private constructor(
         keyManagers: Array<KeyManager>? = null,
     ): SSLContext =
         lock.withLock {
-            val resolved = delegate ?: config.defaultDelegate
-            factory.purgeLocked()
-            contexts.find(resolved, keyManagers)?.let { return it }
-            val context = newSslContextLocked(resolved, keyManagers)
-            if (lifecycle != RevoktLifecycle.CLOSED) contexts.put(resolved, keyManagers, context)
-            context
+            newSslContextLocked(delegate ?: config.defaultDelegate, keyManagers)
         }
 
     /**
@@ -896,8 +892,6 @@ public class Revokt private constructor(
             if (first) {
                 lifecycle = RevoktLifecycle.CLOSED
                 closing = thread
-                // Every memoised context dropped; one created after this is not memoised (spec trust-managers.md).
-                contexts.clear()
             }
             // STARTING (spec §5.1 lifecycle): start() has released the lock around its seed decode. Cancel it and wait,
             // unconditionally, until the decoding thread has taken the lock again and left, so that no store lock this

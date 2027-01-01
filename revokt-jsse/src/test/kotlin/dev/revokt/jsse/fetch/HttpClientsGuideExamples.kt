@@ -7,6 +7,7 @@ import dev.revokt.jsse.Revokt
 import java.net.URI
 import java.net.http.HttpClient
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLSocketFactory
 
 // The Kotlin of docs/guide/http-clients.md: HttpClientsGuideTest compares each region with the guide's block, and runs it.
 
@@ -17,10 +18,10 @@ fun jdkClient(revokt: Revokt): HttpClient = HttpClient.newBuilder().sslContext(r
 // region url
 fun open(
     url: URI,
-    revokt: Revokt,
+    factory: SSLSocketFactory, // revokt.sslContext().socketFactory, made once
 ): HttpsURLConnection {
     val connection = url.toURL().openConnection() as HttpsURLConnection
-    connection.sslSocketFactory = revokt.sslContext().socketFactory // before it connects
+    connection.sslSocketFactory = factory // before it connects
     return connection
 }
 // endregion url

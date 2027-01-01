@@ -672,38 +672,22 @@ class RevoktOkHttpTest {
     }
 
     @Test
-    fun `the client holds its SSLContext, so sslContext(delegate) returns that context while the client lives`() {
+    fun `clients wired over one delegate share no TLS session`() {
         val revokt = builder().started()
         val delegate = delegate()
-        val client = OkHttpClient.Builder().revokt(revokt, delegate).build()
-        val context = WeakReference(revokt.sslContext(delegate))
-        assertSame(context.get(), assertIs<ContextSocketFactory>(client.sslSocketFactory).context)
-        collectGarbage { false }
-        assertNotNull(context.get(), "the memo's weak entry outlived a collection: the client holds its context")
-        assertSame(context.get(), revokt.sslContext(delegate))
-        Reference.reachabilityFence(client)
-        // The control: once no client holds it, the context goes.
-        val dropped = droppedClientContext(revokt, delegate())
-        assertTrue(collectGarbage { dropped.get() == null }, "a context no client holds is collected")
-    }
-
-    /** The context of a client wired over [delegate] and then dropped. */
-    private fun droppedClientContext(
-        revokt: Revokt,
-        delegate: X509TrustManager,
-    ): WeakReference<*> {
-        val client = OkHttpClient.Builder().revokt(revokt, delegate).build()
-        return WeakReference((client.sslSocketFactory as ContextSocketFactory).context)
-    }
-
-    /** Runs collections until [done] (at most about 5 s), and says whether it got there. */
-    private fun collectGarbage(done: () -> Boolean): Boolean {
-        repeat(50) {
-            if (done()) return true
-            System.gc()
-            Thread.sleep(100)
+        val url = "https://127.0.0.1:${server().port}/"
+        repeat(2) {
+            assertEquals(
+                "ok",
+                OkHttpClient
+                    .Builder()
+                    .revokt(revokt, delegate)
+                    .build()
+                    .get(url),
+            )
         }
-        return done()
+        assertEquals(2L, revokt.counters().evaluations, "the second client handshook anew")
+        assertEquals(1, revokt.counters().trustManagerCount, "over the same trust manager")
     }
 
     private companion object {
