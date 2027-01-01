@@ -12,7 +12,7 @@ const failures = [];
 const isRenovate = pr.user.type === 'Bot' && /renovate/i.test(pr.user.login);
 const type = (title.match(/^([a-z]+)(\(|!|:)/) || [])[1] || '';
 const scope = (title.match(/^[a-z]+\(([a-z]+)\)/) || [])[1] || '';
-const moduleScopes = ['clubcard', 'engine', 'jsse', 'bc', 'okhttp', 'ktor', 'android', 'work', 'testing', 'bom', 'oracle', 'upki', 'seed'];
+const moduleScopes = ['clubcard', 'engine', 'jsse', 'bc', 'okhttp', 'netty', 'ktor', 'android', 'work', 'testing', 'bom', 'oracle', 'upki', 'seed'];
 
 function section(name) {
   const m = body.match(new RegExp(`^## ${name}\\s*\\n([\\s\\S]*?)(?=^## |$(?![\\r\\n]))`, 'm'));

@@ -963,6 +963,11 @@ tests; **live checks** are informational.
     a cleartext-only `preconfigured` client builds and fetches; CIO with the probe answering Android → `build()`
     throws naming `CIO_ON_ANDROID`, another engine on Android and CIO on the JVM build. A fetcher over a client wired by
     each adapter of §5.4 → `build()` throws `IllegalArgumentException`: a row of that adapter's test class.
+  - `RevoktNettyTest` [JVM; on Netty 4.1 (`test`) and 4.2 (`testNetty42`), `NettyVersionTest` checks which] (§4): a rejected leaf fails the handshake under
+    `ENFORCE` and nothing reaches the server; the `SSLEngine` overload; a certificate for another host, and an engine made without a host, fail; every way to
+    make an engine has the host check on; a condition on the host refuses that host and no other; a session that resumes before a policy change does not
+    after it; with Conscrypt the default provider, a session that another client of the same delegate left after refusing its host is not resumed; a null and an explicit delegate, and one the registry refuses; the key managers; ALPN, with a server that picks a protocol and one that does not.
+    `GrpcNettyTest` [`testGrpc`]: a gRPC call is accepted, refused by revokt and refused for the host; a call with its own authority gets the channel's verdict (§5.1 "Shared connections"); the guide's two examples connect.
   - `RevoktKtorOkHttpTest`, `RevoktKtorJavaTest`, `RevoktKtorCioTest`, `RevoktKtorAndroidTest` [JVM; one class per
     adapter module, each running these rows] (§5.4): a revoked leaf fails a request under `ENFORCE`; a null delegate →
     `revokt.trustManager`, `trustManagerCount` unchanged; an explicit delegate → one further instance; a TLS

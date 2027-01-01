@@ -1,0 +1,8 @@
+public final class dev/revokt/netty/RevoktNetty {
+	public static final fun sslContext (Ldev/revokt/jsse/Revokt;)Lio/netty/handler/ssl/SslContext;
+	public static final fun sslContext (Ldev/revokt/jsse/Revokt;Ljavax/net/ssl/X509TrustManager;)Lio/netty/handler/ssl/SslContext;
+	public static final fun sslContext (Ldev/revokt/jsse/Revokt;Ljavax/net/ssl/X509TrustManager;[Ljavax/net/ssl/KeyManager;)Lio/netty/handler/ssl/SslContext;
+	public static final fun sslContext (Ldev/revokt/jsse/Revokt;Ljavax/net/ssl/X509TrustManager;[Ljavax/net/ssl/KeyManager;Ljava/util/List;)Lio/netty/handler/ssl/SslContext;
+	public static synthetic fun sslContext$default (Ldev/revokt/jsse/Revokt;Ljavax/net/ssl/X509TrustManager;[Ljavax/net/ssl/KeyManager;Ljava/util/List;ILjava/lang/Object;)Lio/netty/handler/ssl/SslContext;
+}
+

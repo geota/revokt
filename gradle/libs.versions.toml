@@ -35,6 +35,11 @@ pitest-junit5 = "1.2.3"
 # revokt-okhttp compiles against the 4.12 line (spec §3) and testOkHttp5 reruns its tests on the newest 5.x (D9).
 okhttp = "4.12.1"
 okhttp5 = "5.5.1"
+# revokt-netty compiles against the 4.1 line (spec §3), and testNetty42 reruns its tests on the newest 4.2.
+netty = "4.1.142.Final"
+netty42 = "4.2.22.Final"
+# revokt-netty's gRPC tests only.
+grpc = "1.86.0"
 ktor = "3.6.0"
 # revokt-bc (spec §3): its SignatureVerifier runs JcaSignatureVerifier's tables over this provider (#394, B38).
 bcprov = "1.87"
@@ -97,6 +102,13 @@ ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 ktor-client-android = { module = "io.ktor:ktor-client-android", version.ref = "ktor" }
 # revokt-ktor-core's tests only (#375 review): the OkHttp engine, for the preconfigured client's self-lockout check.
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
+# revokt-netty (#728, spec §3): netty-handler has SslContext and SslHandler. The gRPC tests take every Netty module from
+# the 4.2 BOM, so that the build resolves one version of each line.
+netty-handler = { module = "io.netty:netty-handler", version.ref = "netty" }
+netty42-handler = { module = "io.netty:netty-handler", version.ref = "netty42" }
+netty42-bom = { module = "io.netty:netty-bom", version.ref = "netty42" }
+grpc-netty = { module = "io.grpc:grpc-netty", version.ref = "grpc" }
+grpc-stub = { module = "io.grpc:grpc-stub", version.ref = "grpc" }
 # revokt-ktor-java (#376, spec §3): the engine its adapter wires, api there.
 ktor-client-java = { module = "io.ktor:ktor-client-java", version.ref = "ktor" }
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version.ref = "androidx-lifecycle" }

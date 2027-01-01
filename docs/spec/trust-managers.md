@@ -47,6 +47,12 @@ its socket factory (`RevoktOkHttpTest`). The memo's `ReferenceQueue` is drained 
 every loader and refresh task, there under a `tryLock` that skips when the lock is contended, so the loader never
 blocks on the factory lock. `close()` drops every context (`TrustManagerRegistryTest`).
 
+**A session another client accepted.** A resumed handshake runs no check, the host check of the trust manager included. OkHttp checks the host after the
+handshake, a resumed one too, so a server it refused can leave its session in the context. SunJSSE does not resume such a session for an engine with an endpoint
+identification algorithm. Conscrypt does (2.10.0, TLS 1.2), and a client that checks the host only in the handshake would then send its request to that server. So
+`revokt-netty` takes a context of its own, outside the memo (`RevoktNettyTest` "a session another client left after refusing its host is not resumed, with Conscrypt
+the default provider").
+
 **What a delegate returns.** On Android a delegate can name its path: its 3-argument `checkServerTrusted` returns a list, which decision step 4 reads.
 That list must be the path the delegate verified: the leaf first, each certificate followed by its issuer, and the root it trusts last. It must never be the list the
 server sent, which can leave the root out, hold unrelated certificates or be in another order. The platform's own trust managers return the verified path. The same holds

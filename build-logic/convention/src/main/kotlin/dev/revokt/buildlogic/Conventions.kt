@@ -125,7 +125,7 @@ internal fun configureTestJdk(project: Project, test: Test) {
  * nothing sets the property. `-Prevokt.lockChecks=false` runs a suite with them off.
  *
  * The limit: only revokt-jsse's tests register `LockChecksExtension`, which fails a test in which a guard fired on any
- * thread. Elsewhere (revokt-okhttp, revokt-ktor-*, revokt-bc, revokt-testing, and revokt-android under Robolectric,
+ * thread. Elsewhere (revokt-okhttp, revokt-netty, revokt-ktor-*, revokt-bc, revokt-testing, and revokt-android under Robolectric,
  * whose sandbox loads its own copy of `LockChecks`) a guard that fires on the loader is swallowed by its executor, and
  * one that fires on a test thread surfaces only when nothing catches its `IllegalStateException`. Those suites are a
  * weaker check than revokt-jsse's, which is the one that proves the guards.

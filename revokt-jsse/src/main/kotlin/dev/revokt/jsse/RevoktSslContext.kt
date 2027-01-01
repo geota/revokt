@@ -29,6 +29,8 @@ import javax.net.ssl.SSLServerSocketFactory
 import javax.net.ssl.SSLSessionContext
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.withLock
 
 /**
  * The `SSLContext` that [Revokt.sslContext] returns (spec trust-managers.md "The fetcher over a wired client", "Resumed
@@ -91,6 +93,36 @@ internal fun platformContext(
         throw IllegalStateException("the platform cannot make a TLS context", e)
     }
 }
+
+/** A new façade over [delegate]'s trust manager, in no memo. Called with the factory lock held. */
+internal fun Revokt.newSslContextLocked(
+    delegate: X509TrustManager,
+    keyManagers: Array<KeyManager>?,
+): SSLContext {
+    val manager = factory.trustManagerLocked(delegate)
+    val keys = keyManagers?.copyOf()
+    val provided = platformContext(keys, manager)
+    // The façade records its socket factories, so the HttpsURLConnection fetchers refuse them (§10), and drops the TLS
+    // sessions accepted under an older view (§8 "Resumed sessions").
+    return RevoktSslContext(CurrentContext(provided, keys, arrayOf(manager)) { sessionView() })
+}
+
+/**
+ * [Revokt.sslContext], but a new context at each call, whose TLS sessions no other client sees (trust-managers.md "A
+ * session another client accepted"): for a binding whose client checks the host only in the handshake. A resumed
+ * handshake checks nothing, and a client that checks the host afterwards, as OkHttp does, can leave the session of a
+ * server it refused in its context. SunJSSE does not resume that one for an engine with an endpoint identification
+ * algorithm; Conscrypt does.
+ */
+@RevoktInternalApi
+public fun Revokt.separateSslContext(
+    delegate: X509TrustManager?,
+    keyManagers: Array<KeyManager>?,
+): SSLContext =
+    lock.withLock {
+        factory.purgeLocked()
+        newSslContextLocked(delegate ?: config.defaultDelegate, keyManagers)
+    }
 
 /** [sessionView]'s answer: equal while neither the published [settings] object nor the data has changed. */
 internal data class SessionView(

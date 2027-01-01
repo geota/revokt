@@ -63,15 +63,54 @@ None of these was run.
 | Apache HttpClient 5.4 and later | `DefaultClientTlsStrategy(revokt.sslContext())`, through `setTlsSocketStrategy` on the connection manager's builder (async client: `setTlsStrategy`) |
 | Jetty 12 | `SslContextFactory.Client().apply { sslContext = revokt.sslContext() }` |
 | gRPC over OkHttp | `OkHttpChannelBuilder.sslSocketFactory(revokt.sslContext().socketFactory)` |
-| Netty, gRPC over Netty | see below |
 
-**Netty** usually builds an `SSLContext` of its own from a trust manager. Don't give revokt's to `SslContextBuilder.trustManager(...)`: a
-connection that resumes an old TLS session skips every trust manager, and revokt cannot end the sessions of a context it did not make. Wrap
-revokt's context instead, with `JdkSslContext(revokt.sslContext(), true, …)`. Then turn the host check on yourself: create the handler with the
-host and port, and set `endpointIdentificationAlgorithm` to `"HTTPS"` on its engine's `SSLParameters`.
+## Netty and gRPC
 
-**gRPC over Netty** checks the host itself, but takes a `JdkSslContext` only if it offers `h2` through ALPN. gRPC over OkHttp is simpler: use that if
-you can.
+Tested on Netty 4.1 and 4.2, with gRPC 1.86. Add `revokt-netty`, and make the `SslContext` with it:
+
+<!-- snippet: revokt-netty/src/grpcTest/kotlin/dev/revokt/netty/fetch/NettyGuideExamples.kt#netty -->
+```kotlin
+fun tlsFor(
+    revokt: Revokt,
+    host: String,
+    port: Int,
+): ChannelInitializer<SocketChannel> {
+    val ssl = revokt.nettySslContext() // once for a client, not for each connection
+    return object : ChannelInitializer<SocketChannel>() {
+        override fun initChannel(channel: SocketChannel) {
+            channel.pipeline().addLast(ssl.newHandler(channel.alloc(), host, port))
+        }
+    }
+}
+```
+
+- **Make one context for a client and keep it.** Each call makes a new one, and a new one for each connection resumes no TLS session.
+- **Always give `newHandler` the host.** The context turns the host check on, so a connection without a host fails.
+- **A trust manager of your own** (`nettySslContext(delegate)`) makes that check. It must pass the `SSLEngine` on to the platform's trust manager. One
+  that calls the 2-argument `checkServerTrusted` instead drops the host check.
+
+**gRPC over Netty** (`grpc-netty`) needs HTTP/2:
+
+<!-- snippet: revokt-netty/src/grpcTest/kotlin/dev/revokt/netty/fetch/NettyGuideExamples.kt#grpc -->
+```kotlin
+fun grpcChannel(
+    revokt: Revokt,
+    target: String,
+): ManagedChannel =
+    NettyChannelBuilder
+        .forTarget(target)
+        .sslContext(revokt.nettySslContext(applicationProtocols = listOf("h2")))
+        .build()
+```
+
+Java: `RevoktNetty.sslContext(revokt)`, and for gRPC `RevoktNetty.sslContext(revokt, null, null, List.of("h2"))`.
+
+- **`grpc-netty-shaded` does not work.** It has its own copy of Netty under another package name, so it does not take this context. Use `grpc-netty`,
+  or gRPC over OkHttp (above).
+- **A call with its own host.** gRPC sends a call with `CallOptions.withAuthority(...)` over the channel's connection, so revokt judged the channel's host,
+  not that one.
+- **Don't give `revokt.trustManager` to Netty's `SslContextBuilder`.** A connection that resumes an old TLS session skips every trust manager, and revokt
+  cannot end the sessions of a context it did not make.
 
 ## Clients that cannot work
 
@@ -85,7 +124,7 @@ hold already, you can ask `revokt.evaluate(...)`, but that does not protect thei
 
 - **Start revokt.** Until `revokt.start()` (or `startAsync()`) has run, connections pass on the platform's checks alone, and nothing fails to show it.
 - **The host check is the client's.** revokt does not check that the certificate is for the host you asked for. The clients on this page do that by
-  default, except Netty (above). Do not turn it off.
+  default, and `revokt-netty` asks for it in Netty (above). Do not turn it off.
 - **Resumed sessions.** `revokt.sslContext()` ends its old sessions when the data, the policy or the enforcement changes. A context you build around
   `revokt.trustManager` does not. Always take revokt's.
 - **Open connections stay open** when their certificate is revoked. Only a new connection is checked. If that matters, limit how long your client

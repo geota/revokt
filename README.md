@@ -375,6 +375,21 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 
 ✅ done · 🚧 in progress · ⏳ not started. The [roadmap](ROADMAP.md) has the detail.
 
+### Netty and gRPC
+
+`revokt-netty` makes the `SslContext` that a Netty client or gRPC's `NettyChannelBuilder` takes:
+
+```kotlin
+val channel =
+    NettyChannelBuilder
+        .forTarget("dns:///api.example.com")
+        .sslContext(revokt.nettySslContext(applicationProtocols = listOf("h2")))
+        .build()
+```
+
+Wait for `revokt.awaitReady()` before the first call
+([Using revokt with your HTTP client](docs/guide/http-clients.md#netty-and-grpc)).
+
 ## Modules
 
 | Artifact | Platform | Contents | From |
@@ -384,6 +399,7 @@ fetching source is configured. `start()` creates the directory (rwx------); buil
 | `revokt-bom` | | A BOM aligning the code artifacts | 0.1 |
 | `revokt-jsse` | JVM | The `Revokt` facade and its `X509TrustManager` | 0.2 |
 | `revokt-okhttp` | JVM | The OkHttp 4.12+ and 5.x binding | 0.3 |
+| `revokt-netty` | JVM | The Netty 4.1 and 4.2 binding, for gRPC over Netty too | 0.4 |
 | `revokt-ktor-*` | JVM | One binding each for Ktor's OkHttp, Java, CIO and Android engines | 0.3 |
 | `revokt-android`, `revokt-android-work` | Android | Platform trust, storage, lifecycle and WorkManager sync | 0.3 |
 | `revokt-testing` | JVM | `FakeRevokt`, fixtures and the chain generator | 0.3 |

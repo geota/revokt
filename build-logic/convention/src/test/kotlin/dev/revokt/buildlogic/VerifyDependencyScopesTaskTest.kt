@@ -81,4 +81,14 @@ class VerifyDependencyScopesTaskTest {
         val api = assertFailsWith<GradleException> { task.verify() }
         assertTrue(api.message.orEmpty().contains("[dev.cel:cel] is an api dependency of revokt-cel"), api.message)
     }
+
+    @Test
+    fun `netty passes only in revokt-netty`() = withDir { dir ->
+        val task = task(dir)
+        task.apiDependencies.set(setOf("io.netty:netty-handler"))
+        val elsewhere = assertFailsWith<GradleException> { task.verify() }
+        assertTrue(elsewhere.message.orEmpty().contains("belongs only in revokt-netty*"), elsewhere.message)
+        task.projectName.set("revokt-netty")
+        task.verify()
+    }
 }

@@ -149,7 +149,7 @@ revokt/
   gradle/libs.versions.toml    the only place a version is written
   gradle/verification-metadata.xml, gradle/verification-keyring.keys   checksums and exported PGP keys (offline verification)
   gradle/*.lockfile, settings-gradle.lockfile, buildscript-gradle.lockfile, build-logic/**.lockfile
-  revokt-clubcard/ revokt-engine/ revokt-jsse/ revokt-bc/ revokt-cel/ revokt-okhttp/ revokt-ktor-core/ revokt-ktor-*/
+  revokt-clubcard/ revokt-engine/ revokt-jsse/ revokt-bc/ revokt-cel/ revokt-okhttp/ revokt-netty/ revokt-ktor-core/ revokt-ktor-*/
   revokt-android/ revokt-android-work/ revokt-testing/ revokt-bom/
   revokt-engine-upki/          included in settings only under -Prevokt.native (JDK 22 API, built on JDK 25, and cargo; CI-only, never published)
   native/                      Cargo workspace (revokt-upki-shim, revokt-oracle) and the Go producer and zlint CLIs; NOT Gradle modules; the Rust crates built by the native CI job, the Go CLIs by their golden recorder
@@ -322,7 +322,7 @@ Signed-off-by: Name <email>              (the human author's; copied from the br
   `spec`. `spec` is ours. `feat`/`fix` drive the changelog and SemVer; `!` or `BREAKING CHANGE` is required for
   a non-additive API-dump change or a preset-row change. GitHub's revert button produces `Revert "…"`; retitle
   it `revert(<scope>): …` with the reverted SHA in the body.
-- **Scopes** (closed set): module short names (`clubcard`, `engine`, `jsse`, `bc`, `cel`, `okhttp`, `ktor`,
+- **Scopes** (closed set): module short names (`clubcard`, `engine`, `jsse`, `bc`, `cel`, `okhttp`, `netty`, `ktor`,
   `android`, `work`, `testing`, `bom`, `oracle`, `upki`, `seed`) plus `repo`, `deps`, `release`, `consumers`.
 - **`Spec:`** is required on `feat`, `fix`, `perf` and `refactor` with a module scope; for `repo`, `deps`,
   `release`, `consumers` scopes and for every other type it is `Spec: none (<reason>)` or absent. PR-lint
@@ -445,7 +445,7 @@ every required check in Appendix B passes**.
   versions; `jvmTest` replays on the current Conscrypt and `jvmTestConscryptPrevious` on the previous minor, both in
   `check`; `verifyOracleMatrix` keeps CI and the nightly in step with the file), and the OkHttp dimension (`test`
   runs `revokt-okhttp`'s tests on the OkHttp 4.12 it compiles against, `testOkHttp5` on the newest 5.x, both in
-  `check`; DECISIONS.md B39); Kover instrumentation only on the JDK 21 job; `check` on JDK 21 on macOS and Windows for `revokt-engine` and `revokt-jsse` only (file
+  `check`; DECISIONS.md B39), and the Netty dimension (`revokt-netty`'s `test` on 4.1, `testNetty42` on 4.2; B357); Kover instrumentation only on the JDK 21 job; `check` on JDK 21 on macOS and Windows for `revokt-engine` and `revokt-jsse` only (file
   locking, `ATOMIC_MOVE`).
 - `ci-extras` on Linux/JDK 21: `-Prevokt.ci` (Android lint and Robolectric from 0.3, consumer builds, purity). The
   purity compile has no nightly job: this one runs it on every PR and push.
@@ -683,7 +683,7 @@ ADR-0006). Done means merged.
 | Formatting | ktlint | `check` | yes | live |
 | Complexity, forbidden APIs, custom rules | detekt + `revokt-detekt-rules` | `check` | yes | live |
 | commonMain purity | detekt `detektCommonMain` (fast) and the `linuxX64` compile under `-Prevokt.purityGate` (authoritative) | `check`; `ci-extras` | yes | live |
-| API-28 safety of jvm modules | animal-sniffer `gummy-bears-api-28` | `check` | yes | live: `revokt-engine`'s jvm main and benchmark compilations, and `revokt.jvm-library`, on `revokt-jsse`, `revokt-okhttp`, `revokt-ktor-core`, `revokt-ktor-okhttp`, `revokt-ktor-java` (its engine's `java.net.http` types excepted, which Android lacks), `revokt-ktor-cio`, `revokt-ktor-android`, `revokt-testing`, `revokt-bc` and `revokt-cel` |
+| API-28 safety of jvm modules | animal-sniffer `gummy-bears-api-28` | `check` | yes | live: `revokt-engine`'s jvm main and benchmark compilations, and `revokt.jvm-library`, on `revokt-jsse`, `revokt-okhttp`, `revokt-netty`, `revokt-ktor-core`, `revokt-ktor-okhttp`, `revokt-ktor-java` (its engine's `java.net.http` types excepted, which Android lacks), `revokt-ktor-cio`, `revokt-ktor-android`, `revokt-testing`, `revokt-bc` and `revokt-cel` |
 | License headers, per-path licences, header location, POM licences | `reuse lint`; `verifyHeaderLocations`; `verifyPomLicenses` | PR job; `check` | yes | live |
 | Dependency scopes | `verifyDependencyScopes` | `check` | yes | live |
 | Public API freeze | binary-compatibility-validator `apiCheck` with `nonPublicMarkers` | `check` | yes | live |
@@ -984,7 +984,7 @@ module.exports = {
   extends: ['@commitlint/config-conventional'],
   rules: {
     'type-enum': [2, 'always', ['feat', 'fix', 'perf', 'refactor', 'test', 'docs', 'build', 'ci', 'chore', 'revert', 'spec']],
-    'scope-enum': [2, 'always', ['clubcard', 'engine', 'jsse', 'bc', 'cel', 'okhttp', 'ktor', 'android', 'work', 'testing', 'bom', 'oracle', 'upki', 'seed', 'repo', 'deps', 'release', 'consumers']],
+    'scope-enum': [2, 'always', ['clubcard', 'engine', 'jsse', 'bc', 'cel', 'okhttp', 'netty', 'ktor', 'android', 'work', 'testing', 'bom', 'oracle', 'upki', 'seed', 'repo', 'deps', 'release', 'consumers']],
     'scope-empty': [2, 'never'],
     'header-max-length': [2, 'always', 72],
     // subject-case stays config-conventional's default (never sentence/start/pascal/upper), so `feat(engine): add Rule model` passes

@@ -74,6 +74,7 @@ verifier; non-JVM targets in 1.0.
 | `revokt-bc` *(optional)* | jvm | BouncyCastle `SignatureVerifier` for ML-DSA, SLH-DSA, composite OIDs and BC-only curves | `revokt-engine`, bcprov |
 | `revokt-cel` *(optional)* | jvm | `RevoktCel.compileDistrustCondition`, the distrust-condition compiler (§4.1), and `compileExemption`, the same for exemptions (§4.3); for an app's tests, or a JVM that compiles at run time | `revokt-engine`, dev.cel:cel |
 | `revokt-okhttp` | jvm | `RevoktOkHttp.install(builder, revokt, delegate?)`, `OkHttpClient.Builder.revokt(…)`, `OkHttpClient.withRevokt(…)`, `OkHttpClient.revoktTrustManager()`, OkHttp-backed `HttpFetcher` | `revokt-jsse`, OkHttp 4.12+ / 5.x |
+| `revokt-netty` | jvm | `Revokt.nettySslContext(…)` (Java: `RevoktNetty.sslContext(revokt, …)`), a client `SslContext` for Netty and for gRPC over Netty | `revokt-jsse`, netty-handler 4.1 / 4.2 |
 | `revokt-ktor-core` | jvm | Ktor-backed `HttpFetcher` (refuses CIO on Android: R `CIO_ON_ANDROID`, §4) | `revokt-jsse`, ktor-client-core |
 | `revokt-ktor-okhttp`, `-ktor-cio`, `-ktor-java`, `-ktor-android` | jvm | One adapter per engine, no Ktor plugin (§5.4; Ktor's Android engine is a JVM artifact) | `revokt-ktor-core`, that engine; `revokt-ktor-okhttp` also `revokt-okhttp`, its OkHttp excluded for the engine's (`verifyPublishedOkHttp`) |
 | `revokt-android` | android | `AndroidPlatformTrust` (final), `AndroidStorage.noBackup(context, name)` / `deviceProtected(context, name)`, `RevoktAndroid.syncOnForeground(provider)` (the §5.2 lifecycle observer, for consumers without WorkManager), `AndroidHttpFetcher` (HttpsURLConnection without the JDK-only `setAuthenticator`; the fallback default `http` on Android, §4), `RevoktAndroid.logger()`, consumer R8 rules, Baseline Profile; the Android PKIX fallback | `revokt-jsse` |
@@ -87,7 +88,7 @@ verifier; non-JVM targets in 1.0.
 
 **Dependency scopes**: `revokt-engine` is `api` in `revokt-jsse` and `revokt-jsse` is `api` in every binding (their types cross the builder signatures); `revokt-clubcard` `implementation` (MPL containment); Okio `implementation`;
 kotlinx-coroutines **`api`** (in signatures); `androidx.profileinstaller` `api` (android); AndroidX
-Lifecycle `compileOnly` with a `Class.forName` guard; OkHttp and Ktor engines `api` in their own
+Lifecycle `compileOnly` with a `Class.forName` guard; OkHttp, Netty and Ktor engines `api` in their own
 binding only; bcprov `api` in `revokt-bc` only; dev.cel `implementation`, in `revokt-cel` only (no CEL type is in its API); no kotlinx-serialization.
 
 **Seams are interfaces injected through the builder.** Any interface member added after 1.0 has a
@@ -359,6 +360,7 @@ class MozillaRemoteSettings private constructor(…) { class Builder private con
 fun RevoktTrustManager.status(): TrustManagerStatus; suspend fun RevoktTrustManager.awaitReady(); fun RevoktTrustManager.readyFuture(): CompletableFuture<Void>   // = the owning Revokt's; kept so a binding that holds only the trust manager can wait
 fun RevoktTrustManager.refreshAnchors(): CompletableFuture<Void>   // rebuilds the anchor snapshot on the loader (rate-limited by ANCHOR_REFRESH_MIN_INTERVAL; a failed rebuild keeps the snapshot); for delegates that reload their trust store
 @JvmOverloads fun OkHttpClient.Builder.revokt(revokt: Revokt, delegate: X509TrustManager? = null): OkHttpClient.Builder   // a null delegate on every binding resolves to revokt.trustManager, the single memoised instance over platformTrust.defaultDelegate() (captured once per Revokt at build(); on Android ApplicationConfig holds exactly one RootTrustManager per process, so a default trust manager obtained through TrustManagerFactory and passed explicitly is === the captured delegate and resolves to the same instance, counting once); only distinct explicit delegates create further instances, so the cap counts delegates, not clients. Call it last on the builder: a later sslSocketFactory(...) from a debug-proxy or pinning module silently replaces it (evaluations and unevaluated both stay 0); withRevokt(client) is the terminal form. Replaces OkHttp's default hostnameVerifier with one that makes the same check, so that no two hosts share a connection (§5.1 "Shared connections")
+@JvmOverloads fun Revokt.nettySslContext(delegate: X509TrustManager? = null, keyManagers: Array<KeyManager>? = null, applicationProtocols: List<String> = emptyList()): SslContext   // a JdkSslContext over a context as sslContext(delegate, keyManagers) makes it, so §8 "Resumed sessions" holds, but a new one at each call, in no memo, so that it resumes no session another client accepted (trust-managers.md); every engine has endpointIdentificationAlgorithm HTTPS, which Netty leaves off for an SSLContext it is given, so one made without a peer host fails its handshake; the delegate makes that check, so an explicit one must pass the engine on; the protocols are offered through ALPN, and none of them picked is accepted (`RevoktNettyTest`, on Netty 4.1 and 4.2; with h2, `GrpcNettyTest`)
 fun OkHttpClient.withRevokt(revokt: Revokt): OkHttpClient; fun OkHttpClient.revoktTrustManager(): RevoktTrustManager?   // the client's x509TrustManager when it is revokt's and its socket factory is one .revokt(…) wired over that same instance, else null; for a startup assertion
 class EvaluationRequest private constructor(…) { class Builder {
     fun presented(chain: List<ByteArray>): Builder            // leaf first, as sent; walked (decision steps 2–6)
@@ -1645,6 +1647,8 @@ HTTP/2 when both hosts have the same address, the certificate names both, the se
   `RevoktEvent.host`, `hostIn`/`hostSuffixIn`, a condition's `host.dns` and `<domain-config>` are A's (`RevoktOkHttpTest`; §10 residual 11).
 - CIO shares one only with both an HTTP proxy and `pipelining`, which is off by default: a pipeline belongs to the proxy, not to a host (Appendix A). The verdict is then that
   of the first host's handshake. CIO names no host to revokt, so a policy by host does not hold there anyway (§4.1 "The host"). Without a proxy it shares none (`RevoktKtorCioTest`).
+- A gRPC channel sends every call over its own connection, one with an authority of its own (`CallOptions.withAuthority`) too. gRPC over Netty then only logs that it did not check that
+  authority against the certificate (Appendix A), and the verdict is that of the channel's host (`GrpcNettyTest`). Over Netty itself, which request goes over which connection is the app's choice.
 - No other client shares a connection between hosts: the JDK's `HttpClient` (`JavaHttpClientTest`, `RevoktKtorJavaTest`), the JVM's
   `HttpsURLConnection` (`RevoktKtorAndroidTest`), and Android's, whose platform OkHttp speaks HTTP/1.1 only and keeps its connections by host (Appendix A).
 
@@ -2369,7 +2373,7 @@ The test plan, with the §9 fixture rows, §9.1 (fuzzing) and §9.2 (the differe
 
 ## 11. Milestones and versioning
 
-0.x until 1.0, which comes after M3 to M5 below; from 1.0 BCV dumps (the 1.0 promise covers revokt's own API; the OkHttp and Ktor bindings pin those libraries' majors and follow them), deprecation `WARNING` → `ERROR` → removal in a major, opt-in
+0.x until 1.0, which comes after M3 to M5 below; from 1.0 BCV dumps (the 1.0 promise covers revokt's own API; the OkHttp, Netty and Ktor bindings pin those libraries' majors and follow them), deprecation `WARNING` → `ERROR` → removal in a major, opt-in
 APIs outside the promise, the growability contract in §4.
 
 | Release | Scope | Estimate |

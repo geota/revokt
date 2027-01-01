@@ -1079,6 +1079,9 @@ Appendix A of the spec: what was verified against live sources and reference cod
   - **Ktor** 3.6.0, `CIOEngine.selectEndpoint`: one endpoint for each host, port and protocol; behind an HTTP proxy the host and port are the proxy's. With `pipelining` (default false)
     `Endpoint.makePipelineRequest` gives a request to any open pipeline of its endpoint, and the tunnel and the TLS handshake were made for the request that opened it (`Endpoint.connect`).
     Without `pipelining` every request has a connection of its own (`makeDedicatedRequest`).
+  - **gRPC** 1.86.0, `NettyClientHandler.createStream`: for a call whose authority is not the channel's it asks the connection's verifier once, and when that fails only logs a
+    warning ("This will be an error in the future") unless the per-call check is switched on. With an `SslContext` from the app the verifier has no trust manager, so it always fails.
+  - **Netty** 4.1.142 and 4.2.22, `JdkSslContext(SSLContext, …)`: no endpoint identification algorithm on its engines; 4.2's default of `HTTPS` holds for what `SslContextBuilder` makes.
   - **Android** `platform/external/okhttp`, branches `pie-release`, `android16-release` and `main`: `HttpsHandler` sets HTTP/1.1 alone, and `ConnectionPool.get` compares the whole `Address`, the
     URL's host included (`Address.equals`, read on `android15-release`).
 - **M3: who sees the TLS extension** `signed_certificate_timestamp` (trust-managers.md; read 2026-12-28):
