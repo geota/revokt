@@ -47,8 +47,11 @@ class HttpClientsGuideTest {
             it.start()
         }
 
-    private fun server(leaf: TestPki.Leaf): URI =
-        LoopbackHttps(leaf, mapOf("/" to respond(200, ByteArray(0), "Connection" to "close"))).also { opened += it }.let { URI(it.url("/")) }
+    private fun server(leaf: TestPki.Leaf): URI {
+        val answer = respond(200, ByteArray(0), "Connection" to "close")
+        val server = LoopbackHttps(leaf, mapOf("/" to answer)).also { opened += it }
+        return URI(server.url("/"))
+    }
 
     /** Each client of the guide, made once, and its request on a connection of its own: the server closes each. */
     private val clients: Map<String, (Revokt) -> (URI) -> Int> =

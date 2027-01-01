@@ -42,8 +42,9 @@ the JVM's join of the loader task run after the lock is released (`TrustManagerR
 **A session another client accepted.** `sslContext(delegate, keyManagers)` makes a new context at each call, over the delegate's one trust manager, and revokt keeps
 none (`TrustManagerRegistryTest`). So each client has TLS sessions of its own. A resumed handshake runs no check, the host check included. OkHttp checks the host after
 the handshake, a resumed one too, so a server it refused can leave its session in the context. SunJSSE does not resume such a session for an engine with an endpoint
-identification algorithm. Conscrypt does (2.10.0, TLS 1.2), and a client that checks the host only in the handshake, as `java.net.http` and Netty do, would then send
-its request to that server (`SharedSessionTest`, `RevoktNettyTest`). An app that gives one context to both kinds of client, or makes it the process's default, has
+identification algorithm. Conscrypt 2.10.0 does, and a client that checks the host only in the handshake, as `java.net.http` and Netty do, would then send
+its request to that server (`SharedSessionTest`, `RevoktNettyTest`). An app that gives one context to both kinds of client, or to
+`HttpsURLConnection`s with and without a `HostnameVerifier` of their own, or makes it the process's default, has
 that exposure; revokt does not know which client takes a context, so it cannot prevent it. The clients one Ktor OkHttp engine builds for its timeouts share one
 context: they are one client, and check alike (`RevoktKtorOkHttpTest`).
 

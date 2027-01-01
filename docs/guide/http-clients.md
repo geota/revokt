@@ -127,6 +127,7 @@ hold already, you can ask `revokt.evaluate(...)`, but that does not protect thei
   default, and `revokt-netty` asks for it in Netty (above). Do not turn it off.
 - **One context for each client.** Call `revokt.sslContext()` once for a client and keep what it returns. Do not give two kinds of client the same one:
   with Conscrypt, `java.net.http` could resume the session of a server that OkHttp had refused for its host, and a resumed session is not checked.
+  The same goes for an `HttpsURLConnection` with a `HostnameVerifier` of your own: give those connections a context of their own.
 - **Resumed sessions.** `revokt.sslContext()` ends its old sessions when the data, the policy or the enforcement changes. A context you build around
   `revokt.trustManager` does not. Always take revokt's.
 - **Open connections stay open** when their certificate is revoked. Only a new connection is checked. If that matters, limit how long your client

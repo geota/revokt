@@ -196,7 +196,7 @@ internal class LoaderRebuilds(
             }
             outcome = null
         } catch (
-            // A fault of revokt's own (the memo purge included): the future still ends, with it.
+            // A fault of revokt's own: the future still ends, with it.
             @Suppress("TooGenericExceptionCaught") t: Throwable,
         ) {
             outcome = t

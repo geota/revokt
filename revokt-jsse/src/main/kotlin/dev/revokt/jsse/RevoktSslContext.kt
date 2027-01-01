@@ -35,9 +35,8 @@ import javax.net.ssl.X509TrustManager
  * The `SSLContext` that [Revokt.sslContext] returns (spec trust-managers.md "The fetcher over a wired client", "Resumed
  * sessions"): a façade that forwards every call but `init` to the provider's context [contexts] holds at that call, and
  * records each socket factory it hands out in [RevoktSocketFactories], so the `HttpsURLConnection` fetchers can recognise
- * a factory a revokt instance made. `init` throws: the context is initialised already, and shared by every client over
- * the same delegate and key managers, so another trust manager would replace revokt's for all of them. The provider and
- * protocol are the provider's context's, so a check on either reads as before. The engines and sockets are the
+ * a factory a revokt instance made. `init` throws: the context is initialised already, and
+ * another trust manager would replace revokt's for everything that holds it. The provider and protocol are the provider's context's, so a check on either reads as before. The engines and sockets are the
  * provider's own; the socket factory is a [CurrentSocketFactory].
  */
 internal class RevoktSslContext(
@@ -52,8 +51,8 @@ internal class RevoktSslContext(
             sr: SecureRandom?,
         ): Unit =
             throw KeyManagementException(
-                "this SSLContext is revokt's: it is already initialised, and every client over its trust manager " +
-                    "shares it; pass key managers to revokt.sslContext(delegate, keyManagers), or make your own with " +
+                "this SSLContext is revokt's: it is already initialised, and another trust manager would replace " +
+                    "revokt's; pass key managers to revokt.sslContext(delegate, keyManagers), or make your own with " +
                     "SSLContext.getInstance",
             )
 
